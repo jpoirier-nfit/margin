@@ -1,0 +1,172 @@
+name: cut release
+run-name: Cut release ${{ inputs.version }}
+
+# Run from the Actions tab on main. Checks that the version is new and that every version file on main
+# already says it, runs the checks, creates the annotated tag vX.Y.Z on that commit, then builds the .dmg
+# into a DRAFT release through release.yml. It never publishes; review the draft and publish it in GitHub.
+# Only the tag job and release.yml's release job hold a token that can write.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, X.Y.Z with no leading v (the version files on main must already say it)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: cut-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.gate.outputs.sha }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - name: run from main
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] \
+            || { echo "Cut release runs from main only; this run is for ${GITHUB_REF}. Pick main in the branch list." >&2; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: version is new and every version file says it
+        id: gate
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          source scripts/release-lib.sh
+          release_valid_version "$VERSION" \
+            || fail "'${VERSION}' is not a version like 1.2.3 (no leading v, spaces or leading zeros)"
+          tag="v${VERSION}"
+          head="$(git rev-parse HEAD)"
+          [[ "$head" == "$GITHUB_SHA" ]] || fail "checked out ${head}, not ${GITHUB_SHA}"
+          main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" || fail "cannot read main on origin"
+          [[ "$head" == "$main" ]] || fail "main moved to ${main} after this run started at ${head}; run Cut release again"
+          rc=0; release_tag_exists . "$tag" || rc=$?
+          [[ "$rc" -ne 0 ]] || fail "tag ${tag} already exists; pick a new version"
+          [[ "$rc" -eq 1 ]] || fail "cannot tell whether tag ${tag} exists"
+          remote_tags="$(git ls-remote --tags origin)" || fail "cannot list tags on origin"
+          highest="$( { git tag --list 'v*'; printf '%s\n' "$remote_tags"; } | release_highest_tag)"
+          if [[ -n "$highest" ]]; then
+            release_version_gt "$VERSION" "$highest" \
+              || fail "${VERSION} is not greater than the highest release tag v${highest}"
+          fi
+          release_check_versions . "$VERSION" \
+            || fail "bump the version files with a PR first (task bump-version -- ${VERSION})"
+          echo "sha=${head}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.100.1
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - run: bash scripts/test-release-lib.sh
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  tag:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      # No checkout: the tag object and its ref are made through the API, so the token stays in this
+      # step's environment and is never written to disk. Creating a ref that exists fails; nothing is overwritten.
+      - name: create the annotated tag on the checked commit
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.check.outputs.sha }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail() { echo "$1" >&2; exit 1; }
+          tag="v${VERSION}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "bad version from the check job: ${VERSION}"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "bad commit from the check job: ${SHA}"
+          api="repos/${GITHUB_REPOSITORY}/git"
+          main="$(gh api "${api}/ref/heads/main" --jq .object.sha)"
+          [[ "$main" == "$SHA" ]] || fail "main moved to ${main} after the checks ran on ${SHA}; no tag was made. Run Cut release again."
+          object="$(gh api "${api}/tags" -f tag="$tag" -f message="Margin ${tag}" -f object="$SHA" -f type=commit \
+            -f 'tagger[name]=github-actions[bot]' \
+            -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' --jq .sha)"
+          if ! gh api "${api}/refs" -f ref="refs/tags/${tag}" -f sha="$object" >/dev/null; then
+            fail "could not create tag ${tag}; if it exists now, another run made it. Nothing was overwritten."
+          fi
+          [[ "$(gh api "${api}/ref/tags/${tag}" --jq '.object.type + " " + .object.sha')" == "tag ${object}" ]] \
+            || fail "refs/tags/${tag} is not the annotated tag object ${object}"
+          [[ "$(gh api "${api}/tags/${object}" --jq '.object.type + " " + .object.sha')" == "commit ${SHA}" ]] \
+            || fail "tag ${tag} does not point at ${SHA}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: tag
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+
+  summary:
+    needs: [check, tag, release]
+    if: ${{ always() && needs.tag.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: write the summary
+        env:
+          TAG: ${{ needs.tag.outputs.tag }}
+          SHA: ${{ needs.check.outputs.sha }}
+          URL: ${{ needs.release.outputs.url }}
+          RESULT: ${{ needs.release.result }}
+        run: |
+          set -euo pipefail
+          run="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          {
+            echo "## Cut release ${TAG}"
+            echo
+            echo "- Run: ${run}"
+            echo "- Tag: ${TAG}"
+            echo "- Commit: ${SHA}"
+            if [[ "$RESULT" == success ]]; then
+              echo "- Draft release: ${URL:-${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases}"
+              echo
+              echo "Review the draft, then publish it in GitHub."
+            else
+              echo "- Draft release: none (release.yml ${RESULT})"
+              echo
+              echo "The tag exists but no draft was made. For a flaky failure, use Re-run failed jobs on this run."
+              echo "Otherwise delete the tag (and any partial draft) on GitHub, fix main, and run Cut release again."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

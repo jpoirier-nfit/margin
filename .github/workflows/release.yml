@@ -1,12 +1,24 @@
 name: release
 
-# Pushing a tag like v0.2.0 on a commit in main's first-parent history builds a universal macOS app and
-# attaches the .dmg to a DRAFT GitHub Release. Publish the draft by hand when it looks right.
+# Builds a universal macOS app for a version tag on a commit in main's first-parent history and attaches
+# the .dmg to a DRAFT GitHub Release. Publish the draft by hand when it looks right.
+# It runs for a pushed v* tag, and when cut-release.yml calls it with the tag it just created (a tag
+# made with the workflow token does not start other workflows).
 # The build job runs project code with a read-only token; the release job can write but runs
 # no project code.
 on:
   push:
     tags: ['v*']
+  workflow_call:
+    inputs:
+      tag:
+        description: The vX.Y.Z tag to build, already on GitHub
+        required: true
+        type: string
+    outputs:
+      url:
+        description: The draft release's URL
+        value: ${{ jobs.release.outputs.url }}
 
 permissions: {}
 
@@ -19,18 +31,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: tag is on main and matches every version
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           fail() { echo "$1" >&2; exit 1; }
-          [[ "$GITHUB_REF" == "refs/tags/${TAG}" ]] || fail "not a tag push: ${GITHUB_REF}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag ${TAG} is not vX.Y.Z"
+          # Pushed: the run is for the tag. Called by cut-release: the run is for main, which the tag points at.
+          if [[ "$EVENT" == push ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/${TAG}" ]] || fail "not a tag push: ${GITHUB_REF}"
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]] || fail "called from ${GITHUB_REF}, not main"
+          fi
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main \
             || fail "cannot fetch main"
           main="$(git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')" \
@@ -40,15 +59,9 @@ jobs:
           [[ "$tagged" == "$GITHUB_SHA" ]] || fail "tag ${TAG} is ${tagged}, the run is for ${GITHUB_SHA}"
           git rev-list --first-parent "$main" | grep -x "$GITHUB_SHA" >/dev/null \
             || fail "tag ${TAG} points at ${GITHUB_SHA}, which is not a commit on main's first-parent history"
-          want="${TAG#v}"
-          check() { [[ "$2" == "$want" ]] || fail "tag ${TAG} does not match $1 version ${2:-<none>}"; }
-          check src-tauri/tauri.conf.json "$(jq -r .version src-tauri/tauri.conf.json)"
-          check package.json "$(jq -r .version package.json)"
-          check package-lock.json "$(jq -r .version package-lock.json)"
-          check 'package-lock.json packages[""]' "$(jq -r '.packages[""].version' package-lock.json)"
-          check src-tauri/Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)"
-          check src-tauri/Cargo.lock \
-            "$(awk '/^name = "margin"$/ { getline; gsub(/^version = "|"$/, ""); print; exit }' src-tauri/Cargo.lock)"
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || fail "checked out $(git rev-parse HEAD), not ${GITHUB_SHA}"
+          source scripts/release-lib.sh
+          release_check_versions . "${TAG#v}" || fail "tag ${TAG} does not match every version file"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -84,6 +97,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      url: ${{ steps.draft.outputs.url }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -91,10 +106,13 @@ jobs:
           path: dmg
 
       - name: draft release
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release create "$TAG" dmg/*.dmg --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          set -euo pipefail
+          url="$(gh release create "$TAG" dmg/*.dmg --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "margin ${TAG}" \
-            --notes "Download the .dmg, open it, and drag Margin to Applications. See the README for first-launch steps."
+            --notes "Download the .dmg, open it, and drag Margin to Applications. See the README for first-launch steps.")"
+          echo "url=${url}" >> "$GITHUB_OUTPUT"
