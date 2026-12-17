@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { openGitAuthDialog } from './lib/gitAuth'
 import { setAutoSync, setSyncMinutes, useGit } from './lib/gitStore'
 import { SYNC_INTERVALS } from './lib/persisted'
 import type { FileOpsSettings } from './lib/settings'
@@ -76,6 +77,15 @@ export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
                   {SYNC_INTERVALS.map((m) => <option key={m} value={m}>{m} min</option>)}
                 </select>
               </div>
+              <button
+                className="settings-link"
+                onClick={() => {
+                  setOpen(false)
+                  openGitAuthDialog()
+                }}
+              >
+                Git sign-in...
+              </button>
             </section>
             <section>
               <div className="settings-title">Display</div>
