@@ -26,8 +26,14 @@ describe('settings', () => {
   })
 
   it('keeps valid fields and replaces bad ones one at a time', () => {
-    const s = parseSettings(JSON.stringify({ fileOps: { master: false, trash: 'no', newFileAnyType: true, extra: 1 } }))
+    const s = parseSettings(JSON.stringify({ fileOps: { master: false, move: 'no', newFileAnyType: true, extra: 1 } }))
     expect(s.fileOps).toEqual({ ...DEFAULT_SETTINGS.fileOps, master: false, newFileAnyType: true })
+  })
+
+  it('a corrupt master or Trash switch is off, while a missing one takes its default', () => {
+    const corrupt = parseSettings(JSON.stringify({ fileOps: { master: 'yes', trash: 1, copy: null } }))
+    expect(corrupt.fileOps).toEqual({ ...DEFAULT_SETTINGS.fileOps, master: false, trash: false })
+    expect(parseSettings(JSON.stringify({ fileOps: { rename: false } })).fileOps).toEqual({ ...DEFAULT_SETTINGS.fileOps, rename: false })
   })
 
   it('round-trips through the store under its own key', () => {

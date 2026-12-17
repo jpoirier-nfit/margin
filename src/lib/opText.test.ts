@@ -40,6 +40,7 @@ describe('toast text', () => {
     expect(allSkipped(1)).toBe('Skipped 1 item')
     expect(allSkipped(3)).toBe('Skipped 3 items')
     expect(errorText(new Error('"a" already exists.'))).toBe('"a" already exists.')
+    expect(errorText('DESTINATION_EXISTS')).toBe('Something with that name already exists where it came from.')
   })
 })
 

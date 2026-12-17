@@ -42,6 +42,11 @@ describe('menuItems', () => {
     expect(ids(ctx({ flags: off, targets: [file] }))).toEqual(['reveal', 'copyPath'])
   })
 
+  it('New folder is disabled when the master switch is on and New folder is off', () => {
+    expect(find(ctx({ targets: [dir], flags: flags({ newFolder: false }) }), 'newFolder')?.disabled).toBe('New folder is off in Settings.')
+    expect(find(ctx({ targets: [dir], flags: flags({ master: false, newFolder: false }) }), 'newFolder')?.disabled).toBeNull()
+  })
+
   it('a switch that is off disables its items with the reason', () => {
     const c = ctx({ targets: [file], flags: flags({ rename: false, move: false, trash: false }) })
     expect(find(c, 'rename')?.disabled).toBe('Renaming is off in Settings.')

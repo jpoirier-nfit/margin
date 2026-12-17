@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { fromDisk, keepDraft, NoteSaver, takeDraft, toDisk, usesCrlf, type NoteStatus } from './noteSaver'
+import {
+  flushNotes, fromDisk, keepDraft, NoteSaver, remapDrafts, takeDraft, toDisk, trackSaver, unsavedNotes, usesCrlf,
+  type NoteStatus,
+} from './noteSaver'
 
 function deferred<T>() {
   let resolve!: (v: T) => void
@@ -119,5 +122,38 @@ describe('line endings', () => {
     const raw = 'one\r\ntwo\r\n'
     expect(toDisk(fromDisk(raw), usesCrlf(raw))).toBe(raw)
     expect(toDisk('a\nb', false)).toBe('a\nb')
+  })
+})
+
+describe('open notes', () => {
+  it('flushNotes saves the open notes it is given and names the ones it could not', async () => {
+    const ok = new NoteSaver(async () => 2, () => {}, { text: 'a', mtime: 1, crlf: false })
+    const bad = new NoteSaver(async () => Promise.reject('CHANGED_ON_DISK'), () => {}, { text: 'b', mtime: 1, crlf: false })
+    const forget = [trackSaver('/r/ok.md', ok), trackSaver('/r/bad.md', bad)]
+    ok.edit('a2')
+    bad.edit('b2')
+    expect(unsavedNotes().sort()).toEqual(['/r/bad.md', '/r/ok.md'])
+    expect(await flushNotes(['/r/ok.md', '/r/bad.md', '/r/closed.md'])).toEqual(['/r/bad.md'])
+    expect(unsavedNotes()).toEqual(['/r/bad.md'])
+    forget.forEach((f) => f())
+    expect(unsavedNotes()).toEqual([])
+  })
+
+  it('forgetting an editor that was replaced keeps the newer one', () => {
+    const one = new NoteSaver(async () => 2, () => {}, { text: 'a', mtime: 1, crlf: false })
+    const two = new NoteSaver(async () => 2, () => {}, { text: 'a', mtime: 1, crlf: false }, true)
+    const forgetOne = trackSaver('/r/n.md', one)
+    const forgetTwo = trackSaver('/r/n.md', two)
+    forgetOne()
+    expect(unsavedNotes()).toEqual(['/r/n.md'])
+    forgetTwo()
+  })
+
+  it('drafts of closed notes count as unsaved and follow a move', () => {
+    keepDraft('/r/old/n.md', { text: 'kept', mtime: 1, crlf: false })
+    expect(unsavedNotes()).toEqual(['/r/old/n.md'])
+    remapDrafts((p) => p.replace('/r/old/', '/r/new/'))
+    expect(takeDraft('/r/old/n.md')).toBeUndefined()
+    expect(takeDraft('/r/new/n.md')?.text).toBe('kept')
   })
 })

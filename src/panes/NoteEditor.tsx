@@ -4,7 +4,7 @@ import { typeLabel } from '../lib/fileKind'
 import { setNoteDirty } from '../lib/store'
 import { MarkdownView } from './MarkdownView'
 import {
-  fromDisk, keepDraft, NoteSaver, takeDraft, usesCrlf, type NoteStatus as Status,
+  fromDisk, keepDraft, NoteSaver, takeDraft, trackSaver, usesCrlf, type NoteStatus as Status,
 } from '../lib/noteSaver'
 
 const MAX_NOTE = 5 * 1024 * 1024
@@ -24,6 +24,7 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
   const [error, setError] = useState<string | null>(null)
   const [preview, setPreview] = useState(true)
   const saver = useRef<NoteSaver | null>(null)
+  const untrack = useRef<(() => void) | null>(null)
 
   const onStatus = (s: Status, err: string | null) => {
     setStatus(s)
@@ -49,6 +50,8 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
       const fresh = { text: fromDisk(file.content), mtime: meta.mtime, crlf: usesCrlf(file.content) }
       const s = new NoteSaver((c, m, f) => api.saveNote(root, path, c, m, f), onStatus, draft ?? fresh, !!draft)
       saver.current = s
+      untrack.current?.()
+      untrack.current = trackSaver(path, s)
       setText(s.text)
       onStatus(draft ? 'unsaved' : 'saved', null)
     } catch (e) {
@@ -62,6 +65,8 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
     // disk refuses keeps the text as a draft for the next time this note opens.
     return () => {
       const s = saver.current
+      untrack.current?.()
+      untrack.current = null
       if (s?.dirty) void s.flush().then((ok) => ok || keepDraft(path, s.draft()))
     }
   }, [path]) // eslint-disable-line react-hooks/exhaustive-deps

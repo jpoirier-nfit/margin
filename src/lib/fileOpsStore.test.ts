@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
  *  and the `UndoStack` exactly as in the app. Paths map to 'file' or 'dir'; /T is the Trash. */
 const fs = vi.hoisted(() => {
   const nodes = new Map<string, 'file' | 'dir'>()
+  const mtimes = new Map<string, number>()
   const calls: string[] = []
+  const args: Record<string, unknown>[] = []
   let trashed = 0
   let failOn: string | null = null
   const name = (p: string) => p.slice(p.lastIndexOf('/') + 1)
@@ -52,6 +54,7 @@ const fs = vi.hoisted(() => {
   }
   function invoke(cmd: string, a: Record<string, unknown> = {}): unknown {
     calls.push(cmd)
+    args.push(a)
     if (cmd === failOn) throw new Error('"b.md" is no longer in the Trash.')
     if (cmd.startsWith('file_ops_') && !(a.flags as { master: boolean }).master) throw new Error('File operations are off in Settings.')
     switch (cmd) {
@@ -62,9 +65,27 @@ const fs = vi.hoisted(() => {
       case 'file_ops_trash':
       case 'file_ops_trash_for_undo':
         return { kind: 'trash', items: (a.paths as string[]).map((p) => ({ from: p, to: toTrash(p), outcome: 'done', replaced: null })) }
-      case 'file_ops_restore':
-        move(String(a.trashed), String(a.original))
-        return { kind: 'restore', items: [{ from: a.trashed, to: a.original, outcome: 'done', replaced: null }] }
+      case 'file_ops_restore': {
+        let to = String(a.original)
+        if (nodes.has(to)) {
+          if (!a.conflict) throw new Error('DESTINATION_EXISTS')
+          to = free(to.slice(0, to.lastIndexOf('/')), name(to))
+        }
+        move(String(a.trashed), to)
+        return { kind: 'restore', items: [{ from: a.trashed, to, outcome: to === a.original ? 'done' : 'kept_both', replaced: null }] }
+      }
+      case 'file_ops_create_file': {
+        const n = String(a.name)
+        const anyType = (a.flags as { newFileAnyType: boolean }).newFileAnyType
+        const to = `${a.parent}/${anyType || n.includes('.') ? n : `${n}.md`}`
+        nodes.set(to, 'file')
+        return { kind: 'create_file', items: [{ from: null, to, outcome: 'done', replaced: null }] }
+      }
+      case 'stat_path': {
+        const p = String(a.path)
+        if (!nodes.has(p)) throw new Error('missing')
+        return { name: name(p), path: p, is_dir: nodes.get(p) === 'dir', size: 0, mtime: mtimes.get(p) ?? 1, git: null, hidden: false }
+      }
       case 'file_ops_move_exact':
         if (nodes.has(String(a.to))) throw new Error('already exists')
         move(String(a.from), String(a.to))
@@ -74,10 +95,13 @@ const fs = vi.hoisted(() => {
     }
   }
   return {
-    nodes, calls, invoke,
+    nodes, calls, args, invoke,
+    touch: (p: string) => void mtimes.set(p, 5),
     reset(paths: Record<string, 'file' | 'dir'>) {
       nodes.clear()
+      mtimes.clear()
       calls.length = 0
+      args.length = 0
       trashed = 0
       failOn = null
       Object.entries(paths).forEach(([p, k]) => nodes.set(p, k))
@@ -147,14 +171,51 @@ describe('undo and redo through the stack', () => {
     expect(fs.calls).toContain('file_ops_trash_for_undo')
   })
 
-  it('a failed undo shows the backend text and drops the entry', async () => {
+  it('a failed undo shows the backend text and keeps the entry to try again', async () => {
     await ops.perform('/r', { op: 'trash', paths: ['/r/b.md'] })
     fs.fail('file_ops_restore')
     await ops.undo()
     expect(ops.getFileOps().toast).toMatchObject({
       kind: 'error', text: 'Could not undo "Moved "b.md" to the Trash": "b.md" is no longer in the Trash.',
     })
-    expect(ops.getFileOps().undoLabel).toBeNull()
+    expect(ops.getFileOps().undoLabel).toBe('Moved "b.md" to the Trash')
+  })
+
+  it('undo of a put-back whose spot is taken asks, and Keep both brings it back beside the newcomer', async () => {
+    await ops.perform('/r', { op: 'trash', paths: ['/r/b.md'] })
+    fs.nodes.set('/r/b.md', 'file')
+    const undoing = ops.undo()
+    await vi.waitFor(() => expect(ops.getFileOps().conflict).toMatchObject({ source: '/r/b.md', destDir: '/r' }))
+    ops.getFileOps().conflict!.answer({ answer: 'keep_both', all: false })
+    await undoing
+    expect(fs.list()).toEqual(['/r/a.md', '/r/b 2.md', '/r/b.md', '/r/docs', '/r/docs/old.md'])
+  })
+
+  it('a taken spot answered with Cancel says so in words and keeps the entry', async () => {
+    await ops.perform('/r', { op: 'trash', paths: ['/r/b.md'] })
+    fs.nodes.set('/r/b.md', 'file')
+    const undoing = ops.undo()
+    await vi.waitFor(() => expect(ops.getFileOps().conflict).not.toBeNull())
+    ops.getFileOps().conflict!.answer({ answer: 'cancel', all: false })
+    await undoing
+    expect(ops.getFileOps().toast?.text).toContain('Something with that name already exists where it came from.')
+    expect(ops.getFileOps().undoLabel).toBe('Moved "b.md" to the Trash')
+  })
+
+  it('undo of a create refuses once the new file was written to', async () => {
+    await ops.perform('/r', { op: 'createFile', parent: '/r', name: 'n' })
+    expect(fs.nodes.has('/r/n.md')).toBe(true)
+    fs.touch('/r/n.md')
+    await ops.undo()
+    expect(ops.getFileOps().toast?.text).toContain('"n.md" changed after it was created; move it to the Trash yourself')
+    expect(fs.nodes.has('/r/n.md')).toBe(true)
+    expect(fs.calls).not.toContain('file_ops_trash_for_undo')
+  })
+
+  it('undo of an untouched create trashes it', async () => {
+    await ops.perform('/r', { op: 'createFile', parent: '/r', name: 'n' })
+    await ops.undo()
+    expect(fs.nodes.has('/r/n.md')).toBe(false)
   })
 
   it('undo needs only the master switch', async () => {
@@ -163,6 +224,59 @@ describe('undo and redo through the stack', () => {
     setFileOps({ move: false })
     await ops.undo()
     expect(fs.nodes.has('/r/a.md')).toBe(true)
+  })
+})
+
+describe('guards before an operation', () => {
+  it('New note makes a note even with any file type on; only New file takes any name', async () => {
+    const { setFileOps } = await import('./settingsStore')
+    setFileOps({ newFileAnyType: true })
+    await ops.perform('/r', { op: 'createFile', parent: '/r', name: 'ideas' })
+    expect(fs.nodes.has('/r/ideas.md')).toBe(true)
+    await ops.perform('/r', { op: 'createFile', parent: '/r', name: 'Makefile', anyType: true })
+    expect(fs.nodes.has('/r/Makefile')).toBe(true)
+  })
+
+  it('a folder selected with something inside it acts on the folder alone', async () => {
+    await ops.perform('/r', { op: 'trash', paths: ['/r/docs', '/r/docs/old.md', '/r/a.md'] })
+    expect(fs.args.find((x) => 'paths' in x)?.paths).toEqual(['/r/docs', '/r/a.md'])
+    ops.setClipboard('copy', ['/r/docs/old.md', '/r/docs'])
+    expect(ops.getFileOps().clipboard?.paths).toEqual(['/r/docs'])
+  })
+
+  it('a second operation while one runs is refused', async () => {
+    const first = ops.perform('/r', { op: 'move', sources: ['/r/a.md'], destDir: '/r/docs', conflict: 'skip' })
+    await expect(ops.perform('/r', { op: 'trash', paths: ['/r/b.md'] })).rejects.toThrow('still running')
+    await first
+    expect(fs.nodes.has('/r/b.md')).toBe(true)
+  })
+
+  it('a note with unsaved edits is saved before it moves, and a move is refused when it cannot be', async () => {
+    const store = await import('./store')
+    const { NoteSaver, trackSaver } = await import('./noteSaver')
+    const writes: string[] = []
+    let refuse = false
+    const saver = new NoteSaver(async (c) => {
+      if (refuse) throw new Error('disk full')
+      writes.push(`${c} before ${fs.calls.filter((x) => x === 'file_ops_move').length} moves`)
+      return 2
+    }, () => {}, { text: 'old', mtime: 1, crlf: false })
+    trackSaver('/r/a.md', saver)
+    saver.edit('mine')
+    store.setNoteDirty('/r/a.md', true)
+    await ops.perform('/r', { op: 'move', sources: ['/r/a.md'], destDir: '/r/docs', conflict: 'skip' })
+    expect(writes).toEqual(['mine before 0 moves'])
+
+    const other = new NoteSaver(async () => {
+      if (refuse) throw new Error('disk full')
+      return 3
+    }, () => {}, { text: 'b', mtime: 1, crlf: false })
+    trackSaver('/r/b.md', other)
+    other.edit('unsaved')
+    store.setNoteDirty('/r/b.md', true)
+    refuse = true
+    await expect(ops.perform('/r', { op: 'trash', paths: ['/r/b.md'] })).rejects.toThrow('"b.md" has edits that could not be saved')
+    expect(fs.nodes.has('/r/b.md')).toBe(true)
   })
 })
 

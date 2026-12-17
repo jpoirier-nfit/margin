@@ -6,7 +6,8 @@ import { addFilesPane } from '../lib/dock'
 import { api, type Entry } from '../lib/api'
 import { visibleRows } from '../FileOpsUI'
 import {
-  getFileOps, pasteInto, perform, redo, selectionOf, setClipboard, setSelection, startRename, stopRename, transfer, undo, useFileOps,
+  getFileOps, pasteInto, perform, redo, selectionOf, setClipboard, setSelection, showToast, startRename, stopRename, transfer, undo,
+  useFileOps,
 } from '../lib/fileOpsStore'
 import type { FileAction } from '../lib/fileOps'
 import { isTextEntry } from '../lib/keys'
@@ -20,7 +21,7 @@ import {
 } from '../lib/store'
 import { clipboardForTree, menuItems, treeKey, type MenuId, type MenuTarget } from '../lib/treeMenu'
 import {
-  clickSelection, contextSelection, dropTarget, emptySelection, nameOf, parentOf, pasteTarget, selectAll,
+  clickSelection, contextSelection, dropTarget, emptySelection, nameOf, parentOf, pasteTarget, selectAll, topLevel,
   type DropOver, type TreeSelection,
 } from '../lib/treeSelection'
 import type { PaneView } from '../lib/treePanes'
@@ -61,12 +62,15 @@ function NewRow({ parent, depth, pane, flags }: { parent: string; depth: number;
     if (!app.root || submitted.current) return
     submitted.current = true
     const root = app.root
-    // With file operations on, new items go through them so Undo covers them; otherwise the notes rules apply.
-    const viaOps = flags.master && (kind !== 'folder' || flags.newFolder)
+    // With file operations on, new items go through them so Undo covers them; otherwise the notes rules
+    // apply. New note always makes a note; only New file takes any name.
+    const viaOps = flags.master
     try {
       let path: string
       if (viaOps) {
-        const action: FileAction = kind === 'folder' ? { op: 'createFolder', parent, name } : { op: 'createFile', parent, name }
+        const action: FileAction = kind === 'folder'
+          ? { op: 'createFolder', parent, name }
+          : { op: 'createFile', parent, name, ...(kind === 'file' && { anyType: true }) }
         const record = await perform(root, action, pane, true)
         path = record.items[0]?.to ?? parent
       } else {
@@ -324,7 +328,10 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
       if (!mine()) return
       e.preventDefault()
       const paths = selectionOf(getFileOps(), paneId).paths
-      if (e.type === 'paste') return void pasteInto(root, pasteTarget(single(paths), root), paneId)
+      if (e.type === 'paste') {
+        if (paths.length > 1) return showToast('Select one folder to paste into.', 'error')
+        return void pasteInto(root, pasteTarget(single(paths), root), paneId)
+      }
       if (e.type === 'cut' ? !flags.move : !flags.copy) return
       setClipboard(e.type === 'cut' ? 'cut' : 'copy', paths)
       e.clipboardData?.setData('text/plain', paths.join('\n'))
@@ -382,7 +389,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     },
     onDragStart: (e, entry) => {
       if (!ops) return e.preventDefault()
-      const paths = sel.paths.includes(entry.path) ? sel.paths : [entry.path]
+      const paths = sel.paths.includes(entry.path) ? topLevel(sel.paths) : [entry.path]
       if (!sel.paths.includes(entry.path)) setSelection(paneId, { paths, anchor: entry.path })
       dragging = paths
       e.dataTransfer.effectAllowed = flags.move && flags.copy ? 'copyMove' : flags.move ? 'move' : 'copy'
@@ -473,7 +480,11 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
         <button onClick={() => startCreating(selectedDir, 'note')} title={`New note in ${selectedDir}`}>
           New note
         </button>
-        <button onClick={() => startCreating(selectedDir, 'folder')} title={`New folder in ${selectedDir}`}>
+        <button
+          disabled={ops && !flags.newFolder}
+          onClick={() => startCreating(selectedDir, 'folder')}
+          title={ops && !flags.newFolder ? 'New folder is off in Settings.' : `New folder in ${selectedDir}`}
+        >
           New folder
         </button>
         {ops && (

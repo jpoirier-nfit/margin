@@ -5,11 +5,15 @@
 import { useSyncExternalStore } from 'react'
 import { api, runFileAction } from './api'
 import { findConflicts, resolveConflicts, transferAction, type AskResult } from './conflicts'
-import { paste, UndoStack, type Clipboard, type FileAction, type OpRecord } from './fileOps'
+import {
+  changedSince, inverse, madeByAction, notesTouched, paste, UndoStack, type Clipboard, type FileAction, type OpRecord,
+  type RunAction, type Stamps,
+} from './fileOps'
+import { flushNotes } from './noteSaver'
 import { allSkipped, describe, errorText } from './opText'
 import { getSettings } from './settingsStore'
-import { expand, followMoves, onFsChanged, pruneMissingTabs } from './store'
-import { emptySelection, parentOf, type TreeSelection } from './treeSelection'
+import { expand, followMoves, getApp, onFsChanged, pruneMissingTabs } from './store'
+import { emptySelection, nameOf, parentOf, topLevel, type TreeSelection } from './treeSelection'
 
 export interface Toast {
   id: number
@@ -69,6 +73,40 @@ export function useFileOps(): FileOpsState {
 
 const run = (a: FileAction, root: string) => runFileAction(root, a, getSettings().fileOps)
 
+/** Modification time and size of what an action made, so Undo can tell when it changed since. */
+async function stampsOf(record: OpRecord): Promise<Stamps | undefined> {
+  const made = madeByAction(record)
+  if (!made.length) return undefined
+  const stamps: Stamps = {}
+  await Promise.all(made.map((p) => api.stat(p).then((m) => void (stamps[p] = { mtime: m.mtime, size: m.size }), () => undefined)))
+  return stamps
+}
+
+/** Refuses Undo of a create or copy whose result changed after it was made: trashing it would lose that work. */
+async function checkUnchanged(stamps: Stamps | undefined) {
+  if (!stamps) return
+  const now: Record<string, { mtime: number; size: number } | null> = {}
+  await Promise.all(Object.keys(stamps).map((p) => api.stat(p).then((m) => void (now[p] = m), () => void (now[p] = null))))
+  const changed = changedSince(stamps, now)
+  if (changed) throw new Error(`"${nameOf(changed)}" changed after it was created; move it to the Trash yourself if you want it gone.`)
+}
+
+/** Saves the notes these actions would move, rename or trash, so their edits go with them. Refuses when one cannot be saved. */
+async function saveNotesFirst(actions: FileAction[]) {
+  const app = getApp()
+  const notes = [...new Set([...app.dirtyNotes, ...(app.editPath ? [app.editPath] : [])])]
+  const touched = [...new Set(actions.flatMap((a) => notesTouched(a, notes)))]
+  const left = touched.length ? await flushNotes(touched) : []
+  if (left.length) throw new Error(`"${nameOf(left[0])}" has edits that could not be saved; save or copy them first, then try again.`)
+}
+
+/** A move, copy or trash of a folder and something inside it acts on the folder alone. */
+function withTopLevel(a: FileAction): FileAction {
+  if (a.op === 'move' || a.op === 'copy') return { ...a, sources: topLevel(a.sources) }
+  if (a.op === 'trash') return { ...a, paths: topLevel(a.paths) }
+  return a
+}
+
 const labels = () => ({
   undoLabel: stack.nextUndo ? describe(stack.nextUndo.action, stack.nextUndo.record) : null,
   redoLabel: stack.nextRedo ? describe(stack.nextRedo.action, stack.nextRedo.record) : null,
@@ -111,15 +149,22 @@ function settle(record: OpRecord, pane: string | null) {
 /** Runs `action` in `root`, records it for Undo and shows what happened. `pane` gets the results selected.
  *  A failure shows the backend's text in the toast, unless `quiet` (the caller shows it inline), and rejects. */
 export async function perform(root: string, action: FileAction, pane: string | null = null, quiet = false): Promise<OpRecord> {
+  if (state.busy) {
+    const busy = new Error('Another file operation is still running; try again when it finishes.')
+    if (!quiet) showToast(busy.message, 'error')
+    throw busy
+  }
+  action = withTopLevel(action)
   set({ busy: true })
   try {
+    await saveNotesFirst([action])
     const record = await run(action, root)
     const done = record.items.filter((i) => i.to !== null).length
     if (done === 0) {
       showToast(allSkipped(record.items.length), 'done')
       return record
     }
-    stack.push(action, record, root)
+    stack.push(action, record, root, await stampsOf(record))
     set(labels())
     settle(record, pane)
     showToast(describe(action, record), 'done', 'undo')
@@ -141,6 +186,7 @@ const ask = (destDir: string) => (source: string, remaining: number) =>
 
 /** Moves or copies `sources` into `destDir`, asking about each name that is taken there. */
 export async function transfer(root: string, op: 'move' | 'copy', sources: string[], destDir: string, pane: string | null) {
+  sources = topLevel(sources)
   let existing: string[] = []
   try {
     existing = (await api.listDir(destDir, false)).map((e) => e.name)
@@ -158,7 +204,7 @@ export async function transfer(root: string, op: 'move' | 'copy', sources: strin
 }
 
 export function setClipboard(mode: Clipboard['mode'], paths: string[]) {
-  if (paths.length) set({ clipboard: { mode, paths: [...paths] } })
+  if (paths.length) set({ clipboard: { mode, paths: topLevel(paths) } })
 }
 
 /** Pastes the clipboard into `destDir`: a cut moves and is used up, a copy copies and stays. */
@@ -176,7 +222,9 @@ async function step(which: 'undo' | 'redo') {
   set({ busy: true })
   try {
     if (which === 'undo') {
-      await stack.undo(run)
+      await checkUnchanged(entry.stamps)
+      await saveNotesFirst(inverse(entry.record))
+      await stack.undo(askingRun)
       // Settle on the record of what undo did: the reverse moves, put-backs and trashings.
       onFsChanged(touched(entry.record))
       const back = entry.record.items
@@ -186,7 +234,8 @@ async function step(which: 'undo' | 'redo') {
       void pruneMissingTabs()
       showToast(`Undid: ${label}`, 'undone', 'redo')
     } else {
-      await stack.redo(run)
+      await saveNotesFirst([entry.action])
+      await stack.redo(run, stampsOf)
       const again = stack.nextUndo!
       settle(again.record, null)
       showToast(describe(again.action, again.record), 'done', 'undo')
@@ -196,6 +245,18 @@ async function step(which: 'undo' | 'redo') {
     showToast(`Could not ${which} "${label}": ${errorText(e)}`, 'error')
   } finally {
     set({ busy: false, ...labels() })
+  }
+}
+
+/** Runs an undo step; a put-back whose spot is taken asks Replace, Keep both or Skip instead of failing. */
+const askingRun: RunAction = async (a, root) => {
+  try {
+    return await run(a, root)
+  } catch (e) {
+    if (a.op !== 'restore' || a.conflict || !String(e).includes('DESTINATION_EXISTS')) throw e
+    const r = await ask(parentOf(a.original))(a.original, 0)
+    if (r.answer === 'cancel') throw e
+    return run({ ...a, conflict: r.answer }, root)
   }
 }
 

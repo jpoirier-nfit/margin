@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  changedSince,
   type FileAction,
   inverse,
+  madeByAction,
+  notesTouched,
   type ItemRecord,
   type OpRecord,
   paste,
@@ -137,11 +140,23 @@ describe('UndoStack', () => {
     expect(log.map((a) => (a.op === 'moveExact' ? a.to : ''))).toEqual(['/r/a5', '/r/a4', '/r/a3'])
   })
 
-  it('drops an entry whose undo fails and rethrows', async () => {
+  it('a failed undo puts back the steps that ran, keeps its entry and rethrows', async () => {
     const s = new UndoStack()
-    s.push(action(1), recordFor(1))
-    await expect(s.undo(async () => Promise.reject(new Error('gone')))).rejects.toThrow('gone')
-    expect(s.canUndo).toBe(false)
+    const moved = rec('move', [it_('/r/a', '/r/d/a'), it_('/r/b', '/r/d/b')])
+    s.push({ op: 'move', sources: ['/r/a', '/r/b'], destDir: '/r/d', conflict: 'keep_both' }, moved)
+    const ran: FileAction[] = []
+    const run = async (a: FileAction): Promise<OpRecord> => {
+      ran.push(a)
+      if (a.op === 'moveExact' && a.from === '/r/d/a') throw new Error('gone')
+      return a.op === 'moveExact' ? rec('move', [it_(a.from, a.to)]) : rec('move', [])
+    }
+    await expect(s.undo(run)).rejects.toThrow('gone')
+    expect(ran).toEqual([
+      { op: 'moveExact', from: '/r/d/b', to: '/r/b' },
+      { op: 'moveExact', from: '/r/d/a', to: '/r/a' },
+      { op: 'moveExact', from: '/r/b', to: '/r/d/b' },
+    ])
+    expect(s.canUndo).toBe(true)
     expect(s.canRedo).toBe(false)
   })
 
@@ -211,6 +226,39 @@ describe('runBatch', () => {
     }
     await expect(runBatch(run, [a, b])).rejects.toThrow('disk full')
     expect(ran).toEqual([a, b, { op: 'moveExact', from: '/r/d/a', to: '/r/a' }])
+  })
+
+  it('says so when putting an earlier step back fails too', async () => {
+    const run = async (x: FileAction) => {
+      if (x === b) throw new Error('disk full')
+      if (x.op === 'moveExact') throw new Error('"a" already exists.')
+      return moveRec('/r/a', '/r/d/a')
+    }
+    await expect(runBatch(run, [a, b])).rejects.toThrow('disk full Putting the earlier items back also failed: "a" already exists.')
+  })
+})
+
+describe('what undo must check first', () => {
+  it('lists what copies, creates and put-backs made, and nothing for a move', () => {
+    expect(madeByAction(rec('copy', [it_('/r/a', '/r/d/a'), it_('/r/b', null, { outcome: 'skipped' })]))).toEqual(['/r/d/a'])
+    expect(madeByAction(rec('create_file', [it_(null, '/r/n.md')]))).toEqual(['/r/n.md'])
+    expect(madeByAction(rec('move', [it_('/r/a', '/r/d/a')]))).toEqual([])
+  })
+
+  it('reports the first item whose time or size moved, and not one that is gone', () => {
+    const before = { '/r/a': { mtime: 10, size: 0 }, '/r/b': { mtime: 10, size: 3 } }
+    expect(changedSince(before, { '/r/a': { mtime: 10, size: 0 }, '/r/b': { mtime: 10, size: 3 } })).toBeNull()
+    expect(changedSince(before, { '/r/a': { mtime: 12, size: 0 }, '/r/b': null })).toBe('/r/a')
+    expect(changedSince(before, { '/r/a': null, '/r/b': { mtime: 10, size: 9 } })).toBe('/r/b')
+  })
+
+  it('finds the notes an action moves, renames or trashes, inside moved folders too', () => {
+    const notes = ['/r/docs/a.md', '/r/b.md', '/r/docsx.md']
+    expect(notesTouched({ op: 'move', sources: ['/r/docs'], destDir: '/r/x', conflict: 'skip' }, notes)).toEqual(['/r/docs/a.md'])
+    expect(notesTouched({ op: 'rename', path: '/r/b.md', newName: 'c.md' }, notes)).toEqual(['/r/b.md'])
+    expect(notesTouched({ op: 'trash', paths: ['/r/b.md'] }, notes)).toEqual(['/r/b.md'])
+    expect(notesTouched({ op: 'copy', sources: ['/r/b.md'], destDir: '/r/x', conflict: 'skip' }, notes)).toEqual([])
+    expect(notesTouched({ op: 'batch', actions: [{ op: 'moveExact', from: '/r/docsx.md', to: '/r/y.md' }] }, notes)).toEqual(['/r/docsx.md'])
   })
 })
 

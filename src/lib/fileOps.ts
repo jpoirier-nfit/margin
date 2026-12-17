@@ -32,9 +32,11 @@ export type FileAction =
   | { op: 'duplicate'; path: string }
   | { op: 'rename'; path: string; newName: string }
   | { op: 'createFolder'; parent: string; name: string }
-  | { op: 'createFile'; parent: string; name: string }
+  /** A note unless `anyType` (the New file item, with "any file type" on in Settings). */
+  | { op: 'createFile'; parent: string; name: string; anyType?: boolean }
   | { op: 'trash'; paths: string[] }
-  | { op: 'restore'; trashed: string; original: string }
+  /** Without `conflict` a taken spot fails with `DESTINATION_EXISTS`, so the UI can ask. */
+  | { op: 'restore'; trashed: string; original: string; conflict?: Conflict }
   | { op: 'moveExact'; from: string; to: string }
   /** Undo of a copy, a create or a put-back: trashes what that action made. Gated by the master switch only. */
   | { op: 'trashForUndo'; paths: string[] }
@@ -44,15 +46,22 @@ export type FileAction =
 /** Runs `action` in the open folder `root`. */
 export type RunAction = (action: FileAction, root: string) => Promise<OpRecord>
 
+const message = (e: unknown) => String(e).replace(/^Error: /, '')
+
 /** Runs each action in turn and returns one record holding every item. When a step fails, the steps
- *  before it are undone, so the batch is all or nothing, and the error is rethrown. */
+ *  before it are undone, so the batch is all or nothing, and the error is rethrown; when putting an
+ *  earlier step back fails too, the error says what was left. */
 export async function runBatch(run: (a: FileAction) => Promise<OpRecord>, actions: FileAction[]): Promise<OpRecord> {
   const done: OpRecord[] = []
   for (const a of actions) {
     try {
       done.push(await run(a))
     } catch (e) {
-      for (const r of done.reverse()) for (const step of inverse(r)) await run(step).catch(() => undefined)
+      const failures: string[] = []
+      for (const r of done.reverse()) {
+        for (const step of inverse(r)) await run(step).catch((err: unknown) => void failures.push(message(err)))
+      }
+      if (failures.length) throw new Error(`${message(e)} Putting the earlier items back also failed: ${failures.join('; ')}`)
       throw e
     }
   }
@@ -91,22 +100,60 @@ export function inverse(record: OpRecord): FileAction[] {
 
 export const UNDO_CAP = 100
 
+/** A created or copied item's modification time and size right after the action, by path. */
+export type Stamps = Record<string, { mtime: number; size: number }>
+
 export interface UndoEntry {
   action: FileAction
   record: OpRecord
   root: string
+  /** Set for actions whose undo trashes what they made (see `madeByAction`). */
+  stamps?: Stamps
 }
 
-/** Everything done in Margin this session. A step that fails drops its entry, because the files no
- *  longer match the record, and the error is rethrown for the UI to show. */
+/** The paths an action made, which its undo moves to the Trash: copies, new items and put-backs. */
+export function madeByAction(record: OpRecord): string[] {
+  const makes = record.kind === 'copy' || record.kind === 'create_folder' || record.kind === 'create_file' || record.kind === 'restore'
+  return makes ? record.items.map((i) => i.to).filter((p): p is string => p !== null) : []
+}
+
+/** The first path whose modification time or size moved since `before`, or null. A path that is gone is not a change. */
+export function changedSince(before: Stamps, now: Record<string, { mtime: number; size: number } | null>): string | null {
+  for (const [p, b] of Object.entries(before)) {
+    const n = now[p]
+    if (n && (Math.abs(n.mtime - b.mtime) > 0.001 || n.size !== b.size)) return p
+  }
+  return null
+}
+
+/** The notes in `notes` an action moves, renames or trashes (directly or inside a moved folder). */
+export function notesTouched(action: FileAction, notes: readonly string[]): string[] {
+  const sources = (a: FileAction): string[] => {
+    switch (a.op) {
+      case 'move':
+      case 'trash':
+      case 'trashForUndo':
+        return a.op === 'move' ? a.sources : a.paths
+      case 'rename': return [a.path]
+      case 'moveExact': return [a.from]
+      case 'batch': return a.actions.flatMap(sources)
+      default: return []
+    }
+  }
+  const from = sources(action)
+  return notes.filter((n) => from.some((s) => n === s || n.startsWith(`${s}/`)))
+}
+
+/** Everything done in Margin this session. Undo runs the inverse steps all or nothing (as `runBatch`), so
+ *  a failed undo leaves the files as they were and keeps its entry to try again; the error is rethrown. */
 export class UndoStack {
   private done: UndoEntry[] = []
   private undone: UndoEntry[] = []
 
   constructor(private readonly cap = UNDO_CAP) {}
 
-  push(action: FileAction, record: OpRecord, root = '') {
-    this.done.push({ action, record, root })
+  push(action: FileAction, record: OpRecord, root = '', stamps?: Stamps) {
+    this.done.push({ action, record, root, stamps })
     if (this.done.length > this.cap) this.done.shift()
     this.undone = []
   }
@@ -136,19 +183,21 @@ export class UndoStack {
 
   /** Runs the inverse of the latest action. False when there is nothing to undo. */
   async undo(run: RunAction): Promise<boolean> {
-    const entry = this.done.pop()
+    const entry = this.nextUndo
     if (!entry) return false
-    for (const step of inverse(entry.record)) await run(step, entry.root)
+    await runBatch((a) => run(a, entry.root), inverse(entry.record))
+    this.done.pop()
     this.undone.push(entry)
     return true
   }
 
-  /** Runs the latest undone action again and keeps the new record. False when there is nothing to redo. */
-  async redo(run: RunAction): Promise<boolean> {
-    const entry = this.undone.pop()
+  /** Runs the latest undone action again and keeps the new record (and `stamps`). False when there is nothing to redo. */
+  async redo(run: RunAction, stamps?: (record: OpRecord) => Promise<Stamps | undefined>): Promise<boolean> {
+    const entry = this.nextRedo
     if (!entry) return false
     const record = await run(entry.action, entry.root)
-    this.done.push({ action: entry.action, record, root: entry.root })
+    this.undone.pop()
+    this.done.push({ action: entry.action, record, root: entry.root, stamps: await stamps?.(record) })
     return true
   }
 }

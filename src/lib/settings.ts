@@ -1,5 +1,6 @@
-/** Settings for the whole program, saved under `margin.settings.v1`. A missing or corrupt value
- *  falls back to the defaults field by field, and loading never throws. */
+/** Settings for the whole program, saved under `margin.settings.v1`. A missing value falls back to the
+ *  default field by field; a corrupt one does too, except for the switches that guard writes (`master`,
+ *  `trash`), which fall back to off. Loading never throws. */
 
 import { readJson } from './persisted'
 
@@ -35,13 +36,16 @@ export const DEFAULT_SETTINGS: Settings = {
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
 
+/** Switches that stay off when their saved value is present but not a boolean. */
+const FAIL_CLOSED: readonly (keyof FileOpsSettings)[] = ['master', 'trash']
+
 /** Parses a saved settings string. */
 export function parseSettings(raw: string | null): Settings {
   const saved = readJson(raw).fileOps
   const s = typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {}
   const d = DEFAULT_SETTINGS.fileOps
   const fileOps = Object.fromEntries(
-    (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], d[k])]),
+    (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], k in s && FAIL_CLOSED.includes(k) ? false : d[k])]),
   ) as unknown as FileOpsSettings
   return { fileOps }
 }

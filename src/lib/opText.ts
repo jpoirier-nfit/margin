@@ -36,5 +36,8 @@ export function describe(action: FileAction, record: OpRecord): string {
 /** The text of a toast shown when nothing was done because every item was skipped. */
 export const allSkipped = (n: number) => (n === 1 ? 'Skipped 1 item' : `Skipped ${n} items`)
 
-/** The backend's error text, without the "Error: " a rejected invoke can carry. */
-export const errorText = (e: unknown) => String(e).replace(/^Error: /, '')
+/** The backend's error text, without the "Error: " a rejected invoke can carry, and with its codes in words. */
+export function errorText(e: unknown): string {
+  const text = String(e).replace(/^Error: /, '')
+  return text === 'DESTINATION_EXISTS' ? 'Something with that name already exists where it came from.' : text
+}

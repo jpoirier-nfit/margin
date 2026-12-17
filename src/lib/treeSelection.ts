@@ -38,6 +38,10 @@ export const parentOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), 0
 export const nameOf = (p: string) => p.slice(p.lastIndexOf('/') + 1)
 export const isInside = (dir: string, p: string) => p === dir || p.startsWith(`${dir}/`)
 
+/** The paths that are not inside another of `paths`: an action on a folder covers what it holds, so a
+ *  selection holding a folder and its contents (Select All over an expanded folder) acts on the folder. */
+export const topLevel = (paths: string[]): string[] => paths.filter((p) => !paths.some((q) => q !== p && isInside(q, p)))
+
 /** What the pointer is over: a row, or the pane background (null). */
 export type DropOver = { path: string; isDir: boolean } | null
 

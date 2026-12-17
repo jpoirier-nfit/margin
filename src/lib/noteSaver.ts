@@ -96,8 +96,40 @@ export class NoteSaver {
   }
 }
 
+/** The saver of each note open in an editor, so a file operation can save a note before moving it. */
+const open = new Map<string, NoteSaver>()
+
+/** Records `saver` as the open editor of `path`; the returned function forgets it again. */
+export function trackSaver(path: string, saver: NoteSaver): () => void {
+  open.set(path, saver)
+  return () => void (open.get(path) === saver && open.delete(path))
+}
+
+/** Saves the open notes among `paths` and resolves to the ones whose edits could not be saved. */
+export async function flushNotes(paths: readonly string[]): Promise<string[]> {
+  const left: string[] = []
+  for (const p of paths) {
+    const s = open.get(p)
+    if (s && !(await s.flush())) left.push(p)
+  }
+  return left
+}
+
+/** Notes with edits that are not on disk: open editors with unsaved text and drafts of closed notes. */
+export const unsavedNotes = (): string[] => [
+  ...[...open].filter(([, s]) => s.dirty).map(([p]) => p),
+  ...[...drafts.keys()].filter((p) => !open.has(p)),
+]
+
 /** Text of notes closed while a save was refused, keyed by path, restored when the note reopens. */
 const drafts = new Map<string, NoteDraft>()
+
+/** Keeps drafts with their notes after a move or rename: `at` gives each path's new place. */
+export function remapDrafts(at: (p: string) => string) {
+  const entries = [...drafts]
+  drafts.clear()
+  for (const [p, d] of entries) drafts.set(at(p), d)
+}
 export const keepDraft = (path: string, draft: NoteDraft) => void drafts.set(path, draft)
 export function takeDraft(path: string): NoteDraft | undefined {
   const d = drafts.get(path)

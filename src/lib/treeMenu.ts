@@ -64,7 +64,7 @@ export function menuItems(ctx: MenuContext): MenuEntry[] {
   if (folder) {
     out.push(item('newNote', 'New note here'))
     if (ops && flags.newFileAnyType) out.push(item('newFile', 'New file here...'))
-    out.push(item('newFolder', 'New folder here'))
+    out.push(item('newFolder', 'New folder here', ops ? off(flags.newFolder, 'New folder') : null))
   }
   if (ops) {
     if (targets.length) {
