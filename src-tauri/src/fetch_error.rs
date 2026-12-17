@@ -129,7 +129,7 @@ mod tests {
     use super::*;
     use FetchErrorKind::*;
 
-    const URL: &str = "https://jpoirier-nfit@github.com/acme/widgets.git";
+    const URL: &str = "https://demo-user@github.com/acme/widgets.git";
 
     fn kind(raw: &str) -> FetchErrorKind {
         classify(raw, Some(("origin", URL)), false).kind
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn classifies_real_world_stderr() {
         let cases = [
-            ("fatal: could not read Password for 'https://jpoirier-nfit@github.com': terminal prompts disabled", AuthRequired),
+            ("fatal: could not read Password for 'https://demo-user@github.com': terminal prompts disabled", AuthRequired),
             ("fatal: could not read Username for 'https://github.com': terminal prompts disabled", AuthRequired),
             ("remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/acme/widgets.git/'", AuthRequired),
             ("git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.", AuthRequired),
@@ -171,7 +171,7 @@ mod tests {
             f.hint,
             "Run `git fetch` once in a terminal to store the login, or switch the remote to SSH: `git remote set-url origin git@github.com:acme/widgets.git`."
         );
-        assert!(!f.hint.contains("jpoirier"));
+        assert!(!f.hint.contains("demo-user"));
     }
 
     #[test]
