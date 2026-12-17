@@ -175,8 +175,10 @@ pub fn recent_files(
     Ok(Recent { files, hidden })
 }
 
-/// Parses `git status --porcelain=v1 -z` output into absolute path -> status.
-pub fn parse_porcelain(top: &str, raw: &str) -> HashMap<String, String> {
+/// Parses `git status --porcelain=v1 -z` output into absolute path -> status, leaving out untracked
+/// files `hide` matches. A tracked or staged change is always kept: the filter is for junk git does not
+/// know about, not for real changes.
+fn parse_porcelain(top: &str, raw: &str, hide: &Matcher) -> HashMap<String, String> {
     let mut map = HashMap::new();
     let mut parts = raw.split('\0');
     while let Some(part) = parts.next() {
@@ -194,13 +196,17 @@ pub fn parse_porcelain(top: &str, raw: &str) -> HashMap<String, String> {
         } else {
             "modified"
         };
+        if xy == "??" && hide.is_hidden_rel(path, false) {
+            continue;
+        }
         let abs: PathBuf = Path::new(top).join(path);
         map.insert(abs.to_string_lossy().into_owned(), status.to_string());
     }
     map
 }
 
-pub fn git_status(root: &str) -> HashMap<String, String> {
+/// Absolute path -> status for the repository holding `root`. Untracked files `hide` matches are left out.
+pub fn git_status(root: &str, hide: &Matcher) -> HashMap<String, String> {
     let git = crate::git_ops::Git::new(root);
     let Ok(top) = git.run(&["rev-parse", "--show-toplevel"]) else {
         return HashMap::new();
@@ -208,7 +214,7 @@ pub fn git_status(root: &str) -> HashMap<String, String> {
     let Ok(raw) = git.run(&["status", "--porcelain=v1", "-z", "-uall"]) else {
         return HashMap::new();
     };
-    parse_porcelain(top.trim(), &raw)
+    parse_porcelain(top.trim(), &raw, hide)
 }
 
 pub fn read_text(path: &str, max_bytes: u64) -> Result<TextFile, String> {
@@ -387,7 +393,7 @@ mod tests {
     #[test]
     fn parse_porcelain_maps_untracked_modified_deleted_and_renames() {
         let raw = "?? new.txt\0 M edit.txt\0 D gone.txt\0R  to.txt\0from.txt\0A  added.txt\0";
-        let m = parse_porcelain("/repo", raw);
+        let m = parse_porcelain("/repo", raw, &Matcher::default());
         assert_eq!(m["/repo/new.txt"], "new");
         assert_eq!(m["/repo/edit.txt"], "modified");
         assert_eq!(m["/repo/gone.txt"], "deleted");

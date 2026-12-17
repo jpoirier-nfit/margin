@@ -528,6 +528,7 @@ pub fn compare(
         }
     }
 
+    let tracked = files.len();
     if compare_sha.is_none() {
         let untracked = git.run(&["ls-files", "--others", "--exclude-standard", "-z"])?;
         let mut cache = LINE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -547,8 +548,11 @@ pub fn compare(
         }
         cache.retain_only(&seen);
     }
+    // Only untracked files are held back: a tracked change is a real change whatever its name.
+    let untracked = files.split_off(tracked);
+    let (hidden_files, shown): (Vec<_>, Vec<_>) = untracked.into_iter().partition(|f| hide.is_hidden_rel(&f.path, false));
+    files.extend(shown);
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let (hidden_files, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| hide.is_hidden_rel(&f.path, false));
     let added = files.iter().filter_map(|f| f.added).sum();
     let deleted = files.iter().filter_map(|f| f.deleted).sum();
     Ok(Compare { base_sha: start, compare_sha, files, hidden_files, added, deleted })
@@ -726,8 +730,11 @@ fn has_git_entry(dir: &Path) -> bool {
 
 /// The nearest directory at or above `start` that holds a `.git` directory or file (a worktree or
 /// submodule has a file). `start` may be a file. Only the filesystem is read, no git process runs.
+/// `start` is resolved first, so a repository reached through a symlinked folder is named by its real
+/// path, the same one `git rev-parse --show-toplevel` and `git status` report.
 pub fn find_repo_root(start: &str) -> Option<String> {
-    let start = Path::new(start);
+    let resolved = fs::canonicalize(start).ok();
+    let start = resolved.as_deref().unwrap_or(Path::new(start));
     let first = if start.is_dir() { start } else { start.parent()? };
     first.ancestors().find(|d| has_git_entry(d)).map(|d| d.to_string_lossy().into_owned())
 }
@@ -906,7 +913,7 @@ mod tests {
     #[test]
     fn find_repo_root_walks_up_from_a_folder_or_a_file_to_the_nearest_repo() {
         let d = tempdir().unwrap();
-        let plain = d.path().join("plain");
+        let plain = fs::canonicalize(d.path()).unwrap().join("plain");
         init_at(&plain.join("one/repo-a"));
         init_at(&plain.join("one/two/three/repo-b"));
         fs::create_dir_all(plain.join("one/repo-a/src/deep")).unwrap();
@@ -926,16 +933,17 @@ mod tests {
     #[test]
     fn find_repo_root_treats_a_worktree_and_a_submodule_git_file_as_a_repo() {
         let d = tempdir().unwrap();
-        let main = d.path().join("main");
+        let d = fs::canonicalize(d.path()).map(|p| (d, p)).unwrap();
+        let main = d.1.join("main");
         init_at(&main);
         commit(&main, "a.txt", "1");
-        let wt = d.path().join("wt");
+        let wt = d.1.join("wt");
         g(&main, &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()]);
         assert!(wt.join(".git").is_file());
         fs::create_dir_all(wt.join("inner")).unwrap();
         assert_eq!(find_repo_root(wt.join("inner").to_str().unwrap()), Some(wt.to_string_lossy().into_owned()));
 
-        let lib = d.path().join("lib");
+        let lib = d.1.join("lib");
         init_at(&lib);
         commit(&lib, "l.txt", "1");
         g(&main, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "sub"]);
@@ -943,6 +951,55 @@ mod tests {
         assert!(sub.join(".git").is_file());
         assert_eq!(find_repo_root(sub.to_str().unwrap()), Some(sub.to_string_lossy().into_owned()));
         assert_eq!(find_repo_root(main.join("a.txt").to_str().unwrap()), Some(main.to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn find_repo_root_names_a_repo_behind_a_symlinked_folder_by_its_real_path() {
+        let d = tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let real = base.join("real");
+        init_at(&real);
+        fs::create_dir_all(real.join("sub")).unwrap();
+        fs::create_dir_all(base.join("root")).unwrap();
+        std::os::unix::fs::symlink(&real, base.join("root/link")).unwrap();
+        let top = git_ops_toplevel(&base.join("root/link/sub"));
+        assert_eq!(find_repo_root(base.join("root/link/sub").to_str().unwrap()), Some(top.clone()));
+        assert_eq!(top, real.to_string_lossy());
+    }
+
+    fn git_ops_toplevel(dir: &Path) -> String {
+        g(dir, &["rev-parse", "--show-toplevel"]).trim().to_string()
+    }
+
+    #[test]
+    fn hide_filter_holds_back_only_untracked_files_never_tracked_changes() {
+        let d = repo();
+        let tracked = ["config.bak", "build.tmp/main.rs", "notes.md~", "Cargo.lock", "keep.txt"];
+        for f in tracked {
+            commit(d.path(), f, "one\n");
+        }
+        for f in tracked {
+            fs::write(d.path().join(f), "two\n").unwrap();
+        }
+        fs::write(d.path().join("junk.bak"), "x\n").unwrap();
+        fs::write(d.path().join("run.lock"), "x\n").unwrap();
+        let spec = crate::hidden::Spec { categories: vec!["swap".into(), "logs".into()], custom: vec![] };
+        let hide = Matcher::from_spec(&spec);
+
+        let c = compare(s(&d), "HEAD", None, true, &hide).unwrap();
+        let shown: Vec<_> = c.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(shown, ["Cargo.lock", "build.tmp/main.rs", "config.bak", "keep.txt", "notes.md~"]);
+        let held: Vec<_> = c.hidden_files.iter().map(|f| f.path.as_str()).collect();
+        // The user's own global ignore file may leave these out of the untracked list altogether.
+        assert!(held.iter().all(|p| ["junk.bak", "run.lock"].contains(p)), "{held:?}");
+        assert_eq!((c.added, c.deleted), (5, 5), "tracked changes count in the totals");
+
+        let status = crate::fs_ops::git_status(s(&d), &hide);
+        let top = fs::canonicalize(d.path()).unwrap();
+        for f in ["config.bak", "build.tmp/main.rs", "notes.md~", "Cargo.lock"] {
+            assert_eq!(status.get(&top.join(f).to_string_lossy().into_owned()).map(String::as_str), Some("modified"), "{f}");
+        }
+        assert!(!status.contains_key(&top.join("junk.bak").to_string_lossy().into_owned()));
     }
 
     #[test]
@@ -1002,6 +1059,19 @@ mod tests {
         assert_ne!(after_branch, after_commit);
         g(d.path(), &["checkout", "-q", "feat/x"]);
         assert_ne!(after_commit, fingerprint(s(&d)));
+    }
+
+    #[test]
+    fn fingerprint_changes_when_only_the_index_or_only_fetch_head_changes() {
+        let d = repo();
+        commit(d.path(), "a.txt", "1");
+        let before = fingerprint(s(&d));
+        fs::write(d.path().join("a.txt"), "staged").unwrap();
+        g(d.path(), &["add", "a.txt"]);
+        let staged = fingerprint(s(&d));
+        assert_ne!(before, staged, "a staged change moves only the index");
+        fs::write(d.path().join(".git/FETCH_HEAD"), "0000000000000000000000000000000000000000\t\tbranch 'main'\n").unwrap();
+        assert_ne!(staged, fingerprint(s(&d)), "a fetch writes FETCH_HEAD");
     }
 
     #[test]
@@ -1331,7 +1401,7 @@ mod tests {
         }
 
         let root = s(&d);
-        crate::fs_ops::git_status(root);
+        crate::fs_ops::git_status(root, &Matcher::none());
         let i = info(root);
         let c = compare(root, "HEAD", None, true, &Matcher::none()).unwrap();
         assert!(c.files.iter().any(|f| f.path == "a.txt"));
@@ -1434,7 +1504,7 @@ mod tests {
             setup(d.path(), &script(name, ""));
 
             let root = s(&d);
-            crate::fs_ops::git_status(root);
+            crate::fs_ops::git_status(root, &Matcher::none());
             let i = info(root);
             let _ = compare(root, "HEAD", None, true, &Matcher::none());
             let _ = file_diff(root, &i.head_sha, None, "a.txt", None);

@@ -75,14 +75,7 @@ fn set_hidden_patterns(spec: hidden::Spec) {
 
 #[tauri::command]
 async fn git_status(root: String) -> HashMap<String, String> {
-    blocking(move || {
-        let hide = hidden::current();
-        let mut map = fs_ops::git_status(&root);
-        if !hide.is_empty() {
-            map.retain(|path, _| !hide.is_hidden_abs(&root, path, false));
-        }
-        Ok(map)
-    })
+    blocking(move || Ok(fs_ops::git_status(&root, &hidden::current())))
     .await
     .unwrap_or_default()
 }
@@ -390,12 +383,16 @@ fn start_update_check(script: &Path) -> Result<(), String> {
                     Get new versions from the Releases page."
             .to_string());
     }
-    std::process::Command::new("bash")
+    let mut child = std::process::Command::new("bash")
         .arg(script)
         .arg("check-now")
         .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("check-now: {e}"))
+        .map_err(|e| format!("check-now: {e}"))?;
+    // Reaped when it exits, so a finished check leaves no zombie behind.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 /// Where the window may navigate: the app itself, the asset protocol (the PDF frame) and blank

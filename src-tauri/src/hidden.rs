@@ -84,7 +84,7 @@ fn compile(line: &str) -> Option<Rule> {
     if body.is_empty() || body.contains('/') || body.chars().all(|c| c == '*') {
         return None;
     }
-    let body = body.to_ascii_lowercase();
+    let body = body.to_lowercase();
     let stars = body.matches('*').count();
     let shape = if stars == 0 && !body.contains('?') {
         Shape::Exact(body)
@@ -124,7 +124,14 @@ impl Rule {
         if self.dirs_only && !is_dir {
             return false;
         }
-        let seg = segment.as_bytes();
+        // Patterns are lowercased in full (not only ASCII) when compiled; a name is folded the same way.
+        let folded;
+        let seg = if segment.is_ascii() {
+            segment.as_bytes()
+        } else {
+            folded = segment.to_lowercase();
+            folded.as_bytes()
+        };
         match &self.shape {
             Shape::Exact(s) => seg.eq_ignore_ascii_case(s.as_bytes()),
             Shape::Prefix(s) => seg.len() >= s.len() && seg[..s.len()].eq_ignore_ascii_case(s.as_bytes()),
@@ -181,16 +188,6 @@ impl Matcher {
             }
         }
         false
-    }
-
-    /// Like `is_hidden_rel` for an absolute path under `root`. A path outside `root` is not hidden.
-    pub fn is_hidden_abs(&self, root: &str, path: &str, is_dir: bool) -> bool {
-        match path.strip_prefix(root) {
-            Some(rest) if rest.is_empty() || rest.starts_with('/') || root.ends_with('/') => {
-                self.is_hidden_rel(rest, is_dir)
-            }
-            _ => false,
-        }
     }
 }
 
@@ -311,14 +308,12 @@ mod tests {
     fn matching_is_case_insensitive() {
         hides(&custom(&["*.ORIG"]), &["a.orig"]);
         hides(&only("macos"), &[".ds_store"]);
-    }
-
-    #[test]
-    fn absolute_paths_only_consider_segments_below_the_root() {
-        let m = only("swap");
-        assert!(!m.is_hidden_abs("/work/x.tmp", "/work/x.tmp/readme.md", false), "the root's own name is not judged");
-        assert!(m.is_hidden_abs("/work", "/work/a/b.swp", false));
-        assert!(!m.is_hidden_abs("/work", "/work/a/b.md", false));
-        assert!(!m.is_hidden_abs("/work", "/work2/b.swp", false), "a sibling prefix is outside the root");
+        hides(&custom(&["R\u{c9}SUM\u{c9}.txt", "\u{c9}T\u{c9}*", "*.\u{c9}X", "draft-\u{c9}?.md"]), &[
+            "r\u{e9}sum\u{e9}.TXT",
+            "\u{e9}t\u{e9} notes.md",
+            "a.\u{e9}x",
+            "DRAFT-\u{e9}1.md",
+        ]);
+        shows(&custom(&["\u{c9}T\u{c9}*"]), &["ete.md"]);
     }
 }
