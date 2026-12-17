@@ -18,8 +18,9 @@ void import('../main').then(async () => {
     const git = await import('../lib/gitStore')
     git.openDiff(`${ROOT}/src/components/Header.tsx`)
   }
-  if (scene !== 'notes' && scene !== 'create') return
+  if (scene !== 'notes' && scene !== 'create' && scene !== 'search') return
   const store = await import('../lib/store')
   if (scene === 'notes') store.setEditPath(NOTE)
+  if (scene === 'search') setTimeout(() => store.requestSearch({ mode: 'both', query: 'header' }), 800)
   if (scene === 'create') store.setCreating({ parent: `${ROOT}/docs`, kind: 'note' })
 })

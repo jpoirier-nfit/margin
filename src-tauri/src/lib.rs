@@ -2,9 +2,11 @@ mod bridge;
 mod fs_ops;
 mod git_ops;
 mod notes_ops;
+mod search_ops;
 
 use fs_ops::{Entry, TextFile};
 use git_ops::{Compare, GitInfo};
+use search_ops::{ContentHit, NameHit};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{collections::HashMap, path::Path, sync::Mutex, sync::mpsc, time::Duration};
 use tauri::{AppHandle, Emitter, State};
@@ -97,6 +99,36 @@ async fn save_note(
     force: bool,
 ) -> Result<f64, String> {
     notes_ops::save_note(&root, &path, &content, expected_mtime, force)
+}
+
+#[tauri::command]
+async fn search_names(
+    root: String,
+    query: String,
+    limit: usize,
+    respect_ignore: bool,
+) -> Result<Vec<NameHit>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        search_ops::search_names(&root, &query, limit, respect_ignore)
+    })
+    .await
+    .map_err(|e| format!("search: {e}"))?
+}
+
+#[tauri::command]
+async fn search_contents(
+    root: String,
+    query: String,
+    regex: bool,
+    case_sensitive: bool,
+    limit: usize,
+    respect_ignore: bool,
+) -> Result<Vec<ContentHit>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        search_ops::search_contents(&root, &query, regex, case_sensitive, limit, respect_ignore)
+    })
+    .await
+    .map_err(|e| format!("search: {e}"))?
 }
 
 fn state_dir() -> std::path::PathBuf {
@@ -202,6 +234,8 @@ pub fn run() {
             check_for_update,
             bridge::bridge_report_state,
             bridge::bridge_connect_command,
+            search_names,
+            search_contents,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

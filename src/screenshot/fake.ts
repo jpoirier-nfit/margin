@@ -167,6 +167,45 @@ index 3b1c2d4..8e7f6a5 100644
    )
  }
 `
+const SNIPPETS: Record<string, string[]> = {
+  'src/components/Header.tsx': ['export function Header() {', '  // The header collapses into a menu on small screens', '  return <header className="header">...</header>'],
+  'src/pages/Home.tsx': ['import { Header } from "../components/Header"', '<Header sticky />'],
+  'docs/launch-plan.md': ['The pricing page and the new header ship together on **Thursday**.', '- Rebuilt the header with a compact mobile menu', '- [x] Header redesign'],
+  'src/styles/theme.css': ['.header { background: var(--surface); }'],
+}
+
+function fuzzy(query: string, text: string): boolean {
+  let i = 0
+  for (const c of text.toLowerCase()) if (c === query[i]) i++
+  return i === query.length
+}
+
+function searchNames(query: string) {
+  const q = query.toLowerCase().replace(/\s/g, '')
+  const all = [...dirs().map((d) => ({ rel: d, dir: true })), ...Object.keys(FILES).map((f) => ({ rel: f, dir: false }))]
+  return all
+    .filter((x) => fuzzy(q, x.rel))
+    .map((x) => ({
+      path: abs(x.rel), name: nameOf(x.rel), rel_path: x.rel, is_dir: x.dir,
+      score: nameOf(x.rel).toLowerCase().includes(q) ? 100 : 10,
+    }))
+    .sort((a, b) => b.score - a.score || a.rel_path.localeCompare(b.rel_path))
+}
+
+function searchContents(query: string, caseSensitive: boolean) {
+  const q = caseSensitive ? query : query.toLowerCase()
+  return Object.entries(SNIPPETS).flatMap(([rel, lines]) =>
+    lines.flatMap((line, i) => {
+      const at = (caseSensitive ? line : line.toLowerCase()).indexOf(q)
+      if (at < 0) return []
+      const lead = line.length - line.trimStart().length
+      const snippet = line.trim()
+      return [{
+        path: abs(rel), rel_path: rel, line: i + 1, col_start: at - lead, col_end: at - lead + q.length, snippet,
+      }]
+    }),
+  )
+}
 
 export function handler(cmd: string, payload?: unknown): unknown {
   const args = (payload ?? {}) as Record<string, unknown>
@@ -190,6 +229,10 @@ export function handler(cmd: string, payload?: unknown): unknown {
       const text = FILES[rel]?.text ?? ''
       return { content: text, truncated: false, size: text.length, binary: false }
     }
+    case 'search_names':
+      return searchNames(String(args.query))
+    case 'search_contents':
+      return searchContents(String(args.query), Boolean(args.caseSensitive))
     case 'save_note':
       return now()
     case 'git_info':

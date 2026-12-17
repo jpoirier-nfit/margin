@@ -1,11 +1,11 @@
 import hljs from 'highlight.js/lib/common'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { extOf, formatSize, isNote, kindOf, parseCsv } from '../lib/fileKind'
-import { setEditPath, togglePin, useApp } from '../lib/store'
+import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { GitTabs } from './DiffView'
 import { NoteEditor } from './NoteEditor'
@@ -28,8 +28,27 @@ function Code({ text, path }: { text: string; path: string }) {
     return null
   }, [text, path])
   const lines = text.split('\n').length
+  const { jumpTo } = useApp()
+  const ref = useRef<HTMLDivElement>(null)
+  const [flash, setFlash] = useState<{ top: number; height: number } | null>(null)
+  useEffect(() => {
+    if (jumpTo?.path !== path || !ref.current) return
+    const style = getComputedStyle(ref.current.querySelector('.src') ?? ref.current)
+    const height = parseFloat(style.lineHeight) || 18
+    const top = (parseFloat(style.paddingTop) || 8) + (jumpTo.line - 1) * height
+    const scroller = ref.current.closest('.viewer-body')
+    if (scroller) scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 3)
+    setFlash({ top, height })
+    setJumpTo(null)
+  }, [jumpTo, path, html])
+  useEffect(() => {
+    if (!flash) return
+    const id = setTimeout(() => setFlash(null), 1600)
+    return () => clearTimeout(id)
+  }, [flash])
   return (
-    <div className="code">
+    <div className="code" ref={ref}>
+      {flash && <div className="jump-line" style={flash} />}
       <pre className="gutter">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
       {html === null ? (
         <pre className="src">{text}</pre>
@@ -70,6 +89,10 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   const [hex, setHex] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [raw, setRaw] = useState(false)
+  const { jumpTo } = useApp()
+  useEffect(() => {
+    if (jumpTo?.path === path) setRaw(true)
+  }, [jumpTo, path])
 
   useEffect(() => {
     let live = true

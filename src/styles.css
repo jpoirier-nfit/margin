@@ -181,3 +181,29 @@ label { color: var(--dim); white-space: nowrap; }
 .dtext.empty-cell { background: #14181e; }
 .dmark { display: inline-block; width: 14px; color: var(--dim); user-select: none; }
 .dtext.k-add .dmark { color: var(--new); } .dtext.k-del .dmark { color: var(--del); }
+.code { position: relative; }
+.jump-line { position: absolute; left: 0; right: 0; background: rgba(90, 162, 255, .28); pointer-events: none; animation: jump-fade 1.6s ease-out forwards; }
+@keyframes jump-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+
+.search { display: flex; flex-direction: column; height: 100%; }
+.search-controls { display: flex; gap: 6px; padding: 6px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.search-controls input { flex: 1; min-width: 140px; }
+.seg { display: flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 5px 5px 0; }
+.seg button.on { position: relative; }
+.search-controls button:disabled { opacity: .4; cursor: default; }
+.search-body { flex: 1; overflow: auto; min-height: 0; }
+.search-group { display: flex; justify-content: space-between; padding: 4px 8px; background: #0f1217; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
+.search-error { color: #ffb4b8; padding: 8px; }
+.search-row { display: flex; gap: 8px; align-items: baseline; padding: 2px 8px; cursor: default; white-space: nowrap; min-height: 22px; }
+.search-row:hover { background: #20252e; }
+.search-row.active { background: #243049; }
+.search-icon { width: 8px; color: var(--dim); flex: none; }
+.search-name { flex: none; }
+.search-path { min-width: 0; flex: 1; font-size: 12px; }
+.search-row.content { flex-direction: column; gap: 0; align-items: stretch; padding: 3px 8px; }
+.search-loc { flex: none; color: var(--accent); font-size: 12px; }
+.search-snippet { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12px ui-monospace, 'SF Mono', Menlo, monospace; color: var(--fg); }
+.search-snippet mark { background: rgba(229, 184, 92, .3); color: var(--fg); border-radius: 2px; }

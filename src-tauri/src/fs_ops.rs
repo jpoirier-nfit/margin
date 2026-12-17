@@ -51,7 +51,7 @@ fn entry_from(path: &Path, md: &fs::Metadata) -> Entry {
     }
 }
 
-fn walker(root: &Path, respect_ignore: bool) -> WalkBuilder {
+pub(crate) fn walker(root: &Path, respect_ignore: bool) -> WalkBuilder {
     let mut b = WalkBuilder::new(root);
     b.hidden(false)
         .git_ignore(respect_ignore)

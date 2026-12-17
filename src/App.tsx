@@ -11,11 +11,12 @@ import { startBridge } from './lib/bridge'
 import { QuickLook } from './QuickLook'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
+import { SearchPane } from './panes/SearchPane'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, onFsChanged, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
+  dismissError, onFsChanged, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -25,6 +26,7 @@ const PANES = {
   recent: { title: 'Recent edits', component: RecentPane },
   git: { title: 'Git', component: GitPane },
   changes: { title: 'Changes', component: ChangesPane },
+  search: { title: 'Search', component: SearchPane },
 } as const
 type PaneId = keyof typeof PANES
 
@@ -51,6 +53,11 @@ function defaultLayout(api: DockviewApi) {
     id: 'changes', component: 'changes', title: PANES.changes.title,
     position: { referencePanel: 'recent', direction: 'below' },
   })
+  api.addPanel({
+    id: 'search', component: 'search', title: PANES.search.title,
+    position: { referencePanel: 'tree', direction: 'within' },
+    inactive: true,
+  })
   api.getPanel('recent')?.api.setActive()
   api.getPanel('tree')?.api.setSize({ width: 280 })
   api.getPanel('recent')?.api.setSize({ width: 460 })
@@ -67,6 +74,18 @@ export default function App() {
   useEffect(() => setInput(app.root ?? ''), [app.root])
   useGitRefresh(app.root, app.tick)
   useGitAutoSync()
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.altKey || e.ctrlKey) return
+      const key = e.key.toLowerCase()
+      if (key === 'f' && e.shiftKey) requestSearch({})
+      else if (key === 'k' && !e.shiftKey) requestSearch({ mode: 'names' })
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   useEffect(() => {
     void resumeRoot()
     const off = listen<string[]>('fs-changed', (e) => onFsChanged(e.payload))
@@ -97,6 +116,16 @@ export default function App() {
     if (existing) api.removePanel(existing)
     else api.addPanel({ id, component: id, title: PANES[id].title })
   }
+
+  useEffect(() => {
+    const api = dock.current
+    if (!app.searchIntent || !api) return
+    const panel = api.getPanel('search') ?? api.addPanel({
+      id: 'search', component: 'search', title: PANES.search.title,
+      position: api.getPanel('tree') ? { referencePanel: 'tree', direction: 'within' } : undefined,
+    })
+    panel.api.setActive()
+  }, [app.searchIntent])
 
   const pickFolder = async () => {
     const dir = await open({ directory: true, defaultPath: app.root ?? undefined })
