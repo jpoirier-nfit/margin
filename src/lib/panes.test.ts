@@ -120,3 +120,38 @@ describe('files pane ids', () => {
     expect(savedTreePanes(saved([leaf(['tree', 'tree:3'], 'tree'), leaf(['viewer'], 'viewer')]))).toEqual(['tree:3'])
   })
 })
+
+describe('floating groups in a saved layout', () => {
+  const position = { left: 40, top: 60, width: 320, height: 240 }
+  const withFloating = (...floating: object[]) => ({ ...saved([leaf(['tree'], 'tree'), leaf(['viewer'], 'viewer')]), floatingGroups: floating })
+  const float = (views: string[]) => ({ data: { views, activeView: views[0], id: `f-${views[0]}` }, position })
+
+  it('keeps a floating group and its position when stripping a removed pane elsewhere', () => {
+    const out = withoutPanels(withFloating(float(['git'])), ['search']) as ReturnType<typeof withFloating>
+    expect(out.floatingGroups).toEqual([float(['git'])])
+  })
+
+  it('strips a removed pane from a floating group and keeps the group', () => {
+    const out = withoutPanels(withFloating(float(['git', 'search'])), ['search']) as ReturnType<typeof withFloating>
+    expect((out.floatingGroups[0] as ReturnType<typeof float>).data.views).toEqual(['git'])
+  })
+
+  it('drops a floating window that only held a removed pane, without discarding the layout', () => {
+    const out = withoutPanels(withFloating(float(['search']), float(['git'])), ['search']) as ReturnType<typeof withFloating>
+    expect(out.floatingGroups).toEqual([float(['git'])])
+  })
+
+  it('strips panes from the nested grid of a floating window', () => {
+    const nested = { grid: { root: { type: 'branch', data: [leaf(['git', 'search'], 'search'), leaf(['changes'], 'changes')] } }, position }
+    const out = withoutPanels(withFloating(nested), ['search']) as { floatingGroups: (typeof nested)[] }
+    expect(out.floatingGroups[0].grid.root.data[0].data.views).toEqual(['git'])
+  })
+
+  it('is not collapsed by a floating group mixing pane kinds', () => {
+    expect(isCollapsed(withFloating(float(['git', 'viewer'])))).toBe(false)
+  })
+
+  it('lists extra files panes that are floating', () => {
+    expect(savedTreePanes(withFloating(float(['tree:2'])))).toEqual(['tree:2'])
+  })
+})

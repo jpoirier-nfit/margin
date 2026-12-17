@@ -18,6 +18,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; `gitStore.ts` and `theme.ts` are the other two stores |
+| `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
 | `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
 | `src/lib/persisted.ts` | validates everything read back from localStorage (unit tested) |
 | `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
@@ -99,7 +100,7 @@ refuses `.git/`. The frontend reports its state with
 ## Screenshots
 
 `task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
-(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|git|repos bash scripts/screenshot.sh <out.png>` renders
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|git|repos|float|balance|maximize|minimums|dragover|dragover-light|ops bash scripts/screenshot.sh <out.png>` renders
 other states. Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas
