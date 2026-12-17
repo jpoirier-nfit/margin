@@ -16,7 +16,7 @@ import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import { addPane, addFilesPane, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
-import { isCollapsed, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
+import { isBrokenLayout, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
@@ -83,7 +83,7 @@ export default function App() {
     try {
       const saved = localStorage.getItem(LAYOUT_KEY)
       const layout = saved && withoutPanels(JSON.parse(saved), REMOVED_PANES)
-      if (layout && !isCollapsed(layout)) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
+      if (layout && !isBrokenLayout(layout)) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
       else {
         defaultLayout(e.api)
         savedTreePanes(layout).forEach((id) => addPane(e.api, id))

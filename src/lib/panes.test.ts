@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { homePosition, isCollapsed, isTreePane, nextTreePaneId, paneStatuses, savedTreePanes, withoutPanels } from './panes'
+import { homePosition, isBrokenLayout, isTreePane, nextTreePaneId, paneStatuses, savedTreePanes, withoutPanels } from './panes'
 
 describe('paneStatuses', () => {
   it('lists every pane in order and marks the closed ones', () => {
@@ -15,7 +15,7 @@ describe('paneStatuses', () => {
   })
 })
 
-const leaf = (views: string[], activeView: string) => ({ type: 'leaf', data: { views, activeView, id: 'g' }, size: 1 })
+const leaf = (views: string[], activeView: string) => ({ type: 'leaf', data: { views, activeView, id: `g-${views.join('+')}` }, size: 1 })
 const saved = (groups: ReturnType<typeof leaf>[]) => ({
   grid: { root: { type: 'branch', data: groups, size: 1 } },
   panels: Object.fromEntries(groups.flatMap((g) => g.data.views).map((id) => [id, { id }])),
@@ -82,27 +82,69 @@ describe('homePosition', () => {
   })
 })
 
-describe('isCollapsed', () => {
+describe('isBrokenLayout', () => {
   const layout = (groups: string[][]) => saved(groups.map((g) => leaf(g, g[0])))
+  /** What App does on launch: strip removed panes, then restore unless the layout is broken. */
+  const restored = (stored: unknown) => {
+    const out = withoutPanels(JSON.parse(JSON.stringify(stored)), ['search'])
+    return out && !isBrokenLayout(out) ? out : null
+  }
 
   it('is false for the default arrangement', () => {
-    expect(isCollapsed(layout([['tree'], ['viewer'], ['recent', 'git'], ['changes']]))).toBe(false)
+    expect(isBrokenLayout(layout([['tree'], ['viewer'], ['recent', 'git'], ['changes']]))).toBe(false)
   })
 
-  it('is true when Files and Preview share a group', () => {
-    expect(isCollapsed(layout([['tree', 'viewer'], ['recent', 'git']]))).toBe(true)
+  it('keeps a stack the user made: Files and Preview as tabs of one group', () => {
+    expect(isBrokenLayout(layout([['tree', 'viewer'], ['recent', 'git']]))).toBe(false)
   })
 
-  it('is true when Preview is stacked with the side panes', () => {
-    expect(isCollapsed(layout([['tree'], ['viewer', 'recent']]))).toBe(true)
+  it('keeps Preview stacked with the side panes', () => {
+    expect(isBrokenLayout(layout([['tree'], ['viewer', 'recent']]))).toBe(false)
+  })
+
+  it('a user-made stack survives a restart unchanged', () => {
+    const stack = layout([['tree', 'viewer', 'changes'], ['recent', 'git']])
+    expect(restored(stack)).toEqual(stack)
+  })
+
+  it('the screenshot case: closing Preview and reopening it gives Preview its own group again', () => {
+    const reopened = homePosition('viewer', without('viewer'))
+    expect(reopened).toEqual({ referencePanel: 'tree', direction: 'right' })
+    expect(isBrokenLayout(layout([['tree'], ['viewer'], ['recent', 'git'], ['changes']]))).toBe(false)
   })
 
   it('allows several files panes as tabs of one group', () => {
-    expect(isCollapsed(layout([['tree', 'tree:2'], ['viewer']]))).toBe(false)
+    expect(isBrokenLayout(layout([['tree', 'tree:2'], ['viewer']]))).toBe(false)
   })
 
-  it('is false for a layout with no grid', () => {
-    expect(isCollapsed({})).toBe(false)
+  it('is broken without a grid, panel table or docked pane', () => {
+    expect(isBrokenLayout({})).toBe(true)
+    expect(isBrokenLayout({ grid: layout([['tree']]).grid })).toBe(true)
+    expect(isBrokenLayout(layout([]))).toBe(true)
+  })
+
+  it('is broken when a group is empty or has no size', () => {
+    expect(isBrokenLayout(layout([['tree'], []]))).toBe(true)
+    const zero = layout([['tree'], ['viewer']])
+    zero.grid.root.data[1].size = 0
+    expect(isBrokenLayout(zero)).toBe(true)
+  })
+
+  it('is broken when a group id or a pane appears twice', () => {
+    const twice = layout([['tree'], ['viewer']])
+    twice.grid.root.data[1].data.id = twice.grid.root.data[0].data.id
+    expect(isBrokenLayout(twice)).toBe(true)
+    expect(isBrokenLayout(layout([['tree', 'viewer'], ['viewer']]))).toBe(true)
+  })
+
+  it('is broken when a pane cannot be shown', () => {
+    const missing = layout([['tree'], ['viewer']])
+    delete (missing.panels as Record<string, unknown>).viewer
+    expect(isBrokenLayout(missing)).toBe(true)
+    expect(isBrokenLayout(layout([['tree'], ['mystery']]))).toBe(true)
+    const wrongComponent = layout([['tree'], ['viewer']])
+    ;(wrongComponent.panels as Record<string, unknown>).viewer = { id: 'viewer', contentComponent: 'mystery' }
+    expect(isBrokenLayout(wrongComponent)).toBe(true)
   })
 })
 
@@ -147,8 +189,11 @@ describe('floating groups in a saved layout', () => {
     expect(out.floatingGroups[0].grid.root.data[0].data.views).toEqual(['git'])
   })
 
-  it('is not collapsed by a floating group mixing pane kinds', () => {
-    expect(isCollapsed(withFloating(float(['git', 'viewer'])))).toBe(false)
+  it('is not broken by a floating group mixing pane kinds', () => {
+    const l = withFloating(float(['git', 'tree:2']))
+    Object.assign(l.panels, { git: { id: 'git' }, 'tree:2': { id: 'tree:2' } })
+    expect(isBrokenLayout(l)).toBe(false)
+    expect(isBrokenLayout(withFloating(float(['viewer'])))).toBe(true)
   })
 
   it('lists extra files panes that are floating', () => {
