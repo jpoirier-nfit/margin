@@ -50,6 +50,8 @@ describe('names', () => {
     ['a/b', "Names can't contain / \\ or :"],
     ['a:b', "Names can't contain / \\ or :"],
     ['.env', "Names can't start with a dot."],
+    ['two\nlines', "Names can't contain control characters such as a line break."],
+    ['bell\u0007', "Names can't contain control characters such as a line break."],
     ['x'.repeat(201), 'That name is too long.'],
     ['é'.repeat(101), 'That name is too long.'],
     ['plan v2.md', null],

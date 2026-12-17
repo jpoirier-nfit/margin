@@ -180,11 +180,13 @@ async fn git_auth_test(root: String, route: git_auth::Route, config: git_auth::A
 
 #[tauri::command]
 async fn create_folder(root: String, parent: String, name: String) -> Result<String, String> {
+    file_ops::OPEN_ROOTS.writable(&root)?;
     notes_ops::create_folder(&root, &parent, &name)
 }
 
 #[tauri::command]
 async fn create_note(root: String, parent: String, name: String) -> Result<String, String> {
+    file_ops::OPEN_ROOTS.writable(&root)?;
     notes_ops::create_note(&root, &parent, &name)
 }
 
@@ -196,6 +198,7 @@ async fn save_note(
     expected_mtime: Option<f64>,
     force: bool,
 ) -> Result<f64, String> {
+    file_ops::OPEN_ROOTS.writable(&root)?;
     notes_ops::save_note(&root, &path, &content, expected_mtime, force)
 }
 
@@ -242,6 +245,7 @@ async fn file_ops_move(
     flags: FileOpsFlags,
 ) -> Result<OpRecord, String> {
     flags.require(flags.r#move, "Moving")?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::move_items(&root, &sources, &dest_dir, conflict)).await
 }
 
@@ -254,24 +258,28 @@ async fn file_ops_copy(
     flags: FileOpsFlags,
 ) -> Result<OpRecord, String> {
     flags.require(flags.copy, "Copying")?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::copy_items(&root, &sources, &dest_dir, conflict)).await
 }
 
 #[tauri::command]
 async fn file_ops_duplicate(root: String, path: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
     flags.require(flags.copy, "Copying")?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::duplicate(&root, &path)).await
 }
 
 #[tauri::command]
 async fn file_ops_rename(root: String, path: String, new_name: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
     flags.require(flags.rename, "Renaming")?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::rename(&root, &path, &new_name)).await
 }
 
 #[tauri::command]
 async fn file_ops_create_folder(root: String, parent: String, name: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
     flags.require(flags.new_folder, "New folder")?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::create_folder(&root, &parent, &name)).await
 }
 
@@ -279,12 +287,14 @@ async fn file_ops_create_folder(root: String, parent: String, name: String, flag
 #[tauri::command]
 async fn file_ops_create_file(root: String, parent: String, name: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
     flags.require_master()?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::create_file(&root, &parent, &name, flags.new_file_any_type)).await
 }
 
 #[tauri::command]
 async fn file_ops_trash(root: String, paths: Vec<String>, flags: FileOpsFlags) -> Result<OpRecord, String> {
     flags.require(flags.trash, "Move to Trash")?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::trash_items(&root, &paths)).await
 }
 
@@ -298,6 +308,7 @@ async fn file_ops_restore(
     flags: FileOpsFlags,
 ) -> Result<OpRecord, String> {
     flags.require_master()?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::restore_from_trash(&root, &trashed, &original, conflict)).await
 }
 
@@ -305,6 +316,7 @@ async fn file_ops_restore(
 #[tauri::command]
 async fn file_ops_move_exact(root: String, from: String, to: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
     flags.require_master()?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::move_exact(&root, &from, &to)).await
 }
 
@@ -313,6 +325,7 @@ async fn file_ops_move_exact(root: String, from: String, to: String, flags: File
 #[tauri::command]
 async fn file_ops_trash_for_undo(root: String, paths: Vec<String>, flags: FileOpsFlags) -> Result<OpRecord, String> {
     flags.require_master()?;
+    file_ops::OPEN_ROOTS.writable(&root)?;
     off_main(move || file_ops::trash_items(&root, &paths)).await
 }
 
@@ -414,9 +427,17 @@ fn is_noise(path: &str) -> bool {
     ["/node_modules/", "/target/"].iter().any(|s| path.contains(s))
 }
 
-/// Watches `root` and emits `fs-changed` with the changed paths, batched over 300 ms.
+/// Records a files pane's root as open, so file operations and note edits may run in it.
+#[tauri::command]
+async fn register_root(root: String) -> Result<(), String> {
+    file_ops::OPEN_ROOTS.register(&root)
+}
+
+/// Watches `root` and emits `fs-changed` with the changed paths, batched over 300 ms. The root is
+/// recorded as open (see `register_root`).
 #[tauri::command]
 fn watch_root(app: AppHandle, state: State<WatchState>, root: String) -> Result<(), String> {
+    file_ops::OPEN_ROOTS.register(&root)?;
     let (tx, rx) = mpsc::channel::<String>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(event) = res else { return };
@@ -486,6 +507,7 @@ pub fn run() {
             read_text,
             read_hex,
             watch_root,
+            register_root,
             create_folder,
             create_note,
             save_note,

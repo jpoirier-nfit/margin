@@ -275,6 +275,11 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     }
   }, [root, app.respectIgnore, app.tick])
 
+  // The backend runs file operations only in a root a pane has open.
+  useEffect(() => {
+    if (root) void api.registerRoot(root).catch(() => undefined)
+  }, [root])
+
   useEffect(() => {
     if (paneId !== TREE_PANE && root) panel.setTitle(`Files: ${root.slice(root.lastIndexOf('/') + 1) || root}`)
   }, [paneId, root, panel])

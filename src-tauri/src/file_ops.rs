@@ -10,13 +10,54 @@
 use crate::notes_ops;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     ffi::OsStr,
     fs, io,
     path::{Component, Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
 
 /// Returned by [`restore_from_trash`] when the original spot is taken and no conflict choice was given.
 pub const DESTINATION_EXISTS: &str = "DESTINATION_EXISTS";
+
+/// Folders that are never a root for a write: the disk root, top-level system folders and `/Users`.
+/// Home and every folder above it are refused as well (see [`OpenRoots::writable`]).
+const SYSTEM_DIRS: [&str; 16] = [
+    "/", "/System", "/Library", "/Applications", "/Users", "/Volumes", "/usr", "/bin", "/sbin", "/opt", "/etc",
+    "/var", "/tmp", "/private", "/private/etc", "/private/var",
+];
+
+/// The folders opened in Margin this session (the watched root and every files pane's root), canonical.
+/// Every write command names its root, and the root must be one of these, so a call cannot pick an
+/// arbitrary folder to write in.
+#[derive(Default)]
+pub struct OpenRoots(Mutex<HashSet<PathBuf>>);
+
+/// The roots of this app session.
+pub static OPEN_ROOTS: LazyLock<OpenRoots> = LazyLock::new(OpenRoots::default);
+
+impl OpenRoots {
+    /// Records `root` as open. Any existing folder can be opened and viewed; [`Self::writable`] decides writes.
+    pub fn register(&self, root: &str) -> Result<(), String> {
+        let canon = fs::canonicalize(root).map_err(|e| format!("{root}: {e}"))?;
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(canon);
+        Ok(())
+    }
+
+    /// `root` canonical, when it is open and is not home, a folder above home or a system folder.
+    pub fn writable(&self, root: &str) -> Result<PathBuf, String> {
+        let canon = canonical_root(root)?;
+        if !self.0.lock().unwrap_or_else(|e| e.into_inner()).contains(&canon) {
+            return Err("That folder is not open in Margin.".into());
+        }
+        let above_home = home().is_some_and(|h| h.starts_with(&canon));
+        let system = SYSTEM_DIRS.iter().any(|d| fs::canonicalize(d).is_ok_and(|c| c == canon) || Path::new(d) == canon);
+        if above_home || system {
+            return Err("Margin does not change files with your home folder, the disk root or a system folder open as the root. Open a folder inside it.".into());
+        }
+        Ok(canon)
+    }
+}
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -131,9 +172,12 @@ pub fn rename(root: &str, path: &str, new_name: &str) -> Result<OpRecord, String
     if target == src {
         return Ok(record(OpKind::Rename, vec![item(Some(&src), None, Outcome::Skipped, None)]));
     }
-    // A case-only change on a case-insensitive volume names the same file, so it cannot be exclusive.
-    let case_change = fs::symlink_metadata(&target)
-        .is_ok_and(|existing| fs::symlink_metadata(&src).is_ok_and(|m| same_file(&m, &existing)));
+    // A case-only change on a case-insensitive volume names the same file, so it cannot be exclusive. A
+    // hard link under another name is the same file too, but renaming onto it would do nothing.
+    let same_letters = src.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase() == name.to_lowercase());
+    let case_change = same_letters
+        && fs::symlink_metadata(&target)
+            .is_ok_and(|existing| fs::symlink_metadata(&src).is_ok_and(|m| same_file(&m, &existing)));
     let res = if case_change { fs::rename(&src, &target) } else { rename_new(&src, &target) };
     res.map_err(|e| match e.kind() {
         io::ErrorKind::AlreadyExists => format!("\"{name}\" already exists."),
@@ -212,7 +256,7 @@ fn transfer(
 ) -> Result<OpRecord, String> {
     let root = canonical_root(root)?;
     let dest = folder_in_root(&root, dest_dir)?;
-    let sources = resolve_all(&root, sources)?;
+    let sources = resolve_all(&root, sources, false)?;
     for src in &sources {
         if is_real_dir(src) && dest.starts_with(src) {
             return Err(format!("\"{}\" cannot go inside itself.", display_name(src)));
@@ -241,7 +285,8 @@ fn duplicate_with(root: &str, path: &str, bin: &dyn Bin) -> Result<OpRecord, Str
 
 fn trash_with(root: &str, paths: &[String], bin: &dyn Bin) -> Result<OpRecord, String> {
     let root = canonical_root(root)?;
-    let sources = resolve_all(&root, paths)?;
+    // The Trash keeps two items of one name apart, so only overlap matters here.
+    let sources = resolve_all(&root, paths, true)?;
     let mut journal = Journal::default();
     let mut items = vec![];
     for src in &sources {
@@ -269,6 +314,7 @@ fn restore_with(
         return Err(format!("\"{}\" is no longer in the Trash.", display_name(&trashed)));
     }
     let (parent, name) = split_new(original)?;
+    kept_or_valid_name(&trashed, name)?;
     let parent = fs::canonicalize(parent).map_err(|_| format!("The folder \"{}\" came from is gone.", display_name(Path::new(original))))?;
     let dir = folder_in_root(&root, &parent.to_string_lossy())?;
     let mut target = dir.join(name);
@@ -299,6 +345,7 @@ fn move_exact_with(root: &str, from: &str, to: &str, bin: &dyn Bin) -> Result<Op
     let root = canonical_root(root)?;
     let src = entry(&root, from)?;
     let (parent, name) = split_new(to)?;
+    kept_or_valid_name(&src, name)?;
     let dir = folder_in_root(&root, &parent.to_string_lossy())?;
     let target = dir.join(name);
     guard(&root, &target)?;
@@ -425,18 +472,23 @@ fn copy_then_trash(src: &Path, dst: &Path, bin: &dyn Bin, journal: &mut Journal)
     Ok(())
 }
 
-/// Copies `src` to `dst`, which must not exist. A partial copy is removed.
+/// Copies `src` to `dst`, which must not exist. A partial copy is removed, or named in the error when
+/// it could not be.
 fn copy_new(src: &Path, dst: &Path) -> Result<(), String> {
     if exists(dst) {
         return Err(format!("\"{}\" already exists.", display_name(dst)));
     }
     copy_tree(src, dst).map_err(|e| {
-        let _ = remove_own(dst);
-        format!("Could not copy \"{}\": {e}.", display_name(src))
+        let left = match remove_own(dst) {
+            Ok(()) => String::new(),
+            Err(r) => format!(" A partial copy is left at \"{}\" ({r}).", lossy(dst)),
+        };
+        format!("Could not copy \"{}\": {e}.{left}", display_name(src))
     })
 }
 
-/// Recursive copy. Symlinks are copied as links, never followed.
+/// Recursive copy. Symlinks are copied as links, never followed. A pipe, socket or device is refused:
+/// reading a pipe would wait forever for a writer.
 fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
@@ -448,18 +500,41 @@ fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
             copy_tree(&e.path(), &dst.join(e.file_name()))?;
         }
         fs::set_permissions(dst, meta.permissions())
-    } else {
+    } else if meta.is_file() {
         fs::copy(src, dst).map(|_| ())
+    } else {
+        Err(io::Error::other(format!(
+            "\"{}\" is a pipe, socket or device, which Margin does not copy",
+            display_name(src)
+        )))
     }
 }
 
-/// Removes something this module just created (a copy), as part of a rollback.
+/// Removes something this module just created (a copy), as part of a rollback. Folders the copy made
+/// read-only are made writable first so their contents can go.
 fn remove_own(p: &Path) -> io::Result<()> {
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(p),
+        Ok(m) if m.is_dir() => {
+            let _ = make_writable(p);
+            fs::remove_dir_all(p)
+        }
         Ok(_) => fs::remove_file(p),
         Err(_) => Ok(()),
     }
+}
+
+/// Adds owner write and search permission to `p` and every folder below it (links are not followed).
+fn make_writable(p: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let m = fs::symlink_metadata(p)?;
+    if !m.is_dir() {
+        return Ok(());
+    }
+    fs::set_permissions(p, fs::Permissions::from_mode(m.permissions().mode() | 0o700))?;
+    for e in fs::read_dir(p)?.flatten() {
+        let _ = make_writable(&e.path());
+    }
+    Ok(())
 }
 
 enum Step {
@@ -517,6 +592,15 @@ fn entry(root: &Path, input: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Undo puts an item back under its own name, whatever it is (a moved `.gitignore` comes back as
+/// `.gitignore`); a different name must pass the same rules as a rename.
+fn kept_or_valid_name(item: &Path, name: &OsStr) -> Result<(), String> {
+    if item.file_name() == Some(name) {
+        return Ok(());
+    }
+    notes_ops::validate_name(&name.to_string_lossy()).map(|_| ())
+}
+
 /// Splits an absolute path into its parent and a plain last component (no `.` or `..`).
 fn split_new(input: &str) -> Result<(&Path, &OsStr), String> {
     let p = Path::new(input);
@@ -556,8 +640,9 @@ fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").and_then(|h| fs::canonicalize(h).ok())
 }
 
-/// Resolves every source before anything changes, refusing duplicates, nesting and repeated names.
-fn resolve_all(root: &Path, inputs: &[String]) -> Result<Vec<PathBuf>, String> {
+/// Resolves every source before anything changes, refusing duplicates and nesting, and repeated names
+/// unless `same_names_ok`.
+fn resolve_all(root: &Path, inputs: &[String], same_names_ok: bool) -> Result<Vec<PathBuf>, String> {
     if inputs.is_empty() {
         return Err("Nothing is selected.".into());
     }
@@ -570,7 +655,7 @@ fn resolve_all(root: &Path, inputs: &[String]) -> Result<Vec<PathBuf>, String> {
             let same = a.file_name().zip(b.file_name()).is_some_and(|(x, y)| {
                 x.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase()
             });
-            if same {
+            if same && !same_names_ok {
                 return Err(format!("Two selected items are named \"{}\".", display_name(a)));
             }
         }
@@ -1200,6 +1285,102 @@ mod tests {
         );
         let c: Conflict = serde_json::from_str("\"keep_both\"").unwrap();
         assert_eq!(c, Conflict::KeepBoth);
+    }
+
+    #[test]
+    fn writes_run_only_in_an_open_root_that_is_not_home_above_home_or_a_system_folder() {
+        let t = Tree::new();
+        let other = Tree::new();
+        let roots = OpenRoots::default();
+        assert!(roots.writable(&t.r()).unwrap_err().contains("not open in Margin"));
+        roots.register(&t.r()).unwrap();
+        assert_eq!(roots.writable(&t.r()).unwrap(), t.root);
+        assert!(roots.writable(&other.r()).is_err(), "only the registered root");
+        let home = home().unwrap();
+        for dangerous in [lossy(&home), lossy(home.parent().unwrap()), "/".into(), "/Library".into(), "/tmp".into()] {
+            roots.register(&dangerous).unwrap();
+            let err = roots.writable(&dangerous).unwrap_err();
+            assert!(err.contains("home folder, the disk root or a system folder"), "{dangerous}: {err}");
+        }
+        assert!(roots.writable(&format!("{}/missing", t.r())).is_err());
+    }
+
+    #[test]
+    fn undo_moves_refuse_a_new_dot_name_but_put_an_item_back_under_its_own() {
+        let t = Tree::new();
+        let bin = FakeBin::new();
+        t.file("note.md", "n");
+        t.file(".gitignore", "g");
+        t.dir("dest");
+        for bad in [".zshrc", "com.evil\nplist"] {
+            let err = move_exact_with(&t.r(), &t.s("note.md"), &format!("{}/{bad}", t.r()), &bin).unwrap_err();
+            assert!(err.contains("Names can't"), "{bad:?}: {err}");
+        }
+        let rec = mv(&t, &[".gitignore"], "dest", Conflict::Skip, &bin).unwrap();
+        move_exact_with(&t.r(), rec.items[0].to.as_ref().unwrap(), &t.s(".gitignore"), &bin).unwrap();
+        assert_eq!(t.read(".gitignore"), "g");
+
+        let trashed = trash_with(&t.r(), &[t.s("note.md")], &bin).unwrap().items[0].to.clone().unwrap();
+        let err = restore_with(&t.r(), &trashed, &t.s(".zshrc"), None, &bin).unwrap_err();
+        assert!(err.contains("Names can't"), "{err}");
+        restore_with(&t.r(), &trashed, &t.s("note.md"), None, &bin).unwrap();
+        let dot = trash_with(&t.r(), &[t.s(".gitignore")], &bin).unwrap().items[0].to.clone().unwrap();
+        let fake_trash_name = Path::new(&dot).file_name().unwrap().to_string_lossy().into_owned();
+        assert!(restore_with(&t.r(), &dot, &t.s(&fake_trash_name), None, &bin).is_ok(), "the name it has in the Trash");
+    }
+
+    #[test]
+    fn copying_a_folder_with_a_pipe_refuses_quickly_and_leaves_no_partial_copy() {
+        let t = Tree::new();
+        t.file("dir/a.txt", "A");
+        assert!(std::process::Command::new("mkfifo").arg(t.p("dir/z-pipe")).status().unwrap().success());
+        t.dir("dest");
+        let (root, src, dest) = (t.r(), t.s("dir"), t.s("dest"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(transfer(&root, &[src], &dest, Conflict::Skip, Mode::Copy, &FakeBin::new()));
+        });
+        let res = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("copying a pipe must not hang");
+        let err = res.unwrap_err();
+        assert!(err.contains("pipe, socket or device"), "{err}");
+        assert_eq!(fs::read_dir(t.p("dest")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn rolling_back_a_copy_removes_read_only_folders_it_made() {
+        let t = Tree::new();
+        t.file("copy/sub/x.txt", "x");
+        t.file("copy/y.txt", "y");
+        chmod(&t.p("copy/sub"), 0o555);
+        chmod(&t.p("copy"), 0o555);
+        let res = remove_own(&t.p("copy"));
+        if t.has("copy") {
+            chmod(&t.p("copy"), 0o755);
+            chmod(&t.p("copy/sub"), 0o755);
+        }
+        res.unwrap();
+        assert!(!t.has("copy"));
+    }
+
+    #[test]
+    fn renaming_onto_a_hard_link_of_itself_is_refused_not_reported_done() {
+        let t = Tree::new();
+        t.file("a.txt", "A");
+        fs::hard_link(t.p("a.txt"), t.p("b.txt")).unwrap();
+        let err = rename(&t.r(), &t.s("a.txt"), "b.txt").unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert!(t.has("a.txt") && t.has("b.txt"));
+    }
+
+    #[test]
+    fn two_selected_items_with_one_name_can_go_to_the_trash_together() {
+        let t = Tree::new();
+        let bin = FakeBin::new();
+        t.file("a/x.txt", "1");
+        t.file("b/x.txt", "2");
+        let rec = trash_with(&t.r(), &[t.s("a/x.txt"), t.s("b/x.txt")], &bin).unwrap();
+        assert_eq!(rec.items.len(), 2);
+        assert!(!t.has("a/x.txt") && !t.has("b/x.txt"));
     }
 
     /// Removes an item from the real Trash when the test ends, pass or fail.

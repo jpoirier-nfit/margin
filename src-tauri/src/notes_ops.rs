@@ -19,7 +19,7 @@ pub fn is_note_path(path: &Path) -> bool {
         .is_some_and(|e| NOTE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// A single path component: no separators, no dot-names, nothing hidden.
+/// A single path component: no separators, no dot-names, nothing hidden, no control characters.
 pub(crate) fn validate_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -33,6 +33,9 @@ pub(crate) fn validate_name(name: &str) -> Result<&str, String> {
     }
     if name.starts_with('.') {
         return Err("Names can't start with a dot.".into());
+    }
+    if name.chars().any(char::is_control) {
+        return Err("Names can't contain control characters such as a line break.".into());
     }
     Ok(name)
 }
@@ -189,7 +192,7 @@ mod tests {
     #[test]
     fn names_with_separators_dots_or_nothing_are_rejected() {
         let d = tempdir().unwrap();
-        for bad in ["", "  ", "a/b", "..", "../x", ".hidden", "a\\b", "x:y", &"n".repeat(300)] {
+        for bad in ["", "  ", "a/b", "..", "../x", ".hidden", "a\\b", "x:y", "two\nlines", "tab\there", "bell\u{7}", &"n".repeat(300)] {
             assert!(create_note(s(d.path()), s(d.path()), bad).is_err(), "{bad:?}");
             assert!(create_folder(s(d.path()), s(d.path()), bad).is_err(), "{bad:?}");
         }

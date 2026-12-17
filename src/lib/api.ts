@@ -78,6 +78,8 @@ export const api = {
   saveNote: (root: string, path: string, content: string, expectedMtime: number | null, force: boolean) =>
     invoke<number>('save_note', { root, path, content, expectedMtime, force }),
   watchRoot: (root: string) => invoke<void>('watch_root', { root }),
+  /** Records a files pane's root as open; file operations and note edits run only in an open root. */
+  registerRoot: (root: string) => invoke<void>('register_root', { root }),
   gitInfo: (root: string) => invoke<GitInfo>('git_info', { root }),
   /** The repository holding `path`, found by walking up; null when there is none. */
   gitRepoRoot: (path: string) => invoke<string | null>('git_repo_root', { path }),
