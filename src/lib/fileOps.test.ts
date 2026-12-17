@@ -46,12 +46,12 @@ describe('inverse', () => {
       it_('/r/b', '/r/d/b', { outcome: 'replaced', replaced: { original: '/r/d/b', trashed: '/T/b' } }),
     ])
     expect(inverse(copy)).toEqual([
-      { op: 'trash', paths: ['/r/d/b', '/r/d/a 2'] },
+      { op: 'trashForUndo', paths: ['/r/d/b', '/r/d/a 2'] },
       { op: 'restore', trashed: '/T/b', original: '/r/d/b' },
     ])
-    expect(inverse(rec('create_folder', [it_(null, '/r/new')]))).toEqual([{ op: 'trash', paths: ['/r/new'] }])
-    expect(inverse(rec('create_file', [it_(null, '/r/n.md')]))).toEqual([{ op: 'trash', paths: ['/r/n.md'] }])
-    expect(inverse(rec('restore', [it_('/T/a', '/r/a')]))).toEqual([{ op: 'trash', paths: ['/r/a'] }])
+    expect(inverse(rec('create_folder', [it_(null, '/r/new')]))).toEqual([{ op: 'trashForUndo', paths: ['/r/new'] }])
+    expect(inverse(rec('create_file', [it_(null, '/r/n.md')]))).toEqual([{ op: 'trashForUndo', paths: ['/r/n.md'] }])
+    expect(inverse(rec('restore', [it_('/T/a', '/r/a')]))).toEqual([{ op: 'trashForUndo', paths: ['/r/a'] }])
   })
 
   it('restores trashed items from where the Trash put them', () => {
@@ -59,6 +59,17 @@ describe('inverse', () => {
       { op: 'restore', trashed: '/T/b 2', original: '/r/b' },
       { op: 'restore', trashed: '/T/a', original: '/r/a' },
     ])
+  })
+
+  it('undoes every kind with master-only steps, never a feature-gated one', () => {
+    const replaced = { original: '/r/d/x', trashed: '/T/x' }
+    const kinds: OpRecord['kind'][] = ['move', 'copy', 'rename', 'create_folder', 'create_file', 'trash', 'restore']
+    const masterOnly = new Set<FileAction['op']>(['moveExact', 'restore', 'trashForUndo'])
+    for (const kind of kinds) {
+      const steps = inverse(rec(kind, [it_('/r/x', '/r/d/x', { outcome: 'replaced', replaced })]))
+      expect(steps.length, kind).toBeGreaterThan(0)
+      for (const s of steps) expect(masterOnly.has(s.op), `${kind}: ${s.op}`).toBe(true)
+    }
   })
 
   it('has nothing to undo when every item was skipped', () => {

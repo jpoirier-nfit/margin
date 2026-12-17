@@ -197,6 +197,11 @@ impl FileOpsFlags {
             Ok(())
         }
     }
+
+    /// Undo and creating a file need only the master switch.
+    fn require_master(&self) -> Result<(), String> {
+        self.require(true, "")
+    }
 }
 
 async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -248,7 +253,7 @@ async fn file_ops_create_folder(root: String, parent: String, name: String, flag
 /// Notes only unless "any file type" is on in Settings.
 #[tauri::command]
 async fn file_ops_create_file(root: String, parent: String, name: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
-    flags.require(true, "")?;
+    flags.require_master()?;
     off_main(move || file_ops::create_file(&root, &parent, &name, flags.new_file_any_type)).await
 }
 
@@ -267,15 +272,23 @@ async fn file_ops_restore(
     conflict: Option<Conflict>,
     flags: FileOpsFlags,
 ) -> Result<OpRecord, String> {
-    flags.require(true, "")?;
+    flags.require_master()?;
     off_main(move || file_ops::restore_from_trash(&root, &trashed, &original, conflict)).await
 }
 
 /// Undo: moves an item back to the exact path it came from. Needs only the master switch.
 #[tauri::command]
 async fn file_ops_move_exact(root: String, from: String, to: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
-    flags.require(true, "")?;
+    flags.require_master()?;
     off_main(move || file_ops::move_exact(&root, &from, &to)).await
+}
+
+/// Undo of a copy, a create or a put-back: trashes what that action made. Needs only the master
+/// switch, so undo still works when the Move to Trash switch is off.
+#[tauri::command]
+async fn file_ops_trash_for_undo(root: String, paths: Vec<String>, flags: FileOpsFlags) -> Result<OpRecord, String> {
+    flags.require_master()?;
+    off_main(move || file_ops::trash_items(&root, &paths)).await
 }
 
 #[tauri::command]
@@ -458,6 +471,7 @@ pub fn run() {
             file_ops_trash,
             file_ops_restore,
             file_ops_move_exact,
+            file_ops_trash_for_undo,
             git_info,
             git_repo_root,
             git_repos_under,
@@ -496,6 +510,15 @@ mod tests {
         assert_eq!(off.require(true, "").unwrap_err(), "File operations are disabled in Settings.");
         let missing: FileOpsFlags = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(missing.require(true, "").is_err(), "missing flags count as off");
+    }
+
+    #[test]
+    fn undo_needs_only_the_master_switch() {
+        let master_only: FileOpsFlags = serde_json::from_value(serde_json::json!({ "master": true })).unwrap();
+        assert!(master_only.require(master_only.trash, "Move to Trash").is_err());
+        assert!(master_only.require_master().is_ok());
+        let off = FileOpsFlags { master: false, ..master_only };
+        assert_eq!(off.require_master().unwrap_err(), "File operations are disabled in Settings.");
     }
 
     #[test]

@@ -36,10 +36,13 @@ export type FileAction =
   | { op: 'trash'; paths: string[] }
   | { op: 'restore'; trashed: string; original: string }
   | { op: 'moveExact'; from: string; to: string }
+  /** Undo of a copy, a create or a put-back: trashes what that action made. Gated by the master switch only. */
+  | { op: 'trashForUndo'; paths: string[] }
 
 export type RunAction = (action: FileAction) => Promise<OpRecord>
 
-/** The actions that undo `record`, in the order to run them. */
+/** The actions that undo `record`, in the order to run them. They are `moveExact`, `restore` and
+ *  `trashForUndo`, which need only the master switch, so Undo works with any feature switch off. */
 export function inverse(record: OpRecord): FileAction[] {
   const steps: FileAction[] = []
   const items = [...record.items].reverse().filter((i) => i.to !== null)
@@ -58,7 +61,7 @@ export function inverse(record: OpRecord): FileAction[] {
     case 'create_folder':
     case 'create_file':
     case 'restore':
-      if (items.length) steps.push({ op: 'trash', paths: items.map((i) => i.to!) })
+      if (items.length) steps.push({ op: 'trashForUndo', paths: items.map((i) => i.to!) })
       items.forEach(restoreReplaced)
       break
     case 'trash':

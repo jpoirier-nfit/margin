@@ -115,6 +115,8 @@ export const api = {
     invoke<OpRecord>('file_ops_restore', { root, trashed, original, conflict, flags }),
   fileMoveExact: (root: string, from: string, to: string, flags: FileOpsSettings) =>
     invoke<OpRecord>('file_ops_move_exact', { root, from, to, flags }),
+  fileTrashForUndo: (root: string, paths: string[], flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_trash_for_undo', { root, paths, flags }),
 }
 
 /** Runs one file action; `UndoStack` takes `(a) => runFileAction(root, a, flags)`. */
@@ -129,6 +131,7 @@ export function runFileAction(root: string, a: FileAction, flags: FileOpsSetting
     case 'trash': return api.fileTrash(root, a.paths, flags)
     case 'restore': return api.fileRestore(root, a.trashed, a.original, null, flags)
     case 'moveExact': return api.fileMoveExact(root, a.from, a.to, flags)
+    case 'trashForUndo': return api.fileTrashForUndo(root, a.paths, flags)
   }
 }
 
