@@ -342,6 +342,21 @@ label { color: var(--dim); white-space: nowrap; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover { filter: brightness(1.08); }
 
+.menu-list.settings { left: auto; right: 0; width: 380px; max-width: 90vw; padding: 6px 12px 10px; }
+.settings section + section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+.settings-title { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); margin: 4px 0 6px; }
+.settings-row { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; color: var(--fg); white-space: normal; cursor: pointer; }
+.settings-row input[type=checkbox] { margin-top: 3px; }
+.settings-row.master { font-weight: 600; }
+.settings-row.master .settings-help { font-weight: 400; }
+.settings-row label { color: var(--fg); }
+.settings-row select { padding: 1px 6px; margin-left: 4px; }
+.settings-group { padding-left: 20px; }
+.settings-group.off .settings-row { opacity: .45; cursor: default; }
+.settings-help { display: block; font-size: 11px; }
+.settings-note { margin-top: 6px; }
+.menu-list .settings-link { display: inline-flex; width: auto; padding: 2px 0; color: var(--accent); }
+.menu-list .settings-link:hover { background: none; text-decoration: underline; }
 [data-theme="light"] .toast, [data-theme="light"] .conflict { box-shadow: 0 8px 24px rgba(0,0,0,.18); }
 [data-theme="light"] .modal-backdrop { background: rgba(20,24,32,.25); }
 [data-theme="light"] button.primary { background: var(--accent); color: #fff; }

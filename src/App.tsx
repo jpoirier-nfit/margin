@@ -9,6 +9,7 @@ import { UpdateBar } from './UpdateBar'
 import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
 import { HiddenMenu } from './HiddenMenu'
 import { ConflictDialog, EDIT_MENU, FileOpsToast, useFileOpsShortcuts } from './FileOpsUI'
+import { SettingsMenu } from './SettingsMenu'
 import { startBridge } from './lib/bridge'
 import { bindCloseTabToMenu } from './lib/closeTab'
 import { QuickLook } from './QuickLook'
@@ -200,6 +201,7 @@ export default function App() {
             </>
           )}
         </span>
+        <SettingsMenu onShowHidden={() => setViewOpen(true)} />
         <button onClick={() => dock.current && defaultLayout(dock.current)}>Reset layout</button>
         <ConnectClaude />
         <ThemeToggle />
