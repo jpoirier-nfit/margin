@@ -35,10 +35,16 @@ pub struct UiState {
     pub pinned: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     pub token: String,
     pub port: u16,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config").field("token", &"<redacted>").field("port", &self.port).finish()
+    }
 }
 
 pub struct Request<'a> {
@@ -363,8 +369,8 @@ fn random_token() -> std::io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Reads `bridge.json` in `dir`, creating it (mode 0600) with a fresh token when absent. The
-/// stored token is kept across launches; the port is updated to the one actually bound.
+/// The token stored in `bridge.json` in `dir`, or a fresh one when there is none. `write_config`
+/// saves it, so the token stays the same across launches.
 pub fn load_or_create_token(dir: &Path) -> Result<String, String> {
     let file = dir.join("bridge.json");
     if let Some(token) = fs::read_to_string(&file)
@@ -383,10 +389,11 @@ pub fn write_config(dir: &Path, cfg: &Config) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tmp = dir.join("bridge.json.tmp");
     let body = json!({"token": cfg.token, "port": cfg.port}).to_string();
+    // A fresh file every time: a leftover temp file keeps its own mode, and a symlink would be followed.
+    let _ = fs::remove_file(&tmp);
     let mut f = fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&tmp)
         .map_err(|e| format!("bridge.json: {e}"))?;
@@ -792,6 +799,31 @@ mod tests {
         assert_eq!(mode, 0o600);
         assert_eq!(load_or_create_token(d.path()).unwrap(), token);
         assert_ne!(random_token().unwrap(), token);
+    }
+
+    #[test]
+    fn config_file_is_0600_even_over_a_leftover_temp_file_or_symlink() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempdir().unwrap();
+        let tmp = d.path().join("bridge.json.tmp");
+        fs::write(&tmp, "old").unwrap();
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644)).unwrap();
+        write_config(d.path(), &cfg()).unwrap();
+        let mode = fs::metadata(d.path().join("bridge.json")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let outside = tempdir().unwrap();
+        let target = outside.path().join("victim");
+        fs::write(&target, "keep").unwrap();
+        std::os::unix::fs::symlink(&target, &tmp).unwrap();
+        write_config(d.path(), &cfg()).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    #[test]
+    fn config_debug_output_hides_the_token() {
+        let shown = format!("{:?}", cfg());
+        assert!(!shown.contains(TOKEN) && shown.contains("5000"), "{shown}");
     }
 
     #[test]
