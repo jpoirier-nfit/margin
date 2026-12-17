@@ -147,7 +147,16 @@ async fn update_status() -> Option<serde_json::Value> {
 #[tauri::command]
 async fn check_for_update() -> Result<(), String> {
     let repo = option_env!("MARGIN_SRC_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR"));
-    let script = Path::new(repo).join("../scripts/agent.sh");
+    start_update_check(&Path::new(repo).join("../scripts/agent.sh"))
+}
+
+/// Runs the updater's `check-now`. A downloaded build has no checkout to update from.
+fn start_update_check(script: &Path) -> Result<(), String> {
+    if !script.is_file() {
+        return Err("This copy of Margin was not built from a local checkout, so it cannot update itself. \
+                    Get new versions from the Releases page."
+            .to_string());
+    }
     std::process::Command::new("bash")
         .arg(script)
         .arg("check-now")
@@ -263,7 +272,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_app_url, is_noise};
+    use super::{is_app_url, is_noise, start_update_check};
+
+    #[test]
+    fn update_check_explains_a_build_without_a_checkout() {
+        let err = start_update_check(std::path::Path::new("/nonexistent/scripts/agent.sh")).unwrap_err();
+        assert!(err.contains("cannot update itself"), "{err}");
+    }
 
     #[test]
     fn navigation_stays_inside_the_app() {
