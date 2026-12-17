@@ -81,3 +81,5 @@ token stored in `~/Library/Application Support/Margin/`.
 <sub>Built with Tauri, React and Rust. Curious how it works or want to help? See
 [CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: release steps are under
 Releasing in CLAUDE.md.</sub>
+
+License: MIT. If you use or redistribute it, keep the copyright notice.
