@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type Entry } from '../lib/api'
 import {
-  expand, onFsChanged, select, setCreating, setEditPath, toggleExpanded, useApp,
+  expand, onFsChanged, select, setCreating, setEditPath, setRoot, toggleExpanded, useApp,
 } from '../lib/store'
 
 interface MenuState {
@@ -167,6 +167,7 @@ export function TreePane() {
         <div className="ctx" style={{ left: menu.x, top: menu.y }}>
           <button onClick={() => startCreating(menu.dir, 'note')}>New note here</button>
           <button onClick={() => startCreating(menu.dir, 'folder')}>New folder here</button>
+          {menu.dir !== app.root && <button onClick={() => void setRoot(menu.dir)}>Set as root</button>}
         </div>
       )}
     </div>
