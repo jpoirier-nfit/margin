@@ -1,12 +1,14 @@
 import { mockConvertFileSrc, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
-import { EXPANDED, handler, NOTE, ROOT, SELECTED } from './fake'
+import { EXPANDED, handler, NOTE, PINNED, ROOT, SELECTED } from './fake'
 
 const scene = new URLSearchParams(location.search).get('scene')
 
 localStorage.clear()
+localStorage.setItem('margin.theme.v1', scene === 'light' ? 'light' : 'dark')
 localStorage.setItem(
   'margin.state.v1',
-  JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : SELECTED, respectIgnore: true, expanded: EXPANDED }),
+  JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : SELECTED, respectIgnore: true, expanded: EXPANDED,
+    pinsByRoot: scene === 'pins' || scene === 'light' ? { [ROOT]: PINNED } : {} }),
 )
 mockConvertFileSrc('macos')
 mockWindows('main')

@@ -6,6 +6,9 @@ import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { ConnectClaude } from './ConnectClaude'
 import { startBridge } from './lib/bridge'
+import { QuickLook } from './QuickLook'
+import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
+import { useTheme } from './lib/theme'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import {
@@ -44,6 +47,8 @@ export default function App() {
   const dock = useRef<DockviewApi | null>(null)
   const [input, setInput] = useState(app.root ?? '')
   const [, force] = useState(0)
+  const theme = useTheme()
+  useGlobalShortcuts()
 
   useEffect(() => setInput(app.root ?? ''), [app.root])
   useEffect(() => {
@@ -85,6 +90,7 @@ export default function App() {
   return (
     <div className="shell">
       <div className="toolbar">
+        <HistoryButtons />
         <form
           className="rootbar"
           onSubmit={(e) => {
@@ -130,13 +136,16 @@ export default function App() {
         ))}
         <button onClick={() => dock.current && defaultLayout(dock.current)}>Reset layout</button>
         <ConnectClaude />
+        <ThemeToggle />
+        <ShortcutsHelp />
         <UpdateBar />
       </div>
       {app.error && (
         <div className="error" onClick={dismissError}>{app.error} (click to dismiss)</div>
       )}
+      <QuickLook />
       <DockviewReact
-        className="dockview-theme-abyss dock"
+        className={`${theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} dock`}
         onReady={onReady}
         components={components}
       />

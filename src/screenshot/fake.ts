@@ -129,3 +129,6 @@ export function handler(cmd: string, payload?: unknown): unknown {
 
 /** Sidebar folders open in the screenshot. */
 export const EXPANDED = ['src', 'src/components', 'src/pages', 'docs'].map(abs)
+
+/** Files shown as pinned tabs in the pins and light scenes. */
+export const PINNED = [`${ROOT}/docs/meeting-notes.md`, `${ROOT}/docs/launch-plan.md`, `${ROOT}/docs/old-draft.md`]

@@ -1,0 +1,80 @@
+import { useEffect, useState } from 'react'
+import { canBack, canForward } from './lib/history'
+import { nthPin } from './lib/pins'
+import { getApp, navigateHistory, select, useApp } from './lib/store'
+import { nextSetting, setThemeSetting, useThemeSetting } from './lib/theme'
+
+/** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history. */
+export function useGlobalShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      if (e.key === '[' || e.key === ']') {
+        e.preventDefault()
+        navigateHistory(e.key === '[' ? -1 : 1)
+      } else if (/^[1-9]$/.test(e.key)) {
+        const path = nthPin(getApp().pinned, Number(e.key))
+        if (path) {
+          e.preventDefault()
+          select(path)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}
+
+export function HistoryButtons() {
+  const { history } = useApp()
+  return (
+    <>
+      <button title="Back (Cmd-[)" disabled={!canBack(history)} onClick={() => navigateHistory(-1)}>&lt;</button>
+      <button title="Forward (Cmd-])" disabled={!canForward(history)} onClick={() => navigateHistory(1)}>&gt;</button>
+    </>
+  )
+}
+
+export function ThemeToggle() {
+  const setting = useThemeSetting()
+  return (
+    <button title="Theme: dark, light or follow the system" onClick={() => setThemeSetting(nextSetting(setting))}>
+      Theme: {setting}
+    </button>
+  )
+}
+
+const SHORTCUTS: [string, string][] = [
+  ['Space', 'Quick look at the selected file (outside text fields)'],
+  ['Esc', 'Close quick look, a context menu, or the new name field'],
+  ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
+  ['Cmd-[', 'Back to the previous file'],
+  ['Cmd-]', 'Forward to the next file'],
+  ['Cmd-S', 'Save the note being edited'],
+  ['Enter', 'Create the new note or folder named in the tree'],
+]
+
+export function ShortcutsHelp() {
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+  return (
+    <span className="shortcuts-wrap">
+      <button className={open ? 'on' : ''} onClick={() => setOpen(!open)}>Shortcuts</button>
+      {open && (
+        <>
+          <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
+          <ul className="shortcuts">
+            {SHORTCUTS.map(([keys, what]) => (
+              <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
+            ))}
+          </ul>
+        </>
+      )}
+    </span>
+  )
+}
