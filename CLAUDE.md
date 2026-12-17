@@ -18,6 +18,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; `gitStore.ts` and `theme.ts` are the other two stores |
+| `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
 | `src/lib/persisted.ts` | validates everything read back from localStorage (unit tested) |
 | `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
 | `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview; links open in the browser |
@@ -49,7 +50,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - Panes share state through the stores (`useApp()`, `useGit()`, the theme hook); they do not talk to each other directly.
 - `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
-- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot` and `history`), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout) and `margin.theme.v1`.
+- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `activePane` and `panes`; back/forward history is per session and not loaded), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout) and `margin.theme.v1`.
   `persisted.ts` checks every field on load, so add a new field there too. Renaming or reshaping one needs a new
   storage key version, or old saved state breaks the app on launch.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
@@ -98,7 +99,7 @@ refuses `.git/`. The frontend reports its state with
 ## Screenshots
 
 `task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
-(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create bash scripts/screenshot.sh <out.png>` renders
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs bash scripts/screenshot.sh <out.png>` renders
 other states. Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas
