@@ -111,10 +111,10 @@ pub fn save_note(
     if !meta.is_file() {
         return Err("That is not a file.".into());
     }
-    if let (Some(expected), false) = (expected_mtime, force) {
-        if (mtime_secs(&target)? - expected).abs() > 0.001 {
-            return Err("CHANGED_ON_DISK".into());
-        }
+    if let (Some(expected), false) = (expected_mtime, force)
+        && (mtime_secs(&target)? - expected).abs() > 0.001
+    {
+        return Err("CHANGED_ON_DISK".into());
     }
 
     let tmp = parent.join(format!(".margin-save-{}.tmp", std::process::id()));
