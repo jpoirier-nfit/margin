@@ -1,6 +1,8 @@
 mod fs_ops;
+mod git_ops;
 
 use fs_ops::{Entry, TextFile};
+use git_ops::{Compare, GitInfo};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{collections::HashMap, path::Path, sync::Mutex, sync::mpsc, time::Duration};
 use tauri::{AppHandle, Emitter, State};
@@ -43,6 +45,37 @@ async fn read_hex(path: String, max_bytes: u64) -> Result<String, String> {
     fs_ops::read_hex(&path, max_bytes)
 }
 
+#[tauri::command]
+async fn git_info(root: String) -> GitInfo {
+    git_ops::info(&root)
+}
+
+#[tauri::command]
+async fn git_compare(
+    root: String,
+    base: String,
+    compare: Option<String>,
+    since_fork: bool,
+) -> Result<Compare, String> {
+    git_ops::compare(&root, &base, compare.as_deref(), since_fork)
+}
+
+#[tauri::command]
+async fn git_file_diff(
+    root: String,
+    base_sha: String,
+    compare: Option<String>,
+    path: String,
+    old_path: Option<String>,
+) -> Result<String, String> {
+    git_ops::file_diff(&root, &base_sha, compare.as_deref(), &path, old_path.as_deref())
+}
+
+#[tauri::command]
+async fn git_fetch(root: String) -> Result<(), String> {
+    git_ops::fetch(&root)
+}
+
 fn state_dir() -> std::path::PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     Path::new(&home).join("Library/Application Support/Margin")
@@ -68,6 +101,17 @@ async fn check_for_update() -> Result<(), String> {
         .map_err(|e| format!("check-now: {e}"))
 }
 
+/// Paths whose changes are not worth a refresh. Branch and HEAD moves inside `.git` are kept.
+fn is_noise(path: &str) -> bool {
+    if path.contains("/.git/") {
+        let keep = path.ends_with("/.git/HEAD")
+            || path.ends_with("/.git/packed-refs")
+            || path.contains("/.git/refs/");
+        return !keep || path.ends_with(".lock");
+    }
+    ["/node_modules/", "/target/"].iter().any(|s| path.contains(s))
+}
+
 /// Watches `root` and emits `fs-changed` with the changed paths, batched over 300 ms.
 #[tauri::command]
 fn watch_root(app: AppHandle, state: State<WatchState>, root: String) -> Result<(), String> {
@@ -76,7 +120,7 @@ fn watch_root(app: AppHandle, state: State<WatchState>, root: String) -> Result<
         let Ok(event) = res else { return };
         for path in event.paths {
             let p = path.to_string_lossy();
-            if ["/.git/", "/node_modules/", "/target/"].iter().any(|s| p.contains(s)) {
+            if is_noise(&p) {
                 continue;
             }
             let _ = tx.send(p.into_owned());
@@ -120,9 +164,30 @@ pub fn run() {
             read_text,
             read_hex,
             watch_root,
+            git_info,
+            git_compare,
+            git_file_diff,
+            git_fetch,
             update_status,
             check_for_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_noise;
+
+    #[test]
+    fn is_noise_keeps_ref_moves_and_drops_git_internals_and_build_output() {
+        assert!(!is_noise("/r/src/main.rs"));
+        assert!(!is_noise("/r/.git/HEAD"));
+        assert!(!is_noise("/r/.git/refs/heads/main"));
+        assert!(is_noise("/r/.git/refs/heads/main.lock"));
+        assert!(is_noise("/r/.git/index"));
+        assert!(is_noise("/r/.git/objects/ab/cdef"));
+        assert!(is_noise("/r/node_modules/x/y.js"));
+        assert!(is_noise("/r/target/debug/a"));
+    }
 }

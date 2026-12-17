@@ -64,10 +64,24 @@ fn walker(root: &Path, respect_ignore: bool) -> WalkBuilder {
     b
 }
 
+/// Expands a leading `~` or `~/` to `home`; anything else, including `~user`, is unchanged.
+pub fn expand_tilde_with(path: &str, home: &str) -> String {
+    if home.is_empty() {
+        return path.to_string();
+    }
+    match path {
+        "~" => home.to_string(),
+        _ => path
+            .strip_prefix("~/")
+            .map_or_else(|| path.to_string(), |rest| format!("{}/{rest}", home.trim_end_matches('/'))),
+    }
+}
+
 pub fn canonicalize(path: &str) -> Result<String, String> {
-    fs::canonicalize(path)
+    let expanded = expand_tilde_with(path, &std::env::var("HOME").unwrap_or_default());
+    fs::canonicalize(&expanded)
         .map(|p| p.to_string_lossy().into_owned())
-        .map_err(|e| format!("{path}: {e}"))
+        .map_err(|e| format!("{expanded}: {e}"))
 }
 
 pub fn stat(path: &str) -> Result<Entry, String> {
@@ -290,6 +304,16 @@ mod tests {
         fs::write(&bin, [1u8, 0, 2]).unwrap();
         let b = read_text(bin.to_str().unwrap(), 100).unwrap();
         assert!(b.binary && b.content.is_empty());
+    }
+
+    #[test]
+    fn expand_tilde_handles_home_subpaths_and_leaves_other_paths() {
+        assert_eq!(expand_tilde_with("~", "/Users/me"), "/Users/me");
+        assert_eq!(expand_tilde_with("~/dev/x", "/Users/me"), "/Users/me/dev/x");
+        assert_eq!(expand_tilde_with("~/dev", "/Users/me/"), "/Users/me/dev");
+        assert_eq!(expand_tilde_with("~other/x", "/Users/me"), "~other/x");
+        assert_eq!(expand_tilde_with("/a/~/b", "/Users/me"), "/a/~/b");
+        assert_eq!(expand_tilde_with("~/x", ""), "~/x");
     }
 
     #[test]
