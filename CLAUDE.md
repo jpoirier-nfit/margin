@@ -31,6 +31,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
 | `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs |
 | `src-tauri/src/fetch_error.rs` | classifies a failed fetch (auth, offline, remote gone, timeout, other), redacts URL credentials |
+| `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
 | `src-tauri/src/notes_ops.rs` | the only writes: create folder, create note, save note |
@@ -103,7 +104,7 @@ refuses `.git/`. The frontend reports its state with
 ## Screenshots
 
 `task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
-(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|repos|float|balance|maximize|minimums|dragover|dragover-light|ops bash scripts/screenshot.sh <out.png>` renders
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|authdialog|repos|float|balance|maximize|minimums|dragover|dragover-light|ops bash scripts/screenshot.sh <out.png>` renders
 other states. Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas

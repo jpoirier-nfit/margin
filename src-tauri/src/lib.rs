@@ -1,6 +1,7 @@
 mod bridge;
 mod fetch_error;
 mod fs_ops;
+mod git_auth;
 mod git_ops;
 mod notes_ops;
 mod search_ops;
@@ -126,11 +127,34 @@ async fn git_file_diff(
     blocking(move || git_ops::file_diff(&root, &base_sha, compare.as_deref(), &path, old_path.as_deref())).await
 }
 
+/// `sign_in` is the owner's sign-in settings, sent only when a login retry is wanted.
 #[tauri::command]
-async fn git_fetch(root: String) -> Result<(), fetch_error::FetchFailure> {
-    tauri::async_runtime::spawn_blocking(move || git_ops::fetch(&root))
-        .await
-        .map_err(|e| fetch_error::classify(&format!("task: {e}"), None, false))?
+async fn git_fetch(root: String, sign_in: Option<git_auth::AuthConfig>) -> Result<(), fetch_error::FetchFailure> {
+    tauri::async_runtime::spawn_blocking(move || match sign_in {
+        Some(cfg) => git_auth::fetch_signing_in(&root, &cfg, &git_auth::SystemHost),
+        None => git_ops::fetch(&root),
+    })
+    .await
+    .map_err(|e| fetch_error::classify(&format!("task: {e}"), None, false))?
+}
+
+#[derive(serde::Serialize)]
+struct RouteTest {
+    ok: bool,
+    detail: String,
+}
+
+/// Runs one sign-in route against the repository's host without fetching. Never returns a token.
+#[tauri::command]
+async fn git_auth_test(root: String, route: git_auth::Route, config: git_auth::AuthConfig) -> Result<RouteTest, String> {
+    blocking(move || {
+        let git = git_ops::Git::new(&root);
+        let url = git_ops::remote_in_use(&git).map(|(_, u)| u).ok_or("This repository has no remote.")?;
+        let target = git_auth::parse_remote(&url).ok_or("Margin does not sign in to this kind of remote URL.")?;
+        let (ok, detail) = git_auth::test_route(route, &config, &target, &git_auth::SystemHost);
+        Ok(RouteTest { ok, detail })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -320,6 +344,7 @@ pub fn run() {
             git_compare,
             git_file_diff,
             git_fetch,
+            git_auth_test,
             update_status,
             check_for_update,
             bridge::bridge_report_state,

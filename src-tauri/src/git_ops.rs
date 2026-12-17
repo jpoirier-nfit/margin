@@ -4,6 +4,7 @@
 //! hostile `.git/config` and Margin runs git on it without being asked.
 
 use crate::fetch_error::{classify, FetchFailure};
+use crate::git_auth::FetchExtras;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -87,7 +88,7 @@ pub(crate) fn repo_guard(raw: &str) -> RepoGuard {
 }
 
 /// `PATH` plus the Homebrew prefixes, so a Finder-launched app finds `git-lfs` and friends.
-fn tool_path() -> String {
+pub(crate) fn tool_path() -> String {
     let mut path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
     for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
         if !path.split(':').any(|p| p == dir) {
@@ -519,8 +520,19 @@ pub fn file_diff(
 /// `git fetch --all --prune`: updates remote-tracking refs only; the working tree and branches are untouched.
 /// The repository cannot pick the upload-pack program or the ssh command, and no gc runs afterwards.
 pub fn fetch(root: &str) -> Result<(), FetchFailure> {
+    fetch_with(root, &FetchExtras::default())
+}
+
+/// `fetch` with extra `-c` settings and environment for this one process (see `git_auth`).
+pub(crate) fn fetch_with(root: &str, extras: &FetchExtras) -> Result<(), FetchFailure> {
     let git = Git::new(root);
     let mut cmd = git.command();
+    for kv in &extras.config {
+        cmd.arg("-c").arg(kv);
+    }
+    for (k, v) in &extras.env {
+        cmd.env(k, v);
+    }
     cmd.args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]).args([
         "fetch",
         "--all",
@@ -569,7 +581,7 @@ fn unclassified(raw: String) -> FetchFailure {
 }
 
 /// The name and URL of `origin`, or of the first remote when there is no `origin`.
-fn remote_in_use(git: &Git) -> Option<(String, String)> {
+pub(crate) fn remote_in_use(git: &Git) -> Option<(String, String)> {
     let names = git.run(&["remote"]).ok()?;
     let name = names.lines().find(|n| *n == "origin").or_else(|| names.lines().next())?.to_string();
     let url = git.run(&["remote", "get-url", &name]).ok()?.trim().to_string();

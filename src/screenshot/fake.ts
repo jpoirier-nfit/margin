@@ -265,6 +265,8 @@ export function handler(cmd: string, payload?: unknown): unknown {
         })
       }
       return null
+    case 'git_auth_test':
+      return { ok: true, detail: 'token present' }
     case 'update_status':
       return null
     default:

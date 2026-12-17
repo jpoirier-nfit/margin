@@ -5,6 +5,8 @@ import {
 } from './compare'
 import { repoCache } from './gitCache'
 import { touchesGitDirOf } from './gitPaths'
+import { getGitAuth } from './gitAuth'
+import { toWire } from './gitAuthModel'
 import { loadGit, readJson, saveGit } from './persisted'
 import { isWatched } from './repoSelect'
 import { singleFlight } from './singleFlight'
@@ -191,18 +193,27 @@ function inBackoff(): boolean {
 
 /** The timer and focus entry point: skipped while a failed remote is being left alone. */
 function syncAutomatically() {
-  if (!inBackoff()) void syncNow()
+  if (!inBackoff()) void syncNow({ background: true })
 }
 
-export async function syncNow() {
+/** Repositories where the automatic sign-in try has already run this session. */
+const signInTried = new Set<string>()
+
+/**
+ * `background` is a timer, focus or launch sync: it never signs in. A manual update signs in once per
+ * repository per session (first failed login) when the owner turned that on; `signIn` is the Sign in button.
+ */
+export async function syncNow(opts: { background?: boolean; signIn?: boolean } = {}) {
   const repo = repoNow()
   if (!repo || state.syncing) return
   if (!state.info?.remotes.length) return set({ syncError: 'This repository has no remotes to update from.' })
   lastAttempt = Date.now()
   backoff = null
+  const auth = getGitAuth()
+  const signIn = !!opts.signIn || (!opts.background && auth.enabled && !signInTried.has(repo))
   set({ syncing: true, syncError: null, syncFailure: null })
   try {
-    await api.gitFetch(repo)
+    await api.gitFetch(repo, signIn ? toWire(auth) : null)
     if (repoNow() !== repo) return set({ syncing: false })
     set({ syncing: false, lastSync: Date.now() })
     await refreshInfo()
@@ -210,6 +221,7 @@ export async function syncNow() {
   } catch (e) {
     if (repoNow() !== repo) return set({ syncing: false })
     const failure = toSyncFailure(e)
+    if (signIn && failure.kind === 'auth_required') signInTried.add(repo)
     backoff = { repo, remotes: remotesKey(), until: Date.now() + backoffMs(failure.kind) }
     set({ syncing: false, syncFailure: failure })
   }
@@ -306,10 +318,10 @@ export function useGitAutoSync() {
     const stale = () => Date.now() - Math.max(lastSyncMs(state), lastAttempt) > STALE_MS && !inBackoff()
     if (armed.current) {
       armed.current = false
-      if (stale()) void syncNow()
+      if (stale()) void syncNow({ background: true })
     }
     const id = setInterval(syncAutomatically, syncMinutes * 60_000)
-    const onFocus = () => stale() && void syncNow()
+    const onFocus = () => stale() && void syncNow({ background: true })
     window.addEventListener('focus', onFocus)
     return () => {
       clearInterval(id)

@@ -93,6 +93,13 @@ localStorage.setItem(
     pinsByRoot: scene === 'pins' || scene === 'light' ? { [ROOT]: PINNED } : scene === 'doctabs' ? { [ROOT]: [SELECTED] } : {},
     tabsByRoot: scene === 'doctabs' ? { [ROOT]: docTabs } : {} }),
 )
+if (scene === 'fetcherror') localStorage.setItem('margin.gitauth.v1', JSON.stringify({ sshAgent: true }))
+if (scene === 'authdialog') {
+  localStorage.setItem(
+    'margin.gitauth.v1',
+    JSON.stringify({ enabled: true, op: true, opRef: 'op://Private/demo-token/credential', sshAgent: true, hosts: ['github.com', 'git.example.com'] }),
+  )
+}
 mockConvertFileSrc('macos')
 mockWindows('main')
 mockIPC(handler, { shouldMockEvents: true })
@@ -119,9 +126,24 @@ void import('../main').then(async () => {
         tab?.dispatchEvent(new MouseEvent(type, { bubbles: true }))
       }
       if (scene === 'fetcherror') {
-        setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Update from remote')?.click(), 600)
+        // Rendering does not advance with the virtual clock, so wait for the button itself.
+        const observer = new MutationObserver(() => {
+          const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Update from remote')
+          if (!button) return
+          observer.disconnect()
+          button.click()
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
       }
     }, 800)
+  }
+  if (scene === 'authdialog') {
+    const auth = await import('../lib/gitAuth')
+    setTimeout(() => {
+      auth.openGitAuthDialog()
+      setTimeout(() => document.querySelector<HTMLButtonElement>('.auth-route button')?.click(), 200)
+    }, 800)
+    return
   }
   if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search' && scene !== 'doctabs') return

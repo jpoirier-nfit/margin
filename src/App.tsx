@@ -10,6 +10,8 @@ import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
 import { startBridge } from './lib/bridge'
 import { bindCloseTabToMenu } from './lib/closeTab'
 import { QuickLook } from './QuickLook'
+import { openGitAuthDialog } from './lib/gitAuth'
+import { GitAuthDialog } from './panes/GitAuthDialog'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
@@ -192,6 +194,10 @@ export default function App() {
                   <span className="menu-check" />
                   Dock all floating panes
                 </button>
+                <button onClick={() => { setViewOpen(false); openGitAuthDialog() }}>
+                  <span className="menu-check" />
+                  Git sign-in...
+                </button>
               </div>
             </>
           )}
@@ -207,6 +213,7 @@ export default function App() {
       )}
       <BridgeMovedBanner />
       <QuickLook />
+      <GitAuthDialog />
       <DockviewReact
         className={`${theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} dock`}
         onReady={onReady}
