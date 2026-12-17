@@ -2,7 +2,7 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { EXPANDED, handler, NOTE, PINNED, ROOT, SELECTED } from './fake'
 
 const scene = new URLSearchParams(location.search).get('scene')
-const DOCK_SCENES = ['float', 'dragover', 'balance', 'maximize', 'minimums', 'ops', 'dragover-light']
+const DOCK_SCENES = ['float', 'dragover', 'balance', 'maximize', 'minimums', 'ops', 'dragover-light', 'popups']
 
 /** Drives the real dockview through the layout operations; `ops` records what happened in data-proof. */
 async function dockScene(name: string) {
@@ -13,6 +13,17 @@ async function dockScene(name: string) {
   if (name === 'float') {
     api.addFloatingGroup(api.getPanel('recent')!, { x: 420, y: 60, width: 560, height: 330 })
     api.addFloatingGroup(api.getPanel('changes')!, { x: 760, y: 360, width: 420, height: 260 })
+  }
+  if (name === 'popups') {
+    // A floating pane and a sash under the View menu and a tree context menu: both popups must cover them.
+    group('tree').api.setSize({ width: 240 })
+    api.addFloatingGroup(api.getPanel('recent')!, { x: 1000, y: 120, width: 520, height: 300 })
+    setTimeout(() => {
+      ;[...document.querySelectorAll('button')].find((b) => b.textContent === 'View')?.click()
+      const row = [...document.querySelectorAll<HTMLElement>('.tree-row')].find((r) => r.querySelector('.name')?.textContent === 'tests')
+      const r = row?.getBoundingClientRect()
+      if (row && r) row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 230, clientY: r.top + 4 }))
+    }, 300)
   }
   if (name === 'balance') {
     group('tree').api.setSize({ width: 520 })

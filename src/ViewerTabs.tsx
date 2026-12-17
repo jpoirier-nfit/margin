@@ -1,5 +1,6 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { baseName } from './lib/pins'
 import { isClaudeTab } from './lib/tabs'
 import { closeAllTabs, closeFileTab, closeOtherTabs, getApp, keepTab, openFile, reorderTab, useApp } from './lib/store'
@@ -168,7 +169,7 @@ export function ViewerTabs() {
       </div>
       {tabs.tabs.length === 0 && !tabNotice && <span className="doc-hint dim">Double-click a file to keep it open</span>}
       {tabNotice && <span className="doc-notice dim">{tabNotice}</span>}
-      {menu && (
+      {menu && createPortal(
         <>
           <div className="ctx-backdrop" onClick={() => setMenu(null)} onContextMenu={(e) => (e.preventDefault(), setMenu(null))} />
           <div className="ctx" style={{ left: menu.x, top: menu.y }} onClick={() => setMenu(null)}>
@@ -178,7 +179,8 @@ export function ViewerTabs() {
             <button onClick={() => navigator.clipboard.writeText(menu.path)}>Copy path</button>
             <button onClick={() => revealItemInDir(menu.path)}>Reveal</button>
           </div>
-        </>
+        </>,
+        document.body,
       )}
     </div>
   )

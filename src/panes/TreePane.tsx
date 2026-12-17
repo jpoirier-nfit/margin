@@ -1,5 +1,6 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { addFilesPane } from '../lib/dock'
 import { api, type Entry } from '../lib/api'
 import { TREE_PANE } from '../lib/panes'
@@ -186,13 +187,14 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
           <Node key={e.path} entry={e} depth={0} view={view} onMenu={setMenu} />
         ))}
       </div>
-      {menu && (
+      {menu && createPortal(
         <div className="ctx" style={{ left: menu.x, top: menu.y }}>
           <button onClick={() => startCreating(menu.dir, 'note')}>New note here</button>
           <button onClick={() => startCreating(menu.dir, 'folder')}>New folder here</button>
           {menu.dir !== root && <button onClick={() => void setRoot(menu.dir)}>Set as root</button>}
           <button onClick={() => addFilesPane(menu.dir)}>Open in new pane</button>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

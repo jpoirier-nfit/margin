@@ -226,6 +226,7 @@ export default function App() {
       <BridgeMovedBanner />
       <QuickLook />
       <GitAuthDialog />
+      <div className="dock-layer">
       <DockviewReact
         className={`${theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} dock`}
         onReady={onReady}
@@ -237,6 +238,7 @@ export default function App() {
         dndEdges={{ activationSize: { value: 28, type: 'pixels' }, size: { value: 30, type: 'percentage' } }}
         ref={dockEl}
       />
+      </div>
     </div>
   )
 }

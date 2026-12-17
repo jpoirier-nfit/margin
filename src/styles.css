@@ -3,6 +3,11 @@
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif; overflow: hidden; }
 .shell { display: flex; flex-direction: column; height: 100%; }
+/* Stacking scale: dock < popups < modals < overlay. `.dock-layer` wraps dockview in its own stacking context,
+   so its sashes (99), floating panes (999) and drop targets stay inside it, under everything the app draws on
+   top. Popups inside a pane (context menus) render into <body> so they sit on this scale too. */
+:root { --z-dock: 0; --z-popup: 10; --z-modal: 20; --z-overlay: 30; }
+.dock-layer { flex: 1; min-height: 0; position: relative; isolation: isolate; z-index: var(--z-dock); }
 .dock { flex: 1; min-height: 0; }
 .toolbar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .rootbar { display: flex; gap: 6px; flex: 1; max-width: 760px; }
@@ -90,7 +95,7 @@ label { color: var(--dim); white-space: nowrap; }
 .tree-new { display: flex; flex-direction: column; padding: 2px 8px; }
 .tree-new input { width: 100%; }
 .tree-new .err { color: var(--del); font-size: 12px; }
-.ctx { position: fixed; z-index: 50; background: #1c2027; border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.ctx { position: fixed; z-index: var(--z-popup); background: #1c2027; border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .ctx button { display: block; width: 100%; text-align: left; border: 0; background: none; }
 .ctx button:hover { background: #243049; }
 
@@ -116,15 +121,15 @@ label { color: var(--dim); white-space: nowrap; }
 .doc-tab:hover .doc-close, .doc-tab.on .doc-close { visibility: visible; }
 .doc-close:hover { color: var(--del); }
 .doc-notice { padding: 0 10px 4px; font-size: 11px; white-space: nowrap; }
-.ctx-backdrop { position: fixed; inset: 0; z-index: 49; }
+.ctx-backdrop { position: fixed; inset: 0; z-index: calc(var(--z-popup) - 1); }
 .toolbar button:disabled { opacity: .4; cursor: default; }
-.quicklook-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+.quicklook-backdrop { position: fixed; inset: 0; z-index: var(--z-overlay); background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
 .quicklook { display: flex; flex-direction: column; width: 88vw; height: 86vh; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
 .quicklook-head { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .quicklook-body { flex: 1; overflow: auto; min-height: 0; }
 .shortcuts-wrap { position: relative; }
-.shortcuts-backdrop { position: fixed; inset: 0; z-index: 59; }
-.shortcuts { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; margin: 0; padding: 8px 10px; list-style: none; width: 400px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.shortcuts-backdrop { position: fixed; inset: 0; z-index: calc(var(--z-popup) - 1); }
+.shortcuts { position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-popup); margin: 0; padding: 8px 10px; list-style: none; width: 400px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .shortcuts li { display: flex; gap: 10px; padding: 3px 0; }
 .shortcuts kbd { flex: 0 0 120px; font: 12px ui-monospace, Menlo, monospace; color: var(--accent); }
 
@@ -228,7 +233,7 @@ label { color: var(--dim); white-space: nowrap; }
 
 .search { position: relative; width: 240px; flex: 0 1 240px; }
 .search-input { width: 100%; }
-.search-drop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; width: 560px; max-width: 80vw; display: flex; flex-direction: column; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); overflow: hidden; }
+.search-drop { position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-popup); width: 560px; max-width: 80vw; display: flex; flex-direction: column; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); overflow: hidden; }
 .search-controls { display: flex; gap: 6px; padding: 6px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .seg { display: flex; }
 .seg button { border-radius: 0; margin-left: -1px; }
@@ -253,7 +258,7 @@ label { color: var(--dim); white-space: nowrap; }
 .toolbar { flex-wrap: wrap; row-gap: 6px; }
 .toolbar button, .toolbar select, .toolbar label { white-space: nowrap; }
 
-.menu-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; min-width: 160px; max-width: 520px; padding: 4px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.menu-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-popup); min-width: 160px; max-width: 520px; padding: 4px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .menu-list button { display: flex; width: 100%; text-align: left; border: 0; background: none; }
 .menu-list button:hover { background: var(--sel); }
 .menu-check { display: inline-block; width: 16px; }
@@ -308,8 +313,8 @@ label { color: var(--dim); white-space: nowrap; }
 .viewer-head .viewer-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-head button, .viewer-head > .dim { white-space: nowrap; flex: none; }
 /* git sign-in dialog */
-.modal-backdrop { position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,.4); }
-.modal { position: fixed; z-index: 71; top: 12%; left: 50%; transform: translateX(-50%); width: min(560px, 92vw); max-height: 80vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--ctx-bg, var(--panel)); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,.5); }
+.modal-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); background: rgba(0,0,0,.4); }
+.modal { position: fixed; z-index: calc(var(--z-modal) + 1); top: 12%; left: 50%; transform: translateX(-50%); width: min(560px, 92vw); max-height: 80vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--ctx-bg, var(--panel)); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,.5); }
 .modal h3 { margin: 0; }
 .auth-route { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .auth-route label { white-space: normal; }
