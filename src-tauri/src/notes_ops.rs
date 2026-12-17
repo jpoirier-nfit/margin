@@ -5,6 +5,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::UNIX_EPOCH,
 };
 
@@ -117,9 +118,8 @@ pub fn save_note(
         return Err("CHANGED_ON_DISK".into());
     }
 
-    let tmp = parent.join(format!(".margin-save-{}.tmp", std::process::id()));
+    let (tmp, mut f) = create_temp(parent).map_err(|e| format!("{path}: {e}"))?;
     let result = (|| -> std::io::Result<()> {
-        let mut f = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
         f.write_all(content.as_bytes())?;
         f.sync_all()?;
         fs::set_permissions(&tmp, meta.permissions())?;
@@ -130,6 +130,22 @@ pub fn save_note(
         return Err(format!("{path}: {e}"));
     }
     mtime_secs(&target)
+}
+
+/// A new temporary file in `dir` that no other save, in this process or another, is using.
+fn create_temp(dir: &Path) -> std::io::Result<(PathBuf, fs::File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut last = None;
+    for _ in 0..100 {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".margin-save-{}-{n}.tmp", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::other("no free temporary name")))
 }
 
 #[cfg(test)]
@@ -230,6 +246,37 @@ mod tests {
         assert_eq!(fs::read_to_string(&p).unwrap(), "someone else");
         save_note(s(d.path()), &p, "forced", Some(loaded), true).unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "forced");
+    }
+
+    #[test]
+    fn concurrent_saves_all_succeed_and_leave_no_temp_files() {
+        let d = tempdir().unwrap();
+        let p = create_note(s(d.path()), s(d.path()), "n").unwrap();
+        let root = s(d.path()).to_string();
+        let results: Vec<_> = (0..8)
+            .map(|i| {
+                let (root, p) = (root.clone(), p.clone());
+                std::thread::spawn(move || save_note(&root, &p, &format!("v{i}"), None, true))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect();
+        assert!(results.iter().all(Result::is_ok), "{results:?}");
+        let names: Vec<_> = fs::read_dir(d.path()).unwrap().filter_map(Result::ok).map(|e| e.file_name()).collect();
+        assert_eq!(names, ["n.md"]);
+    }
+
+    #[test]
+    fn a_leftover_temp_file_does_not_block_saving() {
+        let d = tempdir().unwrap();
+        let p = create_note(s(d.path()), s(d.path()), "n").unwrap();
+        for n in 0..4 {
+            fs::write(d.path().join(format!(".margin-save-{}-{n}.tmp", std::process::id())), "stale").unwrap();
+        }
+        fs::write(d.path().join(format!(".margin-save-{}.tmp", std::process::id())), "stale").unwrap();
+        save_note(s(d.path()), &p, "fresh", None, true).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "fresh");
     }
 
     #[test]
