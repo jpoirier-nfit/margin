@@ -1,0 +1,4 @@
+/* Open-file tabs: the mark on a tab Claude opened. */
+.doc-spark { flex-shrink: 0; color: var(--accent); }
+.doc-tab.claude { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.doc-tab.claude.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }

@@ -1,9 +1,19 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { baseName } from './lib/pins'
+import { isClaudeTab } from './lib/tabs'
 import { closeAllTabs, closeFileTab, closeOtherTabs, getApp, keepTab, openFile, reorderTab, useApp } from './lib/store'
 
 const DRAG_PX = 5
+
+/** A plain eight-point spark, drawn here, marking a tab Claude opened. */
+function Spark() {
+  return (
+    <svg className="doc-spark" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <path d="M6 1v10M1 6h10M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+    </svg>
+  )
+}
 const scrolls = new Map<string, number>()
 
 /** Each tab's scroll position for the session; the viewer body reports to it and gets the position back on switching. */
@@ -104,8 +114,8 @@ export function ViewerTabs() {
             <div
               key={t.path}
               data-path={t.path}
-              className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}`}
-              title={t.path}
+              className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}`}
+              title={isClaudeTab(t) ? `Opened by Claude\n${t.path}` : t.path}
               onPointerDown={(e) => {
                 if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, moved: false }
               }}
@@ -130,6 +140,7 @@ export function ViewerTabs() {
                   <path d="M4 1h4v1l-1 1v3l2 2v1H6.5V11h-1V9H3V8l2-2V3L4 2z" fill="currentColor" />
                 </svg>
               )}
+              {isClaudeTab(t) && <Spark />}
               <span className="doc-name">{label(t.path, i)}</span>
               {dirty && <span className="doc-dot" title="Unsaved changes" />}
               <button

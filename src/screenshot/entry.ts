@@ -83,7 +83,7 @@ const tab = (rel: string, permanent: boolean) => ({ path: `${ROOT}/${rel}`, perm
 const docTabs = {
   tabs: [
     tab('docs/launch-plan.md', true), tab('src/components/Header.tsx', true), tab('docs/meeting-notes.md', true),
-    tab('src/lib/api.ts', true), tab('data/signups.csv', true), tab('src/pages/Pricing.tsx', false),
+    { ...tab('src/lib/api.ts', true), source: 'claude' }, tab('data/signups.csv', true), tab('src/pages/Pricing.tsx', false),
   ],
   active: HEADER,
 }

@@ -81,6 +81,24 @@ describe('loadApp', () => {
   })
 })
 
+describe('savedTabs and the Claude mark', () => {
+  it('round trips the mark as a flag, and a marked tab is permanent', () => {
+    const v = { tabs: [{ path: '/r/a.md', permanent: false, source: 'claude' }, { path: '/r/b.md', permanent: true }], active: '/r/a.md' }
+    expect(savedTabs(JSON.parse(JSON.stringify(savedTabs(v))))).toEqual({
+      tabs: [{ path: '/r/a.md', permanent: true, source: 'claude' }, { path: '/r/b.md', permanent: true }],
+      active: '/r/a.md',
+    })
+  })
+
+  it.each([['other'], [1], [null], [{}], [true]])('drops a corrupt source %j and keeps the tab', (source) => {
+    expect(savedTabs({ tabs: [{ path: '/r/a.md', permanent: true, source }], active: null })?.tabs).toEqual([{ path: '/r/a.md', permanent: true }])
+  })
+
+  it('loads tabs saved before the mark existed', () => {
+    expect(savedTabs({ tabs: [{ path: '/r/a.md', permanent: false }], active: '/r/a.md' })).toEqual({ tabs: [{ path: '/r/a.md', permanent: false }], active: '/r/a.md' })
+  })
+})
+
 describe('savedTabs', () => {
   it.each([null, 5, 'x', [], {}, { tabs: 'x' }, { tabs: {} }])('%j is rejected', (v) => {
     expect(savedTabs(v)).toBeNull()

@@ -308,9 +308,9 @@ export async function resumeRoot() {
  * Shows a file in the viewer and records the visit. A single click opens it in the preview tab; `permanent`
  * (double click, bridge, pin) keeps it open. A file that already has a tab only activates it.
  */
-export function openFile(path: string, permanent = false) {
+export function openFile(path: string, permanent = false, source?: 'claude') {
   if (!state.root) return set({ selected: path })
-  const { tabs, refused } = openTab(state.tabs, path, permanent, protection())
+  const { tabs, refused } = openTab(state.tabs, path, permanent, protection(), source)
   if (refused) return set({ tabNotice: 'Too many open tabs: close one to open another.' })
   set({ tabs, selected: path, cursor: path, tabNotice: null, history: visitPlace(state.history, { root: state.root, path }) })
 }
