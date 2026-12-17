@@ -27,7 +27,9 @@ A live list of the files touched most recently. Sort it by time, name, size or t
 Pick any two versions (two branches, a release, last week, or your unsaved work) and Margin shows every file that
 differs, with a plain-English line at the top that says what is being compared with what. Open any file for a
 side-by-side or inline view and jump from change to change. One click on
-*Update from remote* fetches what's new on GitHub (or turn on auto-sync), so you can see it before you pull.
+*Update from remote* fetches what's new on GitHub (or turn on auto-sync), so you can see it before you pull. If a
+remote needs a login, *Git sign-in* (in View or Settings) uses the GitHub CLI, 1Password or your SSH agent, for
+the hosts you approve.
 
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
@@ -53,15 +55,17 @@ Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd
 through what you've looked at, or press Space for a quick look at anything.
 
 **Tidy up as you go.**
-Drag files into folders, rename, copy or move them to the Trash, and take any of it back with Cmd-Z.
+Drag files into folders, rename, copy or move them to the Trash, and take any of it back with Cmd-Z. Turn any of
+it off in *Settings*.
 
 **Works with Claude.**
 One click on *Connect Claude* gives Claude Code a way to see which file and note you have open, read any text
 file in the open folder (files like `.env` included), and bring up a file for you. It cannot change anything.
 
 **Yours to arrange.**
-Drag the panels wherever you like, split them, resize them, close what you don't need. Dark and light themes.
-Margin remembers your layout.
+Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
+Preview always stay. Clutter like `.DS_Store` is dimmed and kept out of your lists. Dark and light themes.
+Margin remembers your layout, your open files and its window.
 
 ## Get it
 

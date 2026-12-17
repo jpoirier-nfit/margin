@@ -11,16 +11,18 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 
 | path | what |
 |---|---|
-| `src/App.tsx` | toolbar, root picker, dockview pane layout (saved to localStorage) |
+| `src/main.tsx` | entry; an `ErrorBoundary` shows a render crash with Reload and a reset of saved `margin.*` state |
+| `src/App.tsx` | toolbar (root picker, search, View menu, Settings, Connect Claude), dockview pane layout (saved to localStorage) |
+| `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
 | `src/panes/` | one dockview panel each: `TreePane` (the files tree, with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
 | `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/syncFailure.ts`, `panes/SyncFailureView.tsx` | a failed fetch as the UI shows it: kinds, backoff per kind, the calm message with Copy buttons |
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
-| `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch), its pure list logic and cap of 20, Cmd-W |
+| `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`), its pure list logic and cap of 20, Cmd-W |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
-| `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; `gitStore.ts` and `theme.ts` are the other two stores |
+| `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; the other stores are `gitStore.ts`, `theme.ts`, `hiddenStore.ts`, `settingsStore.ts`, `gitAuth.ts` and `fileOpsStore.ts` (in memory only) |
 | `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
 | `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
 | `src/lib/persisted.ts` | validates everything read back from localStorage (unit tested) |
@@ -75,11 +77,18 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - Panes share state through the stores (`useApp()`, `useGit()`, the theme hook); they do not talk to each other directly.
 - `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
-- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `tabsByRoot`, `activePane` and `panes`; back/forward history is per session and not loaded), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout), `margin.theme.v1`,
-  `margin.hidden.v1` (hide-system-files categories and custom patterns, checked by `parseHidden` in `hidden.ts`)
-  and `margin.settings.v1` (`fileOps` switches, checked by `settings.ts`). File-operation undo history is per session and not saved.
-  `persisted.ts` checks every field on load, so add a new field there too. Renaming or reshaping one needs a new
-  storage key version, or old saved state breaks the app on launch.
+- Persisted state, one localStorage key each, every one checked on load:
+  - `margin.state.v1`: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `tabsByRoot`, `activePane` and
+    `panes`; a saved tab is `{ path, permanent }`, or `{ path, permanent: true, source: 'claude' }` for one Claude opened),
+    checked field by field in `persisted.ts`. Back/forward history is per session and not saved.
+  - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored.
+  - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
+  - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
+  - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
+  - `margin.settings.v1`: `fileOps` switches (`parseSettings` in `settings.ts`).
+  - `margin.theme.v1`: dark, light or system.
+  File-operation undo history is per session and not saved. Add a new field to its checker too. Renaming or
+  reshaping one needs a new storage key version, or old saved state breaks the app on launch.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
 
 ## Running and shipping a change
