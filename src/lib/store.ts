@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { emptyHistory, step, visit, type History } from './history'
+import { loadApp, readJson } from './persisted'
 import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
 import type { SearchMode } from './search'
 
@@ -39,7 +40,7 @@ const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded', '
 
 function load(): Partial<AppState> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    return loadApp(readJson(localStorage.getItem(KEY)))
   } catch {
     return {}
   }

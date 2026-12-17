@@ -5,9 +5,8 @@ import {
   lastSyncMs, setAutoSync, setBase, setCompare, setSyncMinutes, syncNow, useGit,
 } from '../lib/gitStore'
 import { timeAgo } from '../lib/fileKind'
+import { SYNC_INTERVALS } from '../lib/persisted'
 import { useApp } from '../lib/store'
-
-const INTERVALS = [1, 5, 15, 30]
 
 function BranchRow({ b }: { b: BranchInfo }) {
   return (
@@ -66,7 +65,7 @@ export function GitPane() {
           auto-sync every
         </label>
         <select value={g.syncMinutes} onChange={(e) => setSyncMinutes(Number(e.target.value))}>
-          {INTERVALS.map((m) => <option key={m} value={m}>{m} min</option>)}
+          {SYNC_INTERVALS.map((m) => <option key={m} value={m}>{m} min</option>)}
         </select>
       </div>
       {g.syncError && <div className="error-text">{g.syncError}</div>}

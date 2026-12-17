@@ -3,6 +3,7 @@ import { api, type Compare, type GitInfo } from './api'
 import {
   defaultSelection, resolveSelection, type Mode, type RefSel, type Selection,
 } from './compare'
+import { loadGit, readJson, saveGit } from './persisted'
 import { getApp, select, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
@@ -30,12 +31,11 @@ export interface GitState {
 }
 
 const KEY = 'margin.git.v1'
-const PERSISTED = ['selections', 'reviewed', 'autoSync', 'syncMinutes', 'sideBySide'] as const
 const STALE_MS = 60_000
 
 function load(): Partial<GitState> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    return loadGit(readJson(localStorage.getItem(KEY)))
   } catch {
     return {}
   }
@@ -54,7 +54,7 @@ let state: GitState = {
   viewPath: null,
   selections: {},
   reviewed: {},
-  autoSync: true,
+  autoSync: false,
   syncMinutes: 5,
   sideBySide: false,
   ...load(),
@@ -64,8 +64,7 @@ const listeners = new Set<() => void>()
 
 function set(patch: Partial<GitState>) {
   state = { ...state, ...patch }
-  const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
-  localStorage.setItem(KEY, JSON.stringify(persisted))
+  localStorage.setItem(KEY, JSON.stringify(saveGit(state)))
   listeners.forEach((l) => l())
 }
 
@@ -156,10 +155,14 @@ export function markReviewed() {
   void refreshChanges()
 }
 
+/** Epoch ms of the last fetch attempt, failed or not, so a failing remote is not retried on every focus. */
+let lastAttempt = 0
+
 export async function syncNow() {
   const root = rootNow()
   if (!root || state.syncing) return
   if (!state.info?.remotes.length) return set({ syncError: 'This repository has no remotes to update from.' })
+  lastAttempt = Date.now()
   set({ syncing: true, syncError: null })
   try {
     await api.gitFetch(root)
@@ -201,7 +204,10 @@ export function useGitRefresh(root: string | null, tick: number) {
   }, [root, tick])
 }
 
-/** Fetches on root change, on an interval and on window focus. Fetch errors land in `syncError`. */
+/**
+ * When the user has turned auto-sync on: fetches on root change, on an interval and on window
+ * focus. Fetch errors land in `syncError`.
+ */
 export function useGitAutoSync() {
   const root = useApp().root
   const g = useGit()
@@ -210,7 +216,7 @@ export function useGitAutoSync() {
 
   useEffect(() => {
     if (!root || !autoSync || !hasRemotes) return
-    const stale = () => Date.now() - lastSyncMs(state) > STALE_MS
+    const stale = () => Date.now() - Math.max(lastSyncMs(state), lastAttempt) > STALE_MS
     if (stale()) void syncNow()
     const id = setInterval(() => void syncNow(), syncMinutes * 60_000)
     const onFocus = () => stale() && void syncNow()
