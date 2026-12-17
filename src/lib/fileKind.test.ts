@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extOf, formatSize, isNote, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
+import { canHighlight, extOf, formatSize, HIGHLIGHT_MAX_CHARS, isNote, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
 
 describe('kindOf', () => {
   it.each([
@@ -54,5 +54,13 @@ describe('formatting', () => {
   it('formats ages', () => {
     expect(timeAgo(1000 - 90, 1000 * 1000)).toBe('1m ago')
     expect(timeAgo(1000 - 7200, 1000 * 1000)).toBe('2h ago')
+  })
+})
+
+describe('canHighlight', () => {
+  it('highlights up to the limit and not beyond', () => {
+    expect(canHighlight(0)).toBe(true)
+    expect(canHighlight(HIGHLIGHT_MAX_CHARS)).toBe(true)
+    expect(canHighlight(HIGHLIGHT_MAX_CHARS + 1)).toBe(false)
   })
 })

@@ -100,3 +100,8 @@ export function timeAgo(mtimeSecs: number, nowMs = Date.now()): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
   return `${Math.floor(s / 86400)}d ago`
 }
+
+/** Highlighted markup is several times the size of the text, so large files are shown as plain text. */
+export const HIGHLIGHT_MAX_CHARS = 256 * 1024
+
+export const canHighlight = (chars: number): boolean => chars <= HIGHLIGHT_MAX_CHARS
