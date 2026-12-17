@@ -69,6 +69,13 @@ export function useApp(): AppState {
 
 export const getApp = () => state
 
+export function subscribe(l: () => void) {
+  listeners.add(l)
+  return () => {
+    listeners.delete(l)
+  }
+}
+
 function dirsOf(paths: string[]): Set<string> {
   const dirs = new Set<string>()
   for (const p of paths) {
