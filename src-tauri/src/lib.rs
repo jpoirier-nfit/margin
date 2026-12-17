@@ -5,7 +5,7 @@ mod notes_ops;
 mod search_ops;
 
 use fs_ops::{Entry, TextFile};
-use git_ops::{Compare, GitInfo};
+use git_ops::{Compare, GitInfo, RepoScan};
 use search_ops::{ContentHit, NameHit};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
@@ -18,6 +18,9 @@ use tauri::{AppHandle, Emitter, State};
 
 /// Ticket of the newest content search; older ones stop walking when it moves.
 static CONTENT_SEARCH: AtomicU64 = AtomicU64::new(0);
+
+/// Ticket of the newest repository listing; any newer listing or repository lookup stops older ones.
+static REPO_SCAN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 struct WatchState(Mutex<Option<RecommendedWatcher>>);
@@ -72,6 +75,33 @@ async fn read_hex(path: String, max_bytes: u64) -> Result<String, String> {
 #[tauri::command]
 async fn git_info(root: String) -> GitInfo {
     blocking(move || Ok(git_ops::info(&root))).await.unwrap_or_default()
+}
+
+/// The repository holding `path`, found by walking up. Also stops a running repository listing,
+/// because the selection it was started for has moved on.
+#[tauri::command]
+async fn git_repo_root(path: String) -> Option<String> {
+    REPO_SCAN.fetch_add(1, Ordering::SeqCst);
+    blocking(move || Ok(git_ops::find_repo_root(&path))).await.unwrap_or_default()
+}
+
+/// Repositories below `root`, bounded in depth, count and folders visited.
+#[tauri::command]
+async fn git_repos_under(root: String) -> Result<RepoScan, String> {
+    let ticket = REPO_SCAN.fetch_add(1, Ordering::SeqCst) + 1;
+    blocking(move || git_ops::repos_under(&root, &|| REPO_SCAN.load(Ordering::SeqCst) != ticket)).await
+}
+
+/// Stops a running repository listing.
+#[tauri::command]
+async fn git_cancel_repo_scan() {
+    REPO_SCAN.fetch_add(1, Ordering::SeqCst);
+}
+
+/// A token that changes when HEAD, a ref, the index or the last fetch changes.
+#[tauri::command]
+async fn git_fingerprint(repo: String) -> String {
+    blocking(move || Ok(git_ops::fingerprint(&repo))).await.unwrap_or_default()
 }
 
 #[tauri::command]
@@ -280,6 +310,10 @@ pub fn run() {
             create_note,
             save_note,
             git_info,
+            git_repo_root,
+            git_repos_under,
+            git_cancel_repo_scan,
+            git_fingerprint,
             git_compare,
             git_file_diff,
             git_fetch,

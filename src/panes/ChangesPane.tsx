@@ -5,6 +5,7 @@ import {
   canSwap, markReviewed, openDiff, reviewedFor, selectionFor, setBase, setCompare, setMode, swap, useGit,
 } from '../lib/gitStore'
 import { useApp } from '../lib/store'
+import { NoRepo, RepoHeader } from './RepoView'
 import { visibleRange } from '../lib/windowing'
 
 const STATUS: Record<ChangedFile['status'], { letter: string; cls: string }> = {
@@ -116,9 +117,9 @@ function FileRow({ f, selected, onOpen }: { f: ChangedFile; selected: boolean; o
 const ROW_HEIGHT = 24
 
 /** Only the rows in view are in the DOM; the list can hold thousands of files. */
-function ChangeList({ files, root, selected, onOpen }: {
+function ChangeList({ files, repo, selected, onOpen }: {
   files: ChangedFile[]
-  root: string
+  repo: string
   selected: string | null
   onOpen: (abs: string) => void
 }) {
@@ -142,7 +143,7 @@ function ChangeList({ files, root, selected, onOpen }: {
     >
       <div style={{ height: start * ROW_HEIGHT }} />
       {files.slice(start, end).map((f) => {
-        const abs = `${root}/${f.path}`
+        const abs = `${repo}/${f.path}`
         return <FileRow key={f.path} f={f} selected={selected === abs} onOpen={() => onOpen(abs)} />
       })}
       <div style={{ height: (files.length - end) * ROW_HEIGHT }} />
@@ -153,18 +154,20 @@ function ChangeList({ files, root, selected, onOpen }: {
 export function ChangesPane() {
   const app = useApp()
   const g = useGit()
-  const root = app.root
-  if (!root) return <div className="empty">Pick a root folder to see its changes.</div>
-  if (g.loadedRoot !== root || !g.info) {
+  const repo = app.repo
+  if (!app.root) return <div className="empty">Pick a root folder to see its changes.</div>
+  if (!repo) return app.repoAnchor === null ? <div className="empty">Looking for the repository…</div> : <NoRepo />
+  if (g.loadedRepo !== repo || !g.info) {
     return <div className="empty">{g.changesError ?? 'Reading the repository…'}</div>
   }
-  if (!g.info.is_repo) return <div className="empty">This folder is not a git repository, so there is nothing to compare.</div>
-  const sel = selectionFor(g, root)
+  if (!g.info.is_repo) return <NoRepo />
+  const sel = selectionFor(g, repo)
   if (!sel) return <div className="empty">Reading the repository…</div>
-  const reviewedSha = reviewedFor(g, root)
+  const reviewedSha = reviewedFor(g, repo)
 
   return (
     <div className="changes">
+      <RepoHeader />
       <div className="compare-bar">
         <div className="compare-pickers">
           <RefPicker role="base" value={sel.base} info={g.info} reviewedSha={reviewedSha} onChange={setBase} />
@@ -194,7 +197,7 @@ export function ChangesPane() {
       ) : g.changes.files.length === 0 ? (
         <div className="empty">No changes between these two points.</div>
       ) : (
-        <ChangeList files={g.changes.files} root={root} selected={app.selected} onOpen={openDiff} />
+        <ChangeList files={g.changes.files} repo={repo} selected={app.selected} onOpen={openDiff} />
       )}
     </div>
   )

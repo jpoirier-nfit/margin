@@ -66,6 +66,13 @@ export const api = {
     invoke<number>('save_note', { root, path, content, expectedMtime, force }),
   watchRoot: (root: string) => invoke<void>('watch_root', { root }),
   gitInfo: (root: string) => invoke<GitInfo>('git_info', { root }),
+  /** The repository holding `path`, found by walking up; null when there is none. */
+  gitRepoRoot: (path: string) => invoke<string | null>('git_repo_root', { path }),
+  /** Repositories below `root`, bounded; rejects when a newer lookup cancels it. */
+  gitReposUnder: (root: string) => invoke<RepoScan>('git_repos_under', { root }),
+  gitCancelRepoScan: () => invoke<void>('git_cancel_repo_scan'),
+  /** Changes when HEAD, a ref, the index or the last fetch changes; starts no git process. */
+  gitFingerprint: (repo: string) => invoke<string>('git_fingerprint', { repo }),
   gitCompare: (root: string, base: string, compare: string | null, sinceFork: boolean) =>
     invoke<Compare>('git_compare', { root, base, compare, sinceFork }),
   gitFileDiff: (root: string, baseSha: string, compare: string | null, path: string, oldPath: string | null) =>
@@ -77,6 +84,17 @@ export const api = {
     root: string, query: string, regex: boolean, caseSensitive: boolean, limit: number, respectIgnore: boolean,
   ) => invoke<ContentHit[]>('search_contents', { root, query, regex, caseSensitive, limit, respectIgnore }),
   assetUrl: (path: string) => convertFileSrc(path),
+}
+
+export interface RepoRef {
+  path: string
+  name: string
+}
+
+export interface RepoScan {
+  repos: RepoRef[]
+  /** The walk hit a depth, count or folder limit before it finished. */
+  truncated: boolean
 }
 
 export interface BranchInfo {

@@ -1,10 +1,15 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
+import { BATCH_CAP, repoCache } from './gitCache'
 import { current, emptyHistory, step, visitPlace, type History, type Place } from './history'
 import { loadApp, readJson } from './persisted'
 import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
 import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
 import type { SearchMode } from './search'
+import {
+  anchorFor, forgetRepoBoundaries, isWatched, isWithin, lookupRepo, movesRepoBoundary, repoScans,
+  type RepoScanResult,
+} from './repoSelect'
 import { singleFlight } from './singleFlight'
 import {
   blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane, type PaneView, type PaneViews,
@@ -17,7 +22,13 @@ export interface AppState {
   selected: string | null
   respectIgnore: boolean
   expanded: string[]
-  /** absolute path -> git status, for the current root's repo */
+  /** The repository git panes read: the one holding the selection, else the one holding the root. */
+  repo: string | null
+  /** The path `repo` was looked up for. null until the lookup finishes; `repo` null after that means no repository. */
+  repoAnchor: string | null
+  /** Repositories below the root, listed while the anchor is outside any repository. */
+  scan: RepoScanResult | null
+  /** absolute path -> git status, for `repo` */
   git: Record<string, string>
   /** directories that contain at least one changed file */
   dirtyDirs: Set<string>
@@ -66,6 +77,9 @@ let state: AppState = {
   selected: null,
   respectIgnore: true,
   expanded: [],
+  repo: null,
+  repoAnchor: null,
+  scan: null,
   git: {},
   dirtyDirs: new Set(),
   tick: 0,
@@ -93,6 +107,7 @@ function set(patch: Partial<AppState>) {
     patch = { pinned: pinsFor(state.pinsByRoot, patch.root), ...patch }
   }
   state = { ...state, ...patch }
+  if (patch.root !== undefined || patch.selected !== undefined) queueMicrotask(() => void updateRepo())
   const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
   localStorage.setItem(KEY, JSON.stringify(persisted))
   listeners.forEach((l) => l())
@@ -125,21 +140,83 @@ function dirsOf(paths: string[]): Set<string> {
   return dirs
 }
 
+/** Clears the git state of the previous root; `updateRepo` looks the new one up. */
+const noRepo = (): Partial<AppState> => ({ repo: null, repoAnchor: null, scan: null, git: {}, dirtyDirs: new Set() })
+
 /** One `git status` at a time: a burst of fs batches costs one run in flight and one follow-up. */
 export const refreshGit = singleFlight(async () => {
-  const root = state.root
-  if (!root) return
-  const git = await api.gitStatus(root)
-  if (state.root !== root) return
+  const repo = state.repo
+  if (!repo) return
+  repoCache.beginStatus(repo)
+  const git = await api.gitStatus(repo)
+  repoCache.putStatus(repo, git)
+  if (state.repo !== repo) return
   set({ git, dirtyDirs: dirsOf(Object.keys(git)) })
 })
+
+let scanSeq = 0
+let scanningRoot: string | null = null
+
+/** Lists the repositories under the root for the "not a git repo" view. */
+async function listRepos(root: string) {
+  const known = repoScans.get(root)
+  if (known) return state.scan === known ? undefined : set({ scan: known })
+  if (scanningRoot === root) return
+  const seq = ++scanSeq
+  scanningRoot = root
+  try {
+    const found = await api.gitReposUnder(root)
+    if (seq !== scanSeq || state.root !== root || state.repo !== null) return
+    const scan = { ...found, root }
+    repoScans.set(root, scan)
+    set({ scan })
+  } catch {
+    // cancelled by a newer lookup, or the folder is unreadable: the list stays empty
+  } finally {
+    if (seq === scanSeq) scanningRoot = null
+  }
+}
+
+/** Stops a running listing: a repository was found, or the root changed. */
+function stopListing() {
+  scanSeq++
+  if (scanningRoot) void api.gitCancelRepoScan()
+  scanningRoot = null
+  if (state.scan) set({ scan: null })
+}
+
+let repoSeq = 0
+
+/** Points `repo` at the repository holding the selection (or the root), keeping the old one until the lookup lands. */
+export async function updateRepo(force = false) {
+  const anchor = anchorFor(state.root, state.selected)
+  if (!force && anchor === state.repoAnchor) return
+  const seq = ++repoSeq
+  if (!anchor) {
+    stopListing()
+    return set({ repo: null, repoAnchor: null, git: {}, dirtyDirs: new Set() })
+  }
+  const repo = await lookupRepo(anchor, api.gitRepoRoot)
+  if (seq !== repoSeq) return
+  if (repo === null) {
+    if (state.root) void listRepos(state.root)
+    return set({ repo: null, repoAnchor: anchor, git: {}, dirtyDirs: new Set() })
+  }
+  stopListing()
+  if (repo === state.repo) return set({ repoAnchor: anchor })
+  const cached = repoCache.get(repo)
+  const status = cached?.status
+  set({ repo, repoAnchor: anchor, git: status ?? {}, dirtyDirs: status ? dirsOf(Object.keys(status)) : new Set() })
+  if (!status || cached.statusDirty || !isWatched(repo, state.root)) await refreshGit()
+}
+
 
 /** Points the filesystem watcher and git status at the current root. */
 async function followRoot() {
   if (!state.root) return
   try {
     await api.watchRoot(state.root)
-    await refreshGit()
+    await updateRepo()
   } catch (e) {
     set({ error: String(e) })
   }
@@ -156,9 +233,9 @@ export async function setRoot(path: string, record = true) {
       : state.viewsByRoot
     const view = viewFor(viewsByRoot, root)
     const history = record ? visitPlace(state.history, { root, path: null }) : state.history
-    set({ root, recents, viewsByRoot, ...view, history, error: null, git: {}, dirtyDirs: new Set() })
+    forgetRepoBoundaries()
+    set({ root, recents, viewsByRoot, ...view, history, error: null, ...noRepo() })
     await api.watchRoot(root)
-    await refreshGit()
   } catch (e) {
     set({ error: String(e) })
   }
@@ -171,7 +248,7 @@ export async function resumeRoot() {
   if (!state.root) return
   try {
     await api.watchRoot(state.root)
-    await refreshGit()
+    await updateRepo()
   } catch (e) {
     set({ error: String(e), root: null })
   }
@@ -245,7 +322,7 @@ export function activatePane(id: string) {
   if (id === state.activePane) return
   const before = state.root
   const { panes, view } = switchPane(liveView(), state.activePane, state.panes, id, blankView(state.recents, state.root))
-  set({ panes, activePane: id, ...view, ...(view.root !== before && { git: {}, dirtyDirs: new Set() }) })
+  set({ panes, activePane: id, ...view, ...(view.root !== before && noRepo()) })
   if (state.root !== before) void followRoot()
 }
 
@@ -255,7 +332,7 @@ export function addTreePane(root: string | null = state.root): string {
   const recents = root ? withRecentRoot(state.recents, root) : state.recents
   const fresh = { ...blankView(recents, root), history: root ? visitPlace(emptyHistory, { root, path: null }) : emptyHistory }
   const { panes, view } = switchPane(liveView(), state.activePane, state.panes, id, fresh)
-  set({ panes, activePane: id, ...view, git: {}, dirtyDirs: new Set() })
+  set({ panes, activePane: id, ...view, ...noRepo() })
   void followRoot()
   return id
 }
@@ -268,7 +345,7 @@ export function removeTreePane(id: string) {
   }
   const view = state.panes[TREE_PANE]
   if (!view) return
-  set({ panes: withoutPane(state.panes, TREE_PANE), activePane: TREE_PANE, ...view, git: {}, dirtyDirs: new Set() })
+  set({ panes: withoutPane(state.panes, TREE_PANE), activePane: TREE_PANE, ...view, ...noRepo() })
   void followRoot()
 }
 
@@ -279,6 +356,16 @@ export function pruneTreePanes(open: readonly string[]) {
 }
 
 export function onFsChanged(paths: string[]) {
+  repoCache.noteChanges(paths)
   set({ tick: state.tick + 1, changed: paths })
-  void refreshGit()
+  if (movesRepoBoundary(paths)) {
+    forgetRepoBoundaries()
+    void updateRepo(true)
+  }
+  if (touchesRepo(state.repo, paths)) void refreshGit()
+}
+
+/** Whether a batch of changes can affect `repo`. A batch cut at the watcher's cap may hide some, so it counts. */
+export function touchesRepo(repo: string | null, paths: string[]): boolean {
+  return !!repo && (paths.length >= BATCH_CAP || paths.some((p) => isWithin(repo, p)))
 }

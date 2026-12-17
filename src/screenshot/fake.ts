@@ -1,5 +1,12 @@
 // Sample project for README screenshots. Every name and number here is made up.
 export const ROOT = '/Users/demo/harbor-app'
+/** The repos scene opens a folder that is not a repository but holds some. */
+const NO_REPO = new URLSearchParams(location.search).get('scene') === 'repos'
+const NESTED_REPOS = [
+  { path: `${ROOT}/services/billing`, name: 'billing' },
+  { path: `${ROOT}/services/mailer`, name: 'mailer' },
+  { path: `${ROOT}/web/storefront`, name: 'storefront' },
+]
 export const SELECTED = `${ROOT}/docs/launch-plan.md`
 export const NOTE = `${ROOT}/docs/meeting-notes.md`
 
@@ -235,6 +242,12 @@ export function handler(cmd: string, payload?: unknown): unknown {
       return searchContents(String(args.query), Boolean(args.caseSensitive))
     case 'save_note':
       return now()
+    case 'git_repo_root':
+      return NO_REPO ? null : ROOT
+    case 'git_repos_under':
+      return { repos: NO_REPO ? NESTED_REPOS : [], truncated: false }
+    case 'git_fingerprint':
+      return 'fingerprint'
     case 'git_info':
       return GIT_INFO
     case 'git_compare':

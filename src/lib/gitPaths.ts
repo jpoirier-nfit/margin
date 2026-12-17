@@ -1,4 +1,5 @@
-/** Whether a batch of changed paths moved a ref, HEAD or the fetch record, so branch info is stale. */
-export function touchesGitDir(paths: string[]): boolean {
-  return paths.some((p) => p.includes('/.git/'))
+/** Whether a batch of changed paths moved a ref, HEAD or the fetch record of `repo`, so its branch info is stale. */
+export function touchesGitDirOf(repo: string, paths: string[]): boolean {
+  const prefix = `${repo.endsWith('/') ? repo : `${repo}/`}.git/`
+  return paths.some((p) => p.startsWith(prefix))
 }

@@ -6,6 +6,9 @@ vi.mock('./api', () => ({
     listDir: async () => [],
     watchRoot: async () => undefined,
     gitStatus: async () => ({}),
+    gitRepoRoot: async () => null,
+    gitReposUnder: async () => ({ repos: [], truncated: false }),
+    gitCancelRepoScan: async () => undefined,
   },
 }))
 

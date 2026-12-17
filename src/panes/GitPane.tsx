@@ -7,6 +7,7 @@ import {
 import { timeAgo } from '../lib/fileKind'
 import { SYNC_INTERVALS } from '../lib/persisted'
 import { useApp } from '../lib/store'
+import { NoRepo, RepoHeader } from './RepoView'
 
 function BranchRow({ b }: { b: BranchInfo }) {
   return (
@@ -32,9 +33,10 @@ export function GitPane() {
   }, [])
 
   if (!app.root) return <div className="empty">Pick a root folder first.</div>
-  const info = g.loadedRoot === app.root ? g.info : null
+  if (!app.repo) return app.repoAnchor === null ? <div className="empty">Looking for the repository…</div> : <NoRepo />
+  const info = g.loadedRepo === app.repo ? g.info : null
   if (!info) return <div className="empty">{g.changesError ?? 'Reading the repository…'}</div>
-  if (!info.is_repo) return <div className="empty">This folder is not a git repository.</div>
+  if (!info.is_repo) return <NoRepo />
 
   const last = lastSyncMs(g)
   const local = info.branches.filter((b) => !b.remote)
@@ -42,6 +44,7 @@ export function GitPane() {
 
   return (
     <div className="gitpane">
+      <RepoHeader />
       <div className="git-head">
         <div>
           <span className="dim">On </span>
