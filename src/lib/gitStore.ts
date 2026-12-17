@@ -4,7 +4,7 @@ import {
   defaultSelection, resolveSelection, type Mode, type RefSel, type Selection,
 } from './compare'
 import { loadGit, readJson, saveGit } from './persisted'
-import { getApp, select, useApp } from './store'
+import { getApp, openFile, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
 
@@ -181,8 +181,8 @@ export function setViewMode(viewMode: ViewMode) {
 }
 
 /** Selects a file and opens it on its diff tab. */
-export function openDiff(absPath: string) {
-  select(absPath)
+export function openDiff(absPath: string, permanent = false) {
+  openFile(absPath, permanent)
   set({ viewMode: 'diff', viewPath: absPath })
 }
 

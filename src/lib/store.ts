@@ -2,13 +2,17 @@ import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { current, emptyHistory, step, visitPlace, type History, type Place } from './history'
 import { loadApp, readJson } from './persisted'
-import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
+import { pinsFor, withPin, withoutPin, type PinsByRoot } from './pins'
 import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
 import type { SearchMode } from './search'
 import {
   blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane, type PaneView, type PaneViews,
 } from './treePanes'
 import { nextTreePaneId, TREE_PANE } from './panes'
+import {
+  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, moveTab, openTab, promoteTab, restoreTabs, toSaved,
+  type SavedTabs, type Tabs,
+} from './tabs'
 
 export interface AppState {
   root: string | null
@@ -24,6 +28,14 @@ export interface AppState {
   tick: number
   changed: string[]
   error: string | null
+  /** Open files of the current root; `tabs.active` is `selected`. */
+  tabs: Tabs
+  /** Open tabs of every root, persisted. */
+  tabsByRoot: Record<string, SavedTabs>
+  /** Notes whose edits are not saved to disk yet. */
+  dirtyNotes: string[]
+  /** A short message about tabs (the cap was reached); not persisted. */
+  tabNotice: string | null
   /** The note open in the editor, if any. */
   editPath: string | null
   /** A folder where the tree is asking for the name of a new note or folder. */
@@ -49,7 +61,7 @@ export interface AppState {
 }
 
 const KEY = 'margin.state.v1'
-const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded', 'pinsByRoot', 'viewsByRoot', 'cursor', 'activePane', 'panes'] as const
+const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded', 'pinsByRoot', 'viewsByRoot', 'tabsByRoot', 'cursor', 'activePane', 'panes'] as const
 
 function load(): Partial<AppState> {
   try {
@@ -58,6 +70,9 @@ function load(): Partial<AppState> {
     return {}
   }
 }
+
+const initial = load()
+const noProtection = { pinned: [], dirty: [] }
 
 let state: AppState = {
   root: null,
@@ -75,23 +90,56 @@ let state: AppState = {
   pinned: [],
   pinsByRoot: {},
   viewsByRoot: {},
+  tabs: emptyTabs,
+  tabsByRoot: {},
+  dirtyNotes: [],
+  tabNotice: null,
   history: emptyHistory,
   cursor: null,
   activePane: TREE_PANE,
   panes: {},
   jumpTo: null,
   searchIntent: null,
-  ...load(),
+  ...initial,
 }
 state.pinned = pinsFor(state.pinsByRoot, state.root)
+state.tabs = restoreTabs(state.tabsByRoot[state.root ?? ''], state.root)
+if (state.tabs.active) state.selected = state.tabs.active
+else if (state.selected) state.tabs = openTab(state.tabs, state.selected, false, noProtection).tabs
 
 const listeners = new Set<() => void>()
+
+const protection = () => ({ pinned: state.pinned, dirty: state.dirtyNotes })
+/**
+ * Keeps `selected` and the active tab in step. A change of root brings in that root's tabs; a change
+ * of `selected` alone (history, a pane switch) shows that file in a tab, as a preview when it has none.
+ */
+function withTabs(before: AppState, patch: Partial<AppState>): Partial<AppState> {
+  if (patch.tabs !== undefined) return patch
+  const rootChanged = patch.root !== undefined && patch.root !== before.root
+  if (!rootChanged && (patch.selected === undefined || patch.selected === before.selected)) return patch
+  const root = rootChanged ? (patch.root ?? null) : before.root
+  let tabs = rootChanged ? restoreTabs(before.tabsByRoot[root ?? ''], root) : before.tabs
+  let selected = patch.selected === undefined ? before.selected : patch.selected
+  if (rootChanged && tabs.active) selected = tabs.active
+  if (selected !== null && tabs.active !== selected) {
+    tabs = root && selected.startsWith(`${root}/`)
+      ? openTab(tabs, selected, false, { pinned: pinsFor(before.pinsByRoot, root), dirty: before.dirtyNotes }).tabs
+      : { ...tabs, active: null }
+  } else if (selected === null && tabs.active !== null) tabs = { ...tabs, active: null }
+  return { ...patch, tabs, selected }
+}
 
 function set(patch: Partial<AppState>) {
   if (patch.root !== undefined && patch.root !== state.root) {
     patch = { pinned: pinsFor(state.pinsByRoot, patch.root), ...patch }
   }
+  patch = withTabs(state, patch)
   state = { ...state, ...patch }
+  if (patch.tabs && state.root) {
+    const { [state.root]: _old, ...others } = state.tabsByRoot
+    state.tabsByRoot = patch.tabs.tabs.length ? { ...others, [state.root]: toSaved(patch.tabs) } : others
+  }
   const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
   localStorage.setItem(KEY, JSON.stringify(persisted))
   listeners.forEach((l) => l())
@@ -155,6 +203,7 @@ export async function setRoot(path: string, record = true) {
     set({ root, recents, viewsByRoot, ...view, history, error: null, git: {}, dirtyDirs: new Set() })
     await api.watchRoot(root)
     await refreshGit()
+    await pruneMissingTabs()
   } catch (e) {
     set({ error: String(e) })
   }
@@ -168,25 +217,69 @@ export async function resumeRoot() {
   try {
     await api.watchRoot(state.root)
     await refreshGit()
+    await pruneMissingTabs()
   } catch (e) {
     set({ error: String(e), root: null })
   }
 }
 
-export const select = (selected: string | null) =>
-  set(
-    selected && state.root
-      ? { selected, cursor: selected, history: visitPlace(state.history, { root: state.root, path: selected }) }
-      : { selected },
+/**
+ * Shows a file in the viewer and records the visit. A single click opens it in the preview tab; `permanent`
+ * (double click, bridge, pin) keeps it open. A file that already has a tab only activates it.
+ */
+export function openFile(path: string, permanent = false) {
+  if (!state.root) return set({ selected: path })
+  const { tabs, refused } = openTab(state.tabs, path, permanent, protection())
+  if (refused) return set({ tabNotice: 'Too many open tabs: close one to open another.' })
+  set({ tabs, selected: path, cursor: path, tabNotice: null, history: visitPlace(state.history, { root: state.root, path }) })
+}
+
+export const select = (selected: string | null) => (selected ? openFile(selected) : set({ selected }))
+
+/** Makes an open tab permanent. */
+export const keepTab = (path: string) => {
+  const tabs = promoteTab(state.tabs, path)
+  if (tabs !== state.tabs) set({ tabs })
+}
+
+/** Applies a tab-list change and shows the tab that ends up active. A note being edited in a closed tab stops being edited. */
+function setTabs(tabs: Tabs) {
+  if (tabs === state.tabs) return
+  const closed = new Set(state.tabs.tabs.map((t) => t.path).filter((p) => !tabs.tabs.some((t) => t.path === p)))
+  set({ tabs, selected: tabs.active, ...(state.editPath && closed.has(state.editPath) && { editPath: null }) })
+}
+export const closeFileTab = (path: string) => setTabs(closeTab(state.tabs, path))
+export const closeOtherTabs = (path: string) => setTabs(closeOthers(state.tabs, path, state.pinned))
+export const closeAllTabs = () => setTabs(closeAll(state.tabs, state.pinned))
+export const reorderTab = (from: string, to: string) => set({ tabs: moveTab(state.tabs, from, to) })
+
+/** Drops tabs whose file is gone, without a message. Called once the root is attached. */
+export async function pruneMissingTabs() {
+  const root = state.root
+  const paths = state.tabs.tabs.map((t) => t.path)
+  const missing = new Set(
+    (await Promise.all(paths.map((p) => api.stat(p).then(() => null, () => p)))).filter((p): p is string => p !== null),
   )
+  if (state.root === root && missing.size) setTabs(dropTabs(state.tabs, missing))
+}
+
+/** The note editor reports unsaved edits here: the tab shows a dot and stays open, and editing keeps the tab. */
+export function setNoteDirty(path: string, dirty: boolean) {
+  if (state.dirtyNotes.includes(path) === dirty) return
+  set({ dirtyNotes: dirty ? [...state.dirtyNotes, path] : state.dirtyNotes.filter((p) => p !== path) })
+  if (dirty) keepTab(path)
+}
 
 function setPins(pinned: string[]) {
   if (!state.root) return
   set({ pinned, pinsByRoot: { ...state.pinsByRoot, [state.root]: pinned } })
 }
-export const pin = (path: string) => setPins(withPin(state.pinned, path))
+export const pin = (path: string) => {
+  setPins(withPin(state.pinned, path))
+  keepTab(path)
+}
 export const unpin = (path: string) => setPins(withoutPin(state.pinned, path))
-export const togglePin = (path: string) => setPins(toggled(state.pinned, path))
+export const togglePin = (path: string) => (state.pinned.includes(path) ? unpin(path) : pin(path))
 
 /** Moves through visited roots, folders and files without recording a new visit. */
 export async function navigateHistory(dir: -1 | 1) {
@@ -203,7 +296,10 @@ export async function navigateHistory(dir: -1 | 1) {
 export const setRespectIgnore = (respectIgnore: boolean) => set({ respectIgnore })
 export const dismissError = () => set({ error: null })
 
-export const setEditPath = (editPath: string | null) => set({ editPath })
+export function setEditPath(editPath: string | null) {
+  set({ editPath })
+  if (editPath) keepTab(editPath)
+}
 export const setCreating = (creating: AppState['creating']) => set({ creating })
 export const setJumpTo = (jumpTo: AppState['jumpTo']) => set({ jumpTo })
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './lib/api'
 import { baseName } from './lib/pins'
-import { select, unpin, useApp } from './lib/store'
+import { openFile, unpin, useApp } from './lib/store'
 
 /** One tab per pinned file, above the preview. Files that no longer exist are dimmed. */
 export function PinBar() {
@@ -27,7 +27,7 @@ export function PinBar() {
           key={p}
           className={`pin-tab${p === selected ? ' on' : ''}${missing.has(p) ? ' missing' : ''}`}
           title={missing.has(p) ? `${p} (missing)` : p}
-          onClick={() => select(p)}
+          onClick={() => openFile(p, true)}
         >
           {i < 9 && <span className="pin-num">{i + 1}</span>}
           <span className="pin-name">{baseName(p)}</span>

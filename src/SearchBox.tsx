@@ -4,7 +4,7 @@ import {
   ancestorDirs, CONTENT_LIMIT, limitNote, moveIndex, NAME_LIMIT, parentOf, splitByByteRange,
   type SearchMode, wantsContents, wantsNames,
 } from './lib/search'
-import { clearSearchIntent, expand, select, setJumpTo, useApp } from './lib/store'
+import { clearSearchIntent, expand, openFile, setJumpTo, useApp } from './lib/store'
 
 const MODES: [SearchMode, string][] = [['names', 'Names'], ['contents', 'Contents'], ['both', 'Both']]
 
@@ -115,7 +115,7 @@ export function SearchBox() {
       return
     }
     ancestorDirs(root, row.hit.path, false).forEach(expand)
-    select(row.hit.path)
+    openFile(row.hit.path, true)
     if (row.kind === 'content') setJumpTo({ path: row.hit.path, line: row.hit.line })
     setOpen(false)
   }

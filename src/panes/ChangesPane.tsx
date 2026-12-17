@@ -89,13 +89,13 @@ function RefPicker({ role, value, info, reviewedSha, onChange }: {
   )
 }
 
-function FileRow({ f, selected, onOpen }: { f: ChangedFile; selected: boolean; onOpen: () => void }) {
+function FileRow({ f, selected, onOpen, onKeep }: { f: ChangedFile; selected: boolean; onOpen: () => void; onKeep: () => void }) {
   const st = STATUS[f.status]
   const cut = f.path.lastIndexOf('/')
   const dir = cut >= 0 ? f.path.slice(0, cut + 1) : ''
   const name = f.path.slice(cut + 1)
   return (
-    <div className={`change-row${selected ? ' selected' : ''}`} onClick={onOpen} title={f.old_path ? `${f.old_path} -> ${f.path}` : f.path}>
+    <div className={`change-row${selected ? ' selected' : ''}`} onClick={onOpen} onDoubleClick={onKeep} title={f.old_path ? `${f.old_path} -> ${f.path}` : f.path}>
       <span className={`st ${st.cls}`}>{st.letter}</span>
       <span className="change-path ellipsis">
         <span className="dim">{dir}</span>
@@ -159,7 +159,7 @@ export function ChangesPane() {
         <div className="change-list">
           {g.changes.files.map((f) => {
             const abs = `${root}/${f.path}`
-            return <FileRow key={f.path} f={f} selected={app.selected === abs} onOpen={() => openDiff(abs)} />
+            return <FileRow key={f.path} f={f} selected={app.selected === abs} onOpen={() => openDiff(abs)} onKeep={() => openDiff(abs, true)} />
           })}
         </div>
       )}

@@ -103,6 +103,20 @@ label { color: var(--dim); white-space: nowrap; }
 .pin-name { overflow: hidden; text-overflow: ellipsis; }
 .pin-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; }
 .pin-close:hover { color: var(--del); }
+.doc-tabs-wrap { display: flex; align-items: flex-end; flex-shrink: 0; border-bottom: 1px solid var(--line); }
+.doc-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; padding: 4px 8px 0; gap: 1px; scrollbar-width: none; }
+.doc-tab { display: flex; align-items: center; gap: 6px; flex: 0 1 180px; min-width: 96px; padding: 4px 6px 4px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; color: var(--dim); cursor: pointer; white-space: nowrap; user-select: none; touch-action: none; }
+.doc-tab:hover { color: var(--fg); }
+.doc-tab.on { color: var(--fg); border-color: var(--line); background: var(--panel); box-shadow: inset 0 2px 0 var(--accent); }
+.doc-tab.preview .doc-name { font-style: italic; }
+.doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.doc-pin { flex-shrink: 0; color: var(--accent); }
+.doc-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.doc-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; visibility: hidden; }
+.doc-tab:hover .doc-close, .doc-tab.on .doc-close { visibility: visible; }
+.doc-close:hover { color: var(--del); }
+.doc-notice { padding: 0 10px 4px; font-size: 11px; white-space: nowrap; }
+.ctx-backdrop { position: fixed; inset: 0; z-index: 49; }
 .toolbar button:disabled { opacity: .4; cursor: default; }
 .quicklook-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
 .quicklook { display: flex; flex-direction: column; width: 88vw; height: 86vh; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
@@ -128,7 +142,7 @@ label { color: var(--dim); white-space: nowrap; }
 [data-theme="light"] .gutter { color: #8a93a2; }
 [data-theme="light"] .media { background: repeating-conic-gradient(#eceff4 0% 25%, #f6f7f9 0% 50%) 50% / 20px 20px; }
 [data-theme="light"] .markdown pre, [data-theme="light"] .csv th { background: #eef1f5; }
-[data-theme="light"] .pinbar button { background: none; }
+[data-theme="light"] .pinbar button, [data-theme="light"] .doc-tab button { background: none; }
 .dockview-theme-light { --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: #eceff4; }
 /* git compare */
 .changes, .gitpane, .diffview, .git-tabs { display: flex; flex-direction: column; height: 100%; min-height: 0; }

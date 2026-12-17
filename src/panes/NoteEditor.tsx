@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { typeLabel } from '../lib/fileKind'
+import { setNoteDirty } from '../lib/store'
 import { MarkdownView } from './MarkdownView'
 import {
   fromDisk, keepDraft, NoteSaver, takeDraft, usesCrlf, type NoteStatus as Status,
@@ -27,6 +28,7 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
   const onStatus = (s: Status, err: string | null) => {
     setStatus(s)
     setError(err)
+    setNoteDirty(path, saver.current?.dirty ?? false)
   }
 
   /** Reads the note from disk. Keeps the user's text if they typed while it was being read. */

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type Entry } from '../lib/api'
 import { formatSize, timeAgo, typeLabel } from '../lib/fileKind'
-import { select, useApp } from '../lib/store'
+import { openFile, select, useApp } from '../lib/store'
 
 type SortKey = 'mtime' | 'name' | 'size' | 'type' | 'path'
 const WINDOWS: [string, number][] = [
@@ -107,6 +107,7 @@ export function RecentPane() {
               key={f.path}
               className={`recent-row${app.selected === f.path ? ' selected' : ''}`}
               onClick={() => select(f.path)}
+              onDoubleClick={() => openFile(f.path, true)}
               title={f.path}
             >
               <span className={`name${f.git ? ` git-${f.git}` : ''}`}>{f.name}</span>
