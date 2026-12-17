@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { extOf, formatSize, kindOf, parseCsv, timeAgo } from './fileKind'
+
+describe('kindOf', () => {
+  it.each([
+    ['/a/b/photo.PNG', 'image'],
+    ['/a/clip.mov', 'video'],
+    ['/a/README.md', 'markdown'],
+    ['/a/data.tsv', 'csv'],
+    ['/a/main.tf', 'text'],
+    ['/a/Dockerfile', 'text'],
+    ['/a/archive.zip', 'other'],
+  ])('%s -> %s', (path, kind) => expect(kindOf(path)).toBe(kind))
+
+  it('treats a dotfile as its own name, not an extension', () => {
+    expect(extOf('/a/.gitignore')).toBe('.gitignore')
+  })
+})
+
+describe('parseCsv', () => {
+  it('handles quoted delimiters, escaped quotes and CRLF', () => {
+    expect(parseCsv('a,"b,1","c ""q"""\r\nx,y,z\n', ',')).toEqual([
+      ['a', 'b,1', 'c "q"'],
+      ['x', 'y', 'z'],
+    ])
+  })
+})
+
+describe('formatting', () => {
+  it('formats sizes', () => {
+    expect(formatSize(512)).toBe('512 B')
+    expect(formatSize(1536)).toBe('1.5 KB')
+  })
+  it('formats ages', () => {
+    expect(timeAgo(1000 - 90, 1000 * 1000)).toBe('1m ago')
+    expect(timeAgo(1000 - 7200, 1000 * 1000)).toBe('2h ago')
+  })
+})

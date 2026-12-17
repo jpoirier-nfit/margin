@@ -1,0 +1,116 @@
+import { useSyncExternalStore } from 'react'
+import { api } from './api'
+
+export interface AppState {
+  root: string | null
+  recents: string[]
+  selected: string | null
+  respectIgnore: boolean
+  expanded: string[]
+  /** absolute path -> git status, for the current root's repo */
+  git: Record<string, string>
+  /** directories that contain at least one changed file */
+  dirtyDirs: Set<string>
+  /** bumped on every filesystem change batch under the root */
+  tick: number
+  changed: string[]
+  error: string | null
+}
+
+const KEY = 'margin.state.v1'
+const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded'] as const
+
+function load(): Partial<AppState> {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? '{}')
+  } catch {
+    return {}
+  }
+}
+
+let state: AppState = {
+  root: null,
+  recents: [],
+  selected: null,
+  respectIgnore: true,
+  expanded: [],
+  git: {},
+  dirtyDirs: new Set(),
+  tick: 0,
+  changed: [],
+  error: null,
+  ...load(),
+}
+
+const listeners = new Set<() => void>()
+
+function set(patch: Partial<AppState>) {
+  state = { ...state, ...patch }
+  const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
+  localStorage.setItem(KEY, JSON.stringify(persisted))
+  listeners.forEach((l) => l())
+}
+
+export function useApp(): AppState {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l)
+      return () => listeners.delete(l)
+    },
+    () => state,
+  )
+}
+
+export const getApp = () => state
+
+function dirsOf(paths: string[]): Set<string> {
+  const dirs = new Set<string>()
+  for (const p of paths) {
+    for (let i = p.lastIndexOf('/'); i > 0; i = p.lastIndexOf('/', i - 1)) dirs.add(p.slice(0, i))
+  }
+  return dirs
+}
+
+export async function refreshGit() {
+  if (!state.root) return
+  const git = await api.gitStatus(state.root)
+  set({ git, dirtyDirs: dirsOf(Object.keys(git)) })
+}
+
+export async function setRoot(path: string) {
+  try {
+    const root = await api.canonicalize(path.trim())
+    await api.listDir(root, true) // fails if not a directory
+    const recents = [root, ...state.recents.filter((r) => r !== root)].slice(0, 12)
+    set({ root, recents, selected: null, expanded: [], error: null, git: {}, dirtyDirs: new Set() })
+    await api.watchRoot(root)
+    await refreshGit()
+  } catch (e) {
+    set({ error: String(e) })
+  }
+}
+
+/** Reattaches the watcher and git status for the root restored from storage. */
+export async function resumeRoot() {
+  if (!state.root) return
+  try {
+    await api.watchRoot(state.root)
+    await refreshGit()
+  } catch (e) {
+    set({ error: String(e), root: null })
+  }
+}
+
+export const select = (selected: string | null) => set({ selected })
+export const setRespectIgnore = (respectIgnore: boolean) => set({ respectIgnore })
+export const dismissError = () => set({ error: null })
+
+export function toggleExpanded(path: string) {
+  const open = state.expanded.includes(path)
+  set({ expanded: open ? state.expanded.filter((p) => p !== path) : [...state.expanded, path] })
+}
+
+export function onFsChanged(paths: string[]) {
+  set({ tick: state.tick + 1, changed: paths })
+  void refreshGit()
+}

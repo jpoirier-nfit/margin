@@ -1,0 +1,304 @@
+//! Read-only filesystem queries. Nothing in this module writes to a reviewed tree.
+
+use ignore::WalkBuilder;
+use serde::Serialize;
+use std::{
+    collections::HashMap,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::Command,
+    time::UNIX_EPOCH,
+};
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// Seconds since the Unix epoch.
+    pub mtime: f64,
+    /// `new`, `modified` or `deleted` when the file is in a git repo and differs from HEAD.
+    pub git: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct TextFile {
+    pub content: String,
+    pub truncated: bool,
+    pub size: u64,
+    pub binary: bool,
+}
+
+fn entry_from(path: &Path, md: &fs::Metadata) -> Entry {
+    let mtime = md
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    Entry {
+        name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        path: path.to_string_lossy().into_owned(),
+        is_dir: md.is_dir(),
+        size: if md.is_dir() { 0 } else { md.len() },
+        mtime,
+        git: None,
+    }
+}
+
+fn walker(root: &Path, respect_ignore: bool) -> WalkBuilder {
+    let mut b = WalkBuilder::new(root);
+    b.hidden(false)
+        .git_ignore(respect_ignore)
+        .git_global(respect_ignore)
+        .git_exclude(respect_ignore)
+        .ignore(respect_ignore)
+        .parents(respect_ignore)
+        .require_git(false)
+        .filter_entry(|e| e.file_name() != ".git");
+    b
+}
+
+pub fn canonicalize(path: &str) -> Result<String, String> {
+    fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+pub fn stat(path: &str) -> Result<Entry, String> {
+    let md = fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
+    Ok(entry_from(Path::new(path), &md))
+}
+
+pub fn list_dir(path: &str, respect_ignore: bool) -> Result<Vec<Entry>, String> {
+    let dir = Path::new(path);
+    if !dir.is_dir() {
+        return Err(format!("{path}: not a directory"));
+    }
+    let mut entries: Vec<Entry> = walker(dir, respect_ignore)
+        .max_depth(Some(1))
+        .build()
+        .filter_map(Result::ok)
+        .filter(|e| e.depth() > 0)
+        .filter_map(|e| fs::metadata(e.path()).ok().map(|md| entry_from(e.path(), &md)))
+        .collect();
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(entries)
+}
+
+/// Files under `root`, newest first. `limit == 0` returns every file.
+pub fn recent_files(root: &str, limit: usize, respect_ignore: bool) -> Result<Vec<Entry>, String> {
+    let root_path = Path::new(root);
+    if !root_path.is_dir() {
+        return Err(format!("{root}: not a directory"));
+    }
+    let git = git_status(root);
+    let mut files: Vec<Entry> = walker(root_path, respect_ignore)
+        .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
+        .build()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let md = e.metadata().ok()?;
+            let mut entry = entry_from(e.path(), &md);
+            entry.git = git.get(&entry.path).cloned();
+            Some(entry)
+        })
+        .collect();
+    files.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+    if limit > 0 {
+        files.truncate(limit);
+    }
+    Ok(files)
+}
+
+fn run_git(root: &str, args: &[&str]) -> Option<String> {
+    let out = Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Parses `git status --porcelain=v1 -z` output into absolute path -> status.
+pub fn parse_porcelain(top: &str, raw: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let mut parts = raw.split('\0');
+    while let Some(part) = parts.next() {
+        if part.len() < 4 {
+            continue;
+        }
+        let (xy, path) = (&part[..2], &part[3..]);
+        if xy.contains('R') || xy.contains('C') {
+            parts.next(); // original path of a rename or copy
+        }
+        let status = if xy == "??" || xy.contains('A') {
+            "new"
+        } else if xy.contains('D') {
+            "deleted"
+        } else {
+            "modified"
+        };
+        let abs: PathBuf = Path::new(top).join(path);
+        map.insert(abs.to_string_lossy().into_owned(), status.to_string());
+    }
+    map
+}
+
+pub fn git_status(root: &str) -> HashMap<String, String> {
+    let Some(top) = run_git(root, &["rev-parse", "--show-toplevel"]) else {
+        return HashMap::new();
+    };
+    let Some(raw) = run_git(root, &["status", "--porcelain=v1", "-z", "-uall"]) else {
+        return HashMap::new();
+    };
+    parse_porcelain(top.trim(), &raw)
+}
+
+pub fn read_text(path: &str, max_bytes: u64) -> Result<TextFile, String> {
+    let size = fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
+    let mut buf = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(max_bytes).read_to_end(&mut buf))
+        .map_err(|e| format!("{path}: {e}"))?;
+    let binary = buf.iter().take(8000).any(|&b| b == 0);
+    Ok(TextFile {
+        content: if binary {
+            String::new()
+        } else {
+            String::from_utf8_lossy(&buf).into_owned()
+        },
+        truncated: size > max_bytes,
+        size,
+        binary,
+    })
+}
+
+pub fn read_hex(path: &str, max_bytes: u64) -> Result<String, String> {
+    let mut buf = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(max_bytes).read_to_end(&mut buf))
+        .map_err(|e| format!("{path}: {e}"))?;
+    let mut out = String::new();
+    for (i, chunk) in buf.chunks(16).enumerate() {
+        let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
+        let ascii: String = chunk
+            .iter()
+            .map(|&b| if (0x20..0x7f).contains(&b) { b as char } else { '.' })
+            .collect();
+        out.push_str(&format!("{:08x}  {:<47}  |{}|\n", i * 16, hex.join(" "), ascii));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs::File, time::Duration};
+    use tempfile::tempdir;
+
+    fn touch(path: &Path, age_secs: u64) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "x").unwrap();
+        let f = File::options().write(true).open(path).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(age_secs))
+            .unwrap();
+    }
+
+    #[test]
+    fn list_dir_puts_directories_first_and_sorts_by_name() {
+        let d = tempdir().unwrap();
+        touch(&d.path().join("b.txt"), 0);
+        touch(&d.path().join("A.txt"), 0);
+        fs::create_dir(d.path().join("zdir")).unwrap();
+        let names: Vec<_> = list_dir(d.path().to_str().unwrap(), true)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["zdir", "A.txt", "b.txt"]);
+    }
+
+    #[test]
+    fn list_dir_hides_gitignored_files_only_when_asked() {
+        let d = tempdir().unwrap();
+        fs::write(d.path().join(".gitignore"), "secret.log\n").unwrap();
+        touch(&d.path().join("secret.log"), 0);
+        touch(&d.path().join("keep.txt"), 0);
+        let p = d.path().to_str().unwrap();
+        let hidden: Vec<_> = list_dir(p, true).unwrap().into_iter().map(|e| e.name).collect();
+        let all: Vec<_> = list_dir(p, false).unwrap().into_iter().map(|e| e.name).collect();
+        assert!(!hidden.contains(&"secret.log".to_string()));
+        assert!(all.contains(&"secret.log".to_string()));
+    }
+
+    #[test]
+    fn recent_files_orders_newest_first_and_applies_limit() {
+        let d = tempdir().unwrap();
+        touch(&d.path().join("old.txt"), 3000);
+        touch(&d.path().join("sub/mid.txt"), 2000);
+        touch(&d.path().join("new.txt"), 10);
+        let p = d.path().to_str().unwrap();
+        let names: Vec<_> = recent_files(p, 0, true).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["new.txt", "mid.txt", "old.txt"]);
+        assert_eq!(recent_files(p, 2, true).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn recent_files_skips_git_and_node_modules() {
+        let d = tempdir().unwrap();
+        touch(&d.path().join(".git/HEAD"), 0);
+        touch(&d.path().join("node_modules/x/index.js"), 0);
+        touch(&d.path().join("src/main.rs"), 0);
+        let names: Vec<_> = recent_files(d.path().to_str().unwrap(), 0, false)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["main.rs"]);
+    }
+
+    #[test]
+    fn parse_porcelain_maps_untracked_modified_deleted_and_renames() {
+        let raw = "?? new.txt\0 M edit.txt\0 D gone.txt\0R  to.txt\0from.txt\0A  added.txt\0";
+        let m = parse_porcelain("/repo", raw);
+        assert_eq!(m["/repo/new.txt"], "new");
+        assert_eq!(m["/repo/edit.txt"], "modified");
+        assert_eq!(m["/repo/gone.txt"], "deleted");
+        assert_eq!(m["/repo/to.txt"], "modified");
+        assert_eq!(m["/repo/added.txt"], "new");
+        assert!(!m.contains_key("/repo/from.txt"));
+    }
+
+    #[test]
+    fn read_text_flags_binary_and_truncation() {
+        let d = tempdir().unwrap();
+        let text = d.path().join("a.txt");
+        fs::write(&text, "hello world").unwrap();
+        let t = read_text(text.to_str().unwrap(), 5).unwrap();
+        assert_eq!((t.content.as_str(), t.truncated, t.binary), ("hello", true, false));
+
+        let bin = d.path().join("b.bin");
+        fs::write(&bin, [1u8, 0, 2]).unwrap();
+        let b = read_text(bin.to_str().unwrap(), 100).unwrap();
+        assert!(b.binary && b.content.is_empty());
+    }
+
+    #[test]
+    fn read_hex_formats_offset_bytes_and_ascii() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("h.bin");
+        fs::write(&f, b"Hi\x00").unwrap();
+        let out = read_hex(f.to_str().unwrap(), 100).unwrap();
+        assert!(out.starts_with("00000000  48 69 00"));
+        assert!(out.trim_end().ends_with("|Hi.|"));
+    }
+}

@@ -1,0 +1,128 @@
+mod fs_ops;
+
+use fs_ops::{Entry, TextFile};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use std::{collections::HashMap, path::Path, sync::Mutex, sync::mpsc, time::Duration};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Default)]
+struct WatchState(Mutex<Option<RecommendedWatcher>>);
+
+#[tauri::command]
+async fn canonicalize_path(path: String) -> Result<String, String> {
+    fs_ops::canonicalize(&path)
+}
+
+#[tauri::command]
+async fn stat_path(path: String) -> Result<Entry, String> {
+    fs_ops::stat(&path)
+}
+
+#[tauri::command]
+async fn list_dir(path: String, respect_ignore: bool) -> Result<Vec<Entry>, String> {
+    fs_ops::list_dir(&path, respect_ignore)
+}
+
+#[tauri::command]
+async fn recent_files(root: String, limit: usize, respect_ignore: bool) -> Result<Vec<Entry>, String> {
+    fs_ops::recent_files(&root, limit, respect_ignore)
+}
+
+#[tauri::command]
+async fn git_status(root: String) -> HashMap<String, String> {
+    fs_ops::git_status(&root)
+}
+
+#[tauri::command]
+async fn read_text(path: String, max_bytes: u64) -> Result<TextFile, String> {
+    fs_ops::read_text(&path, max_bytes)
+}
+
+#[tauri::command]
+async fn read_hex(path: String, max_bytes: u64) -> Result<String, String> {
+    fs_ops::read_hex(&path, max_bytes)
+}
+
+fn state_dir() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    Path::new(&home).join("Library/Application Support/Margin")
+}
+
+/// The updater's status file (see scripts/status.sh), or null when no update has run.
+#[tauri::command]
+async fn update_status() -> Option<serde_json::Value> {
+    let raw = std::fs::read_to_string(state_dir().join("update-status.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Asks the updater to compare `main` with the installed build and update if they differ.
+#[tauri::command]
+async fn check_for_update() -> Result<(), String> {
+    let repo = option_env!("MARGIN_SRC_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR"));
+    let script = Path::new(repo).join("../scripts/agent.sh");
+    std::process::Command::new("bash")
+        .arg(script)
+        .arg("check-now")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("check-now: {e}"))
+}
+
+/// Watches `root` and emits `fs-changed` with the changed paths, batched over 300 ms.
+#[tauri::command]
+fn watch_root(app: AppHandle, state: State<WatchState>, root: String) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel::<String>();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        let Ok(event) = res else { return };
+        for path in event.paths {
+            let p = path.to_string_lossy();
+            if ["/.git/", "/node_modules/", "/target/"].iter().any(|s| p.contains(s)) {
+                continue;
+            }
+            let _ = tx.send(p.into_owned());
+        }
+    })
+    .map_err(|e| format!("watcher: {e}"))?;
+    watcher
+        .watch(Path::new(&root), RecursiveMode::Recursive)
+        .map_err(|e| format!("watch {root}: {e}"))?;
+
+    // The thread exits when the watcher (and with it `tx`) is dropped.
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            let mut paths = vec![first];
+            while let Ok(p) = rx.recv_timeout(Duration::from_millis(300)) {
+                paths.push(p);
+            }
+            paths.sort();
+            paths.dedup();
+            paths.truncate(500);
+            let _ = app.emit("fs-changed", paths);
+        }
+    });
+
+    *state.0.lock().map_err(|e| e.to_string())? = Some(watcher);
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(WatchState::default())
+        .invoke_handler(tauri::generate_handler![
+            canonicalize_path,
+            stat_path,
+            list_dir,
+            recent_files,
+            git_status,
+            read_text,
+            read_hex,
+            watch_root,
+            update_status,
+            check_for_update,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

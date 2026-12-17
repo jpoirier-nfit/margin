@@ -1,0 +1,53 @@
+version: '3'
+
+tasks:
+  dev:
+    desc: Run the app with hot reload (frontend hot-swaps, Rust edits recompile and relaunch)
+    cmds: [npm run tauri dev]
+
+  test:
+    desc: Frontend and backend unit tests
+    cmds:
+      - npm test
+      - cargo test --manifest-path src-tauri/Cargo.toml
+
+  lint:
+    desc: Typecheck the frontend and run clippy on the backend
+    cmds:
+      - npm run typecheck
+      - cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  check:
+    desc: Everything a change must pass before it ships
+    cmds:
+      - task: lint
+      - task: test
+
+  build:
+    desc: Release build of Margin.app
+    cmds: [npx tauri build --bundles app]
+
+  install:
+    desc: Build main from the committed tree and install it to ~/Applications now
+    cmds: [bash scripts/agent.sh check-now]
+
+  agent:install:
+    desc: Load the LaunchAgent that auto-updates the installed app whenever main moves
+    cmds: [bash scripts/agent.sh install]
+
+  agent:uninstall:
+    desc: Unload and remove the auto-update LaunchAgent
+    cmds: [bash scripts/agent.sh uninstall]
+
+  agent:status:
+    desc: Show the LaunchAgent and the last update status
+    cmds: [bash scripts/agent.sh status]
+
+  rollback:
+    desc: Restore the previously installed build
+    cmds: [bash scripts/rollback.sh]
+
+  clean:
+    desc: Remove build outputs
+    cmds:
+      - rm -rf dist src-tauri/target

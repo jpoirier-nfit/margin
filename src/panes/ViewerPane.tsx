@@ -1,0 +1,210 @@
+import hljs from 'highlight.js/lib/common'
+import { useEffect, useMemo, useState } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
+import { api, type Entry, type TextFile } from '../lib/api'
+import { extOf, formatSize, kindOf, parseCsv } from '../lib/fileKind'
+import { useApp } from '../lib/store'
+
+const MAX_TEXT = 2 * 1024 * 1024
+const LANG: Record<string, string> = {
+  sh: 'bash', zsh: 'bash', tsx: 'typescript', ts: 'typescript', jsx: 'javascript', mjs: 'javascript',
+  cjs: 'javascript', yml: 'yaml', rs: 'rust', py: 'python', rb: 'ruby', htm: 'xml', html: 'xml',
+  toml: 'ini', tf: 'ini', tfvars: 'ini', hcl: 'ini', conf: 'ini', cfg: 'ini', env: 'bash',
+  dockerfile: 'dockerfile', makefile: 'makefile', jsonc: 'json', json5: 'json', ipynb: 'json',
+  kt: 'kotlin', cs: 'csharp', h: 'c', hpp: 'cpp', patch: 'diff',
+}
+
+function Code({ text, path }: { text: string; path: string }) {
+  const html = useMemo(() => {
+    const ext = extOf(path).replace(/^\./, '')
+    const lang = LANG[ext] ?? ext
+    if (hljs.getLanguage(lang)) return hljs.highlight(text, { language: lang }).value
+    if (text.length < 200_000) return hljs.highlightAuto(text).value
+    return null
+  }, [text, path])
+  const lines = text.split('\n').length
+  return (
+    <div className="code">
+      <pre className="gutter">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
+      {html === null ? (
+        <pre className="src">{text}</pre>
+      ) : (
+        <pre className="src hljs" dangerouslySetInnerHTML={{ __html: html }} />
+      )}
+    </div>
+  )
+}
+
+function Csv({ text, delimiter }: { text: string; delimiter: string }) {
+  const rows = useMemo(() => parseCsv(text, delimiter).slice(0, 1001), [text, delimiter])
+  const [head, ...body] = rows
+  return (
+    <table className="csv">
+      <thead>
+        <tr>{head?.map((c, i) => <th key={i}>{c}</th>)}</tr>
+      </thead>
+      <tbody>
+        {body.map((r, i) => (
+          <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function prettyJson(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2)
+  } catch {
+    return text
+  }
+}
+
+function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof kindOf>; rev: number }) {
+  const [file, setFile] = useState<TextFile | null>(null)
+  const [hex, setHex] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [raw, setRaw] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    setErr(null)
+    setHex(null)
+    api
+      .readText(path, MAX_TEXT)
+      .then(async (f) => {
+        if (!live) return
+        setFile(f)
+        if (f.binary) setHex(await api.readHex(path, 64 * 1024))
+      })
+      .catch((e) => live && setErr(String(e)))
+    return () => {
+      live = false
+    }
+  }, [path, rev])
+
+  if (err) return <div className="empty">{err}</div>
+  if (!file) return <div className="empty">Loading…</div>
+  if (file.binary)
+    return (
+      <>
+        <div className="note">Binary file, {formatSize(file.size)}. Showing the first 64 KB as hex.</div>
+        <pre className="hex">{hex}</pre>
+      </>
+    )
+  const note = file.truncated && (
+    <div className="note">Showing the first {formatSize(MAX_TEXT)} of {formatSize(file.size)}.</div>
+  )
+  if (kind === 'markdown')
+    return (
+      <>
+        {note}
+        <div className="subbar">
+          <button onClick={() => setRaw(!raw)}>{raw ? 'Rendered' : 'Source'}</button>
+        </div>
+        {raw ? (
+          <Code text={file.content} path={path} />
+        ) : (
+          <div className="markdown">
+            <Markdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: ({ href, children }) => (
+                  <a
+                    href={href}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      if (href && /^https?:/.test(href)) void openUrl(href)
+                    }}
+                  >
+                    {children}
+                  </a>
+                ),
+              }}
+            >
+              {file.content}
+            </Markdown>
+          </div>
+        )}
+      </>
+    )
+  if (kind === 'csv')
+    return (
+      <>
+        {note}
+        <Csv text={file.content} delimiter={extOf(path) === 'tsv' ? '\t' : ','} />
+      </>
+    )
+  const text = kind === 'json' && !file.truncated ? prettyJson(file.content) : file.content
+  return (
+    <>
+      {note}
+      <Code text={text} path={path} />
+    </>
+  )
+}
+
+function Body({ path, rev }: { path: string; rev: number }) {
+  const kind = kindOf(path)
+  const src = `${api.assetUrl(path)}?v=${rev}`
+  switch (kind) {
+    case 'image':
+      return (
+        <div className="media">
+          <img src={src} alt={path} />
+        </div>
+      )
+    case 'video':
+      return (
+        <div className="media">
+          <video src={src} controls />
+        </div>
+      )
+    case 'audio':
+      return (
+        <div className="media">
+          <audio src={src} controls />
+        </div>
+      )
+    case 'pdf':
+      return <iframe className="pdf" src={src} title={path} />
+    default:
+      return <TextBody path={path} kind={kind} rev={rev} />
+  }
+}
+
+export function ViewerPane() {
+  const app = useApp()
+  const path = app.selected
+  const [meta, setMeta] = useState<Entry | null>(null)
+  const [rev, setRev] = useState(0)
+
+  useEffect(() => {
+    if (path && app.changed.includes(path)) setRev((r) => r + 1)
+  }, [app.tick]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setMeta(null)
+    if (path) api.stat(path).then(setMeta).catch(() => setMeta(null))
+  }, [path, rev])
+
+  if (!path) return <div className="empty">Pick a file from the tree or the recent list.</div>
+  return (
+    <div className="viewer">
+      <div className="viewer-head">
+        <div className="viewer-title">
+          <strong>{path.split('/').pop()}</strong>
+          <span className="dim ellipsis">{path}</span>
+        </div>
+        <span className="dim">{meta && formatSize(meta.size)}</span>
+        <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
+        <button onClick={() => revealItemInDir(path)}>Reveal</button>
+      </div>
+      <div className="viewer-body">
+        <Body key={path} path={path} rev={rev} />
+      </div>
+    </div>
+  )
+}

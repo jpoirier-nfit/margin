@@ -1,0 +1,126 @@
+import { useEffect, useMemo, useState } from 'react'
+import { api, type Entry } from '../lib/api'
+import { extOf, formatSize, timeAgo } from '../lib/fileKind'
+import { select, useApp } from '../lib/store'
+
+type SortKey = 'mtime' | 'name' | 'size' | 'type' | 'path'
+const WINDOWS: [string, number][] = [
+  ['15 min', 15 * 60],
+  ['1 hour', 3600],
+  ['6 hours', 6 * 3600],
+  ['24 hours', 86400],
+  ['7 days', 7 * 86400],
+  ['All time', 0],
+]
+const ROW_CAP = 2000
+
+const comparators: Record<SortKey, (a: Entry, b: Entry) => number> = {
+  mtime: (a, b) => a.mtime - b.mtime,
+  name: (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
+  size: (a, b) => a.size - b.size,
+  type: (a, b) => extOf(a.name).localeCompare(extOf(b.name)),
+  path: (a, b) => a.path.localeCompare(b.path),
+}
+
+export function RecentPane() {
+  const app = useApp()
+  const [files, setFiles] = useState<Entry[]>([])
+  const [sort, setSort] = useState<SortKey>('mtime')
+  const [asc, setAsc] = useState(false)
+  const [windowSecs, setWindowSecs] = useState(86400)
+  const [query, setQuery] = useState('')
+  const [gitOnly, setGitOnly] = useState(false)
+  const [now, setNow] = useState(Date.now())
+
+  useEffect(() => {
+    if (!app.root) return setFiles([])
+    let live = true
+    api
+      .recentFiles(app.root, 0, app.respectIgnore)
+      .then((f) => live && (setFiles(f), setNow(Date.now())))
+      .catch(() => live && setFiles([]))
+    return () => {
+      live = false
+    }
+  }, [app.root, app.respectIgnore, app.tick])
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(id)
+  }, [])
+
+  const rows = useMemo(() => {
+    const root = app.root ?? ''
+    const q = query.toLowerCase()
+    const cutoff = windowSecs ? now / 1000 - windowSecs : 0
+    const filtered = files.filter(
+      (f) =>
+        f.mtime >= cutoff &&
+        (!gitOnly || f.git) &&
+        (!q || f.path.slice(root.length).toLowerCase().includes(q)),
+    )
+    const cmp = comparators[sort]
+    filtered.sort((a, b) => (asc ? cmp(a, b) : cmp(b, a)))
+    return filtered
+  }, [files, sort, asc, windowSecs, query, gitOnly, now, app.root])
+
+  const header = (key: SortKey, label: string) => (
+    <button
+      className={`th${sort === key ? ' active' : ''}`}
+      onClick={() => (sort === key ? setAsc(!asc) : (setSort(key), setAsc(key !== 'mtime' && key !== 'size')))}
+    >
+      {label}
+      {sort === key ? (asc ? ' ↑' : ' ↓') : ''}
+    </button>
+  )
+
+  if (!app.root) return <div className="empty">Set a root folder above.</div>
+  return (
+    <div className="recent">
+      <div className="recent-controls">
+        <select value={windowSecs} onChange={(e) => setWindowSecs(Number(e.target.value))}>
+          {WINDOWS.map(([label, secs]) => (
+            <option key={label} value={secs}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <input placeholder="filter paths…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <label title="Only files that differ from git HEAD">
+          <input type="checkbox" checked={gitOnly} onChange={(e) => setGitOnly(e.target.checked)} />
+          git changes
+        </label>
+      </div>
+      <div className="recent-head">
+        {header('name', 'Name')}
+        {header('path', 'Folder')}
+        {header('type', 'Type')}
+        {header('size', 'Size')}
+        {header('mtime', 'Modified')}
+      </div>
+      <div className="recent-body">
+        {rows.slice(0, ROW_CAP).map((f) => {
+          const rel = f.path.slice((app.root ?? '').length + 1)
+          const dir = rel.slice(0, Math.max(0, rel.length - f.name.length - 1))
+          return (
+            <div
+              key={f.path}
+              className={`recent-row${app.selected === f.path ? ' selected' : ''}`}
+              onClick={() => select(f.path)}
+              title={f.path}
+            >
+              <span className={`name${f.git ? ` git-${f.git}` : ''}`}>{f.name}</span>
+              <span className="dim ellipsis">{dir || '.'}</span>
+              <span className="dim">{extOf(f.name)}</span>
+              <span className="dim">{formatSize(f.size)}</span>
+              <span className="dim">{timeAgo(f.mtime, now)}</span>
+            </div>
+          )
+        })}
+        {rows.length > ROW_CAP && <div className="empty">Showing {ROW_CAP} of {rows.length}. Narrow the filter.</div>}
+        {rows.length === 0 && <div className="empty">No files in this window.</div>}
+      </div>
+      <div className="recent-foot">{rows.length} files</div>
+    </div>
+  )
+}
