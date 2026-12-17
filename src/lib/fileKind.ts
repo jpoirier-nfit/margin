@@ -33,6 +33,11 @@ export function extOf(path: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : base.toLowerCase()
 }
 
+/** Notes are the only files Margin edits. The backend enforces the same list. */
+export function isNote(path: string): boolean {
+  return ['md', 'markdown', 'txt'].includes(typeLabel(path.split('/').pop() ?? ''))
+}
+
 /** The text after the last dot, or empty when the name has no extension (dotfiles included). */
 export function typeLabel(name: string): string {
   const dot = name.lastIndexOf('.')

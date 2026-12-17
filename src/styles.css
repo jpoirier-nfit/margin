@@ -20,7 +20,8 @@ label { color: var(--dim); white-space: nowrap; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dockview-theme-abyss { --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: #0f1217; }
 
-.tree { height: 100%; overflow: auto; padding: 4px 0; user-select: none; }
+.tree-wrap { display: flex; flex-direction: column; height: 100%; }
+.tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; user-select: none; }
 .tree-row { display: flex; align-items: center; gap: 4px; height: 22px; padding-right: 8px; cursor: default; white-space: nowrap; }
 .tree-row:hover { background: #20252e; }
 .tree-row.selected { background: #243049; }
@@ -69,3 +70,23 @@ label { color: var(--dim); white-space: nowrap; }
 .update-note { color: var(--accent); }
 .update-failed { border-color: var(--del); color: var(--del); }
 .markdown blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--accent); color: var(--dim); }
+
+.note-editor { display: flex; flex-direction: column; height: 100%; }
+.note-bar { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.note-status { margin-right: auto; color: var(--dim); }
+.note-status.unsaved, .note-status.saving { color: var(--mod); }
+.note-status.conflict, .note-status.error { color: var(--del); }
+.note-conflict { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: #3a1d20; color: #ffb4b8; }
+.note-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; }
+.note-panes.split { grid-template-columns: 1fr 1fr; }
+.note-panes textarea { resize: none; border: 0; outline: 0; padding: 16px 20px; background: transparent; color: var(--fg);
+  font: 14px/1.65 ui-monospace, 'SF Mono', Menlo, monospace; border-right: 1px solid var(--line); }
+.note-preview { overflow: auto; }
+.tree-head { display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.tree-head button { padding: 2px 8px; font-size: 12px; }
+.tree-new { display: flex; flex-direction: column; padding: 2px 8px; }
+.tree-new input { width: 100%; }
+.tree-new .err { color: var(--del); font-size: 12px; }
+.ctx { position: fixed; z-index: 50; background: #1c2027; border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.ctx button { display: block; width: 100%; text-align: left; border: 0; background: none; }
+.ctx button:hover { background: #243049; }

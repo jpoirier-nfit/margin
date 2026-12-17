@@ -15,6 +15,10 @@ export interface AppState {
   tick: number
   changed: string[]
   error: string | null
+  /** The note open in the editor, if any. */
+  editPath: string | null
+  /** A folder where the tree is asking for the name of a new note or folder. */
+  creating: { parent: string; kind: 'note' | 'folder' } | null
 }
 
 const KEY = 'margin.state.v1'
@@ -39,6 +43,8 @@ let state: AppState = {
   tick: 0,
   changed: [],
   error: null,
+  editPath: null,
+  creating: null,
   ...load(),
 }
 
@@ -104,6 +110,13 @@ export async function resumeRoot() {
 export const select = (selected: string | null) => set({ selected })
 export const setRespectIgnore = (respectIgnore: boolean) => set({ respectIgnore })
 export const dismissError = () => set({ error: null })
+
+export const setEditPath = (editPath: string | null) => set({ editPath })
+export const setCreating = (creating: AppState['creating']) => set({ creating })
+
+export function expand(path: string) {
+  if (!state.expanded.includes(path)) set({ expanded: [...state.expanded, path] })
+}
 
 export function toggleExpanded(path: string) {
   const open = state.expanded.includes(path)

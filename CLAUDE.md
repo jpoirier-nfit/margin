@@ -11,20 +11,29 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 |---|---|
 | `src/App.tsx` | toolbar, root picker, dockview pane layout (saved to localStorage) |
 | `src/panes/` | `TreePane`, `ViewerPane`, `RecentPane`; each is one dockview panel |
+| `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
+| `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/store.ts` | the one app store (root, selection, git map, fs-change tick), persisted to localStorage |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |
 | `src/UpdateBar.tsx` | shows self-update progress; hidden in dev mode |
-| `src-tauri/src/fs_ops.rs` | all filesystem and git queries (unit tested, read-only) |
+| `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
+| `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only) |
+| `src-tauri/src/notes_ops.rs` | the only writes: create folder, create note, save note |
 | `src-tauri/src/lib.rs` | Tauri commands, the fs watcher, updater status commands |
 | `scripts/` | self-update pipeline (see below) |
 
 ## Rules
 
-- **Read-only.** No code path writes into a reviewed tree. Do not add an editor.
+- **Reviewing is read-only.** The only code that writes to disk is `src-tauri/src/notes_ops.rs`: create a
+  folder, create a note, save a note. Notes are `.md`, `.markdown` and `.txt` only; saves are atomic, never
+  overwrite on create, refuse a file that changed on disk, and stay inside the root (symlinks included).
+  Code and every other file type stay read-only. Margin is not a code editor: do not add syntax-highlighted
+  editing, rename or delete without the owner asking.
 - A new filesystem or git query goes in `fs_ops.rs` with a test, then a thin command in `lib.rs`,
   then a wrapper in `api.ts`. Tauri commands that do I/O are `async` so they stay off the main thread.
 - Panes read shared state through `useApp()`; they do not talk to each other directly.
+- `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
 - Persisted store keys live in `PERSISTED` in `store.ts`. Renaming or reshaping one needs a new
   storage key version, or old saved state breaks the app on launch.

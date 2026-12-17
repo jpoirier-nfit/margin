@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extOf, formatSize, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
+import { extOf, formatSize, isNote, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
 
 describe('kindOf', () => {
   it.each([
@@ -25,6 +25,16 @@ describe('typeLabel', () => {
     ['.gitignore', ''],
     ['Makefile', ''],
   ])('%s -> %j', (name, label) => expect(typeLabel(name)).toBe(label))
+})
+
+describe('isNote', () => {
+  it.each([
+    ['/a/todo.md', true],
+    ['/a/LOG.TXT', true],
+    ['/a/main.rs', false],
+    ['/a/notes', false],
+    ['/a/.md', false],
+  ])('%s -> %s', (path, expected) => expect(isNote(path)).toBe(expected))
 })
 
 describe('parseCsv', () => {

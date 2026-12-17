@@ -1,6 +1,7 @@
 // Sample project for README screenshots. Every name and number here is made up.
 export const ROOT = '/Users/demo/harbor-app'
 export const SELECTED = `${ROOT}/docs/launch-plan.md`
+export const NOTE = `${ROOT}/docs/meeting-notes.md`
 
 interface FakeFile {
   size: number
@@ -43,7 +44,10 @@ const FILES: Record<string, FakeFile> = {
   'src/components/Header.tsx': { size: 2_210, ageMin: 12, git: 'modified' },
   'src/pages/Pricing.tsx': { size: 4_960, ageMin: 18, git: 'new' },
   'src/styles/theme.css': { size: 1_870, ageMin: 30, git: 'modified' },
-  'docs/meeting-notes.md': { size: 980, ageMin: 45, git: 'new' },
+  'docs/meeting-notes.md': {
+    size: 520, ageMin: 45, git: 'new',
+    text: '# Monday sync\n\n- Pricing page copy needs a second pass\n- Priya owns the staging review\n- **Decision:** ship the header first, pricing second\n\n## To ask\n\n1. Do we need a dark theme on launch day?\n2. Who signs off on the analytics events?\n',
+  },
   'data/signups.csv': { size: 48_200, ageMin: 62 },
   'src/lib/api.ts': { size: 2_640, ageMin: 95 },
   'assets/hero.png': { size: 412_000, ageMin: 130 },
@@ -112,6 +116,8 @@ export function handler(cmd: string, payload?: unknown): unknown {
       const text = FILES[rel]?.text ?? ''
       return { content: text, truncated: false, size: text.length, binary: false }
     }
+    case 'save_note':
+      return now()
     case 'git_info':
       return { is_repo: false, head_sha: '', head_label: '', current: null, default_branch: null, branches: [], tags: [], remotes: [], last_fetch: null }
     case 'update_status':

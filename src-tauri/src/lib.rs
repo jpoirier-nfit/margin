@@ -1,5 +1,6 @@
 mod fs_ops;
 mod git_ops;
+mod notes_ops;
 
 use fs_ops::{Entry, TextFile};
 use git_ops::{Compare, GitInfo};
@@ -74,6 +75,27 @@ async fn git_file_diff(
 #[tauri::command]
 async fn git_fetch(root: String) -> Result<(), String> {
     git_ops::fetch(&root)
+}
+
+#[tauri::command]
+async fn create_folder(root: String, parent: String, name: String) -> Result<String, String> {
+    notes_ops::create_folder(&root, &parent, &name)
+}
+
+#[tauri::command]
+async fn create_note(root: String, parent: String, name: String) -> Result<String, String> {
+    notes_ops::create_note(&root, &parent, &name)
+}
+
+#[tauri::command]
+async fn save_note(
+    root: String,
+    path: String,
+    content: String,
+    expected_mtime: Option<f64>,
+    force: bool,
+) -> Result<f64, String> {
+    notes_ops::save_note(&root, &path, &content, expected_mtime, force)
 }
 
 fn state_dir() -> std::path::PathBuf {
@@ -164,6 +186,9 @@ pub fn run() {
             read_text,
             read_hex,
             watch_root,
+            create_folder,
+            create_note,
+            save_note,
             git_info,
             git_compare,
             git_file_diff,

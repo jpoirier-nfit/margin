@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Renders docs/screenshot.png from the real UI and a fake project (src/screenshot/fake.ts).
+# SCENE=notes renders the note editor instead. Renders docs/screenshot.png from the real UI and a fake project (src/screenshot/fake.ts).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,5 +18,5 @@ mkdir -p "$(dirname "$OUT")"
 "$CHROME" --headless=new --disable-gpu --hide-scrollbars \
   --window-size=1560,940 --force-device-scale-factor=2 \
   --default-background-color=00000000 --virtual-time-budget=6000 \
-  --screenshot="$OUT" "http://localhost:$PORT/screenshot.html" >/dev/null 2>&1
+  --screenshot="$OUT" "http://localhost:$PORT/screenshot.html?scene=${SCENE:-main}" >/dev/null 2>&1
 echo "wrote $OUT"

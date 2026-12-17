@@ -4,8 +4,9 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
-import { extOf, formatSize, kindOf, parseCsv } from '../lib/fileKind'
-import { useApp } from '../lib/store'
+import { extOf, formatSize, isNote, kindOf, parseCsv } from '../lib/fileKind'
+import { setEditPath, useApp } from '../lib/store'
+import { NoteEditor } from './NoteEditor'
 
 const MAX_TEXT = 2 * 1024 * 1024
 const LANG: Record<string, string> = {
@@ -180,6 +181,7 @@ export function ViewerPane() {
   const path = app.selected
   const [meta, setMeta] = useState<Entry | null>(null)
   const [rev, setRev] = useState(0)
+  const editing = path !== null && app.editPath === path && app.root !== null
 
   useEffect(() => {
     if (path && app.changed.includes(path)) setRev((r) => r + 1)
@@ -199,11 +201,20 @@ export function ViewerPane() {
           <span className="dim ellipsis">{path}</span>
         </div>
         <span className="dim">{meta && formatSize(meta.size)}</span>
+        {isNote(path) && (
+          <button className={editing ? 'on' : ''} onClick={() => setEditPath(editing ? null : path)}>
+            {editing ? 'Done' : 'Edit note'}
+          </button>
+        )}
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
       <div className="viewer-body">
-        <Body key={path} path={path} rev={rev} />
+        {editing && app.root ? (
+          <NoteEditor key={path} root={app.root} path={path} rev={rev} />
+        ) : (
+          <Body key={path} path={path} rev={rev} />
+        )}
       </div>
     </div>
   )
