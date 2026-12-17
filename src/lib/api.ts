@@ -16,6 +16,25 @@ export interface TextFile {
   binary: boolean
 }
 
+export interface NameHit {
+  path: string
+  name: string
+  rel_path: string
+  is_dir: boolean
+  score: number
+}
+
+export interface ContentHit {
+  path: string
+  rel_path: string
+  /** 1-based */
+  line: number
+  /** UTF-8 byte offsets of the match within `snippet` */
+  col_start: number
+  col_end: number
+  snippet: string
+}
+
 export interface UpdateStatus {
   state: 'building' | 'restarting' | 'failed' | 'ok'
   rev: string
@@ -43,5 +62,10 @@ export const api = {
   saveNote: (root: string, path: string, content: string, expectedMtime: number | null, force: boolean) =>
     invoke<number>('save_note', { root, path, content, expectedMtime, force }),
   watchRoot: (root: string) => invoke<void>('watch_root', { root }),
+  searchNames: (root: string, query: string, limit: number, respectIgnore: boolean) =>
+    invoke<NameHit[]>('search_names', { root, query, limit, respectIgnore }),
+  searchContents: (
+    root: string, query: string, regex: boolean, caseSensitive: boolean, limit: number, respectIgnore: boolean,
+  ) => invoke<ContentHit[]>('search_contents', { root, query, regex, caseSensitive, limit, respectIgnore }),
   assetUrl: (path: string) => convertFileSrc(path),
 }

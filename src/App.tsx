@@ -4,10 +4,11 @@ import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
 import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
+import { SearchPane } from './panes/SearchPane'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import {
-  dismissError, onFsChanged, resumeRoot, setRespectIgnore, setRoot, useApp,
+  dismissError, onFsChanged, requestSearch, resumeRoot, setRespectIgnore, setRoot, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -15,6 +16,7 @@ const PANES = {
   tree: { title: 'Files', component: TreePane },
   viewer: { title: 'Preview', component: ViewerPane },
   recent: { title: 'Recent edits', component: RecentPane },
+  search: { title: 'Search', component: SearchPane },
 } as const
 type PaneId = keyof typeof PANES
 
@@ -33,6 +35,11 @@ function defaultLayout(api: DockviewApi) {
     id: 'recent', component: 'recent', title: PANES.recent.title,
     position: { referencePanel: 'viewer', direction: 'right' },
   })
+  api.addPanel({
+    id: 'search', component: 'search', title: PANES.search.title,
+    position: { referencePanel: 'tree', direction: 'within' },
+    inactive: true,
+  })
   api.getPanel('tree')?.api.setSize({ width: 280 })
   api.getPanel('recent')?.api.setSize({ width: 420 })
 }
@@ -44,6 +51,18 @@ export default function App() {
   const [, force] = useState(0)
 
   useEffect(() => setInput(app.root ?? ''), [app.root])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.altKey || e.ctrlKey) return
+      const key = e.key.toLowerCase()
+      if (key === 'f' && e.shiftKey) requestSearch({})
+      else if (key === 'k' && !e.shiftKey) requestSearch({ mode: 'names' })
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   useEffect(() => {
     void resumeRoot()
     const off = listen<string[]>('fs-changed', (e) => onFsChanged(e.payload))
@@ -72,6 +91,16 @@ export default function App() {
     if (existing) api.removePanel(existing)
     else api.addPanel({ id, component: id, title: PANES[id].title })
   }
+
+  useEffect(() => {
+    const api = dock.current
+    if (!app.searchIntent || !api) return
+    const panel = api.getPanel('search') ?? api.addPanel({
+      id: 'search', component: 'search', title: PANES.search.title,
+      position: api.getPanel('tree') ? { referencePanel: 'tree', direction: 'within' } : undefined,
+    })
+    panel.api.setActive()
+  }, [app.searchIntent])
 
   const pickFolder = async () => {
     const dir = await open({ directory: true, defaultPath: app.root ?? undefined })

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
+import type { SearchMode } from './search'
 
 export interface AppState {
   root: string | null
@@ -19,6 +20,10 @@ export interface AppState {
   editPath: string | null
   /** A folder where the tree is asking for the name of a new note or folder. */
   creating: { parent: string; kind: 'note' | 'folder' } | null
+  /** A line the viewer should scroll to and flash once; set by search, not persisted. */
+  jumpTo: { path: string; line: number } | null
+  /** A request to focus the search pane, optionally switching mode or filling the query; not persisted. */
+  searchIntent: { mode?: SearchMode; query?: string; nonce: number } | null
 }
 
 const KEY = 'margin.state.v1'
@@ -45,6 +50,8 @@ let state: AppState = {
   error: null,
   editPath: null,
   creating: null,
+  jumpTo: null,
+  searchIntent: null,
   ...load(),
 }
 
@@ -113,6 +120,11 @@ export const dismissError = () => set({ error: null })
 
 export const setEditPath = (editPath: string | null) => set({ editPath })
 export const setCreating = (creating: AppState['creating']) => set({ creating })
+export const setJumpTo = (jumpTo: AppState['jumpTo']) => set({ jumpTo })
+
+export const clearSearchIntent = () => set({ searchIntent: null })
+export const requestSearch = (intent: { mode?: SearchMode; query?: string } = {}) =>
+  set({ searchIntent: { ...intent, nonce: (state.searchIntent?.nonce ?? 0) + 1 } })
 
 export function expand(path: string) {
   if (!state.expanded.includes(path)) set({ expanded: [...state.expanded, path] })
