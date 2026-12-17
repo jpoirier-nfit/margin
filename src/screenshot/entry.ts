@@ -76,8 +76,54 @@ async function dockScene(name: string) {
   }
 }
 
+/** File operations in the tree: a multi-selection being dragged, its context menu, the conflict question,
+ *  the Settings popup and the Undo toast. */
+async function filesScene(name: string) {
+  const ops = await import('../lib/fileOpsStore')
+  const row = (rel: string) => document.querySelector<HTMLElement>(`[data-tree-pane="tree"] [data-path="${ROOT}/${rel}"]`)!
+  const picked = ['src/pages/Home.tsx', 'src/pages/Pricing.tsx', 'src/components/Sidebar.tsx']
+  if (name === 'files-drag' || name === 'files-menu') {
+    const paths = (name === 'files-drag' ? picked : picked.slice(0, 2)).map((r) => `${ROOT}/${r}`)
+    ops.setSelection('tree', { paths, anchor: paths[0] })
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  if (name === 'files-drag') {
+    const from = row(picked[1])
+    const over = row('docs')
+    const r = over.getBoundingClientRect()
+    const fire = (el: Element, type: string, x: number, y: number) =>
+      el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), clientX: x, clientY: y }))
+    fire(from, 'dragstart', 0, 0)
+    fire(over, 'dragover', r.left + 60, r.top + r.height / 2)
+    // The drag image only exists inside a real drag; draw the same element where the pointer is.
+    const ghost = document.createElement('div')
+    ghost.className = 'drag-ghost'
+    ghost.textContent = 'Pricing.tsx'
+    const badge = document.createElement('span')
+    badge.className = 'drag-count'
+    badge.textContent = String(picked.length)
+    ghost.appendChild(badge)
+    Object.assign(ghost.style, { top: `${r.top + 18}px`, left: `${r.left + 120}px`, opacity: '0.92' })
+    document.body.appendChild(ghost)
+  }
+  if (name === 'files-menu') {
+    const el = row(picked[1])
+    const r = el.getBoundingClientRect()
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 90, clientY: r.top + r.height / 2 }))
+  }
+  if (name === 'files-conflict') {
+    const from = ['launch-plan.md', 'meeting-notes.md', 'roadmap.md'].map((n) => `${ROOT}/assets/${n}`)
+    void ops.transfer(ROOT, 'move', from, `${ROOT}/docs`, 'tree')
+  }
+  if (name.startsWith('files-settings')) [...document.querySelectorAll('button')].find((b) => b.textContent === 'Settings')?.click()
+  if (name === 'files-toast') {
+    const sources = picked.slice(0, 2).map((r) => `${ROOT}/${r}`)
+    await ops.perform(ROOT, { op: 'move', sources, destDir: `${ROOT}/src/components`, conflict: 'keep_both' })
+  }
+}
+
 localStorage.clear()
-localStorage.setItem('margin.theme.v1', scene === 'light' || scene === 'dragover-light' ? 'light' : 'dark')
+localStorage.setItem('margin.theme.v1', scene === 'light' || scene === 'dragover-light' || scene === 'files-settings-light' ? 'light' : 'dark')
 const HEADER = `${ROOT}/src/components/Header.tsx`
 const tab = (rel: string, permanent: boolean) => ({ path: `${ROOT}/${rel}`, permanent })
 const docTabs = {
@@ -124,6 +170,7 @@ void import('../main').then(async () => {
     setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'View')?.click(), 800)
   }
   if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
+  if (scene?.startsWith('files-')) return void setTimeout(() => filesScene(scene), 800)
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search' && scene !== 'doctabs') return
   const store = await import('../lib/store')
   if (scene === 'doctabs') store.setNoteDirty(NOTE, true)

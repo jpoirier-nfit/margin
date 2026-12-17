@@ -57,6 +57,12 @@ const SHORTCUTS: [string, string][] = [
   ['Cmd-]', 'Forward to the next file, folder or root'],
   ['Cmd-S', 'Save the note being edited'],
   ['Enter', 'Create the new note or folder named in the tree'],
+  ['Click, Cmd-click, Shift-click', 'Select files in the tree; Cmd-A selects every row of the pane'],
+  ['F2 or Enter', 'Rename the selected item (Esc cancels)'],
+  ['Cmd-X, Cmd-C, Cmd-V', 'Cut, copy and paste files in the tree'],
+  ['Option-drag', 'Copy instead of move when dropping on a folder'],
+  ['Delete, Cmd-Backspace', 'Move the selection to the Trash'],
+  ['Cmd-Z, Cmd-Shift-Z', 'Undo and redo file operations (outside text fields)'],
 ]
 
 export function ShortcutsHelp() {

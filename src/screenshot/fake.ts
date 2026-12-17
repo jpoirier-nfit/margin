@@ -295,6 +295,13 @@ export function handler(cmd: string, payload?: unknown): unknown {
       return null
     case 'update_status':
       return null
+    case 'file_ops_move': {
+      const dest = String(args.destDir)
+      return {
+        kind: 'move',
+        items: (args.sources as string[]).map((from) => ({ from, to: `${dest}/${nameOf(from)}`, outcome: 'done', replaced: null })),
+      }
+    }
     default:
       return null
   }

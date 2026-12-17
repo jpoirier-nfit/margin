@@ -8,6 +8,7 @@ import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
 import { HiddenMenu } from './HiddenMenu'
+import { ConflictDialog, EDIT_MENU, FileOpsToast, useFileOpsShortcuts } from './FileOpsUI'
 import { startBridge } from './lib/bridge'
 import { bindCloseTabToMenu } from './lib/closeTab'
 import { QuickLook } from './QuickLook'
@@ -48,6 +49,7 @@ export default function App() {
   const [rootsOpen, setRootsOpen] = useState(false)
   const theme = useTheme()
   useGlobalShortcuts()
+  useFileOpsShortcuts()
 
   useEffect(() => setInput(app.root ?? ''), [app.root])
   useGitRefresh(app.repo, app.tick)
@@ -71,7 +73,7 @@ export default function App() {
   }, [])
 
   useEffect(() => startBridge(subscribe), [])
-  useEffect(() => void bindCloseTabToMenu(), [])
+  useEffect(() => void bindCloseTabToMenu(EDIT_MENU), [])
 
   useEffect(() => {
     const el = dockEl.current
@@ -209,6 +211,8 @@ export default function App() {
       )}
       <BridgeMovedBanner />
       <QuickLook />
+      <ConflictDialog />
+      <FileOpsToast />
       <DockviewReact
         className={`${theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} dock`}
         onReady={onReady}
