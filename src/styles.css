@@ -22,6 +22,7 @@ label { color: var(--dim); white-space: nowrap; }
 .dockview-theme-abyss { --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: #0f1217; }
 
 .tree-wrap { display: flex; flex-direction: column; height: 100%; }
+.tree-wrap.active-pane { box-shadow: inset 2px 0 0 var(--accent); }
 .tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; user-select: none; }
 .tree-row { display: flex; align-items: center; gap: 4px; height: 22px; padding-right: 8px; cursor: default; white-space: nowrap; }
 .tree-row:hover { background: #20252e; }
@@ -195,16 +196,17 @@ label { color: var(--dim); white-space: nowrap; }
 .jump-line { position: absolute; left: 0; right: 0; background: rgba(90, 162, 255, .28); pointer-events: none; animation: jump-fade 1.6s ease-out forwards; }
 @keyframes jump-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 
-.search { display: flex; flex-direction: column; height: 100%; }
+.search { position: relative; width: 240px; flex: 0 1 240px; }
+.search-input { width: 100%; }
+.search-drop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; width: 560px; max-width: 80vw; display: flex; flex-direction: column; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); overflow: hidden; }
 .search-controls { display: flex; gap: 6px; padding: 6px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.search-controls input { flex: 1; min-width: 140px; }
 .seg { display: flex; }
 .seg button { border-radius: 0; margin-left: -1px; }
 .seg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
 .seg button:last-child { border-radius: 0 5px 5px 0; }
 .seg button.on { position: relative; }
 .search-controls button:disabled { opacity: .4; cursor: default; }
-.search-body { flex: 1; overflow: auto; min-height: 0; }
+.search-body { max-height: 60vh; overflow: auto; }
 .search-group { display: flex; justify-content: space-between; padding: 4px 8px; background: #0f1217; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
 .search-error { color: #ffb4b8; padding: 8px; }
 .search-row { display: flex; gap: 8px; align-items: baseline; padding: 2px 8px; cursor: default; white-space: nowrap; min-height: 22px; }
@@ -220,3 +222,13 @@ label { color: var(--dim); white-space: nowrap; }
 
 .toolbar { flex-wrap: wrap; row-gap: 6px; }
 .toolbar button, .toolbar select, .toolbar label { white-space: nowrap; }
+
+.menu-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; min-width: 160px; max-width: 520px; padding: 4px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.menu-list button { display: flex; width: 100%; text-align: left; border: 0; background: none; }
+.menu-list button:hover { background: var(--sel); }
+.menu-check { display: inline-block; width: 16px; }
+.menu-row { display: flex; align-items: center; }
+.menu-row.current > button:first-child { color: var(--accent); }
+.menu-row > button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.menu-row .menu-x { width: auto; color: var(--dim); }
+.menu-row .menu-x:hover { color: var(--del); }

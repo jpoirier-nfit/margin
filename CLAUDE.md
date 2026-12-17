@@ -11,8 +11,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | path | what |
 |---|---|
 | `src/App.tsx` | toolbar, root picker, dockview pane layout (saved to localStorage) |
-| `src/panes/` | one dockview panel each: `TreePane`, `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SearchPane`; `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
-| `src/PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
+| `src/panes/` | one dockview panel each: `TreePane`, `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |

@@ -41,16 +41,41 @@ describe('loadGit', () => {
 
 describe('loadApp', () => {
   it('survives null and wrongly typed fields', () => {
-    const a = loadApp({ root: 5, recents: 'x', pinsByRoot: null, history: null, expanded: [1, '/a'], respectIgnore: 'no' })
+    const a = loadApp({
+      root: 5, recents: 'x', pinsByRoot: null, history: null, expanded: [1, '/a'], respectIgnore: 'no',
+      viewsByRoot: [], cursor: 3, activePane: {}, panes: 'bad',
+    })
     expect(a).toEqual({
       root: null, recents: [], selected: null, respectIgnore: true, expanded: ['/a'],
-      pinsByRoot: {}, history: { entries: [], index: -1 },
+      pinsByRoot: {}, viewsByRoot: {}, cursor: null, activePane: 'tree', panes: {},
     })
   })
 
-  it('keeps valid pins and clamps a history index', () => {
-    const a = loadApp({ root: '/r', pinsByRoot: { '/r': ['/r/a', 7], '/s': 'bad' }, history: { entries: ['/r/a'], index: 9 } })
+  it('keeps valid pins and root views and drops bad entries', () => {
+    const a = loadApp({
+      root: '/r',
+      pinsByRoot: { '/r': ['/r/a', 7], '/s': 'bad' },
+      viewsByRoot: { '/r': { selected: '/r/a', expanded: ['/r/d', null] }, '/s': 'bad', '/t': { selected: 1 } },
+    })
     expect(a.pinsByRoot).toEqual({ '/r': ['/r/a'] })
-    expect(a.history).toEqual({ entries: ['/r/a'], index: 0 })
+    expect(a.viewsByRoot).toEqual({ '/r': { selected: '/r/a', expanded: ['/r/d'] }, '/t': { selected: null, expanded: [] } })
+  })
+
+  it('starts every pane with an empty history and does not load the saved one', () => {
+    const a = loadApp({
+      history: { entries: ['/r/a'], index: 0 },
+      activePane: 'tree:2',
+      panes: { tree: { root: '/r', recents: ['/r', 4], cursor: '/r/a', expanded: ['/r/d'], history: { entries: [1], index: 'x' } } },
+    })
+    expect(a).not.toHaveProperty('history')
+    expect(a.activePane).toBe('tree:2')
+    expect(a.panes).toEqual({ tree: { root: '/r', recents: ['/r'], cursor: '/r/a', expanded: ['/r/d'], history: { entries: [], index: -1 } } })
+  })
+
+  it('drops stored panes that are not files panes or are the active pane', () => {
+    const view = { root: '/r', recents: [], cursor: null, expanded: [] }
+    const a = loadApp({ activePane: 'recent', panes: { tree: view, 'tree:3': view, recent: view, 'tree:x': view, 'tree:4': null } })
+    expect(a.activePane).toBe('tree')
+    expect(Object.keys(a.panes)).toEqual(['tree:3'])
   })
 })

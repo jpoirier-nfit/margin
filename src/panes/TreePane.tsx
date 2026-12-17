@@ -1,8 +1,12 @@
+import type { IDockviewPanelProps } from 'dockview-react'
 import { useEffect, useRef, useState } from 'react'
+import { addFilesPane } from '../lib/dock'
 import { api, type Entry } from '../lib/api'
+import { TREE_PANE } from '../lib/panes'
 import {
-  expand, onFsChanged, select, setCreating, setEditPath, toggleExpanded, useApp,
+  activatePane, expand, onFsChanged, openDir, paneView, select, setCreating, setEditPath, setRoot, useApp,
 } from '../lib/store'
+import type { PaneView } from '../lib/treePanes'
 
 interface MenuState {
   x: number
@@ -60,9 +64,9 @@ function NewRow({ parent, depth }: { parent: string; depth: number }) {
   )
 }
 
-function Node({ entry, depth, onMenu }: { entry: Entry; depth: number; onMenu: (m: MenuState) => void }) {
+function Node({ entry, depth, view, onMenu }: { entry: Entry; depth: number; view: PaneView; onMenu: (m: MenuState) => void }) {
   const app = useApp()
-  const open = entry.is_dir && app.expanded.includes(entry.path)
+  const open = entry.is_dir && view.expanded.includes(entry.path)
   const [children, setChildren] = useState<Entry[]>([])
 
   useEffect(() => {
@@ -79,14 +83,14 @@ function Node({ entry, depth, onMenu }: { entry: Entry; depth: number; onMenu: (
 
   const git = app.git[entry.path]
   const dirty = entry.is_dir && app.dirtyDirs.has(entry.path)
-  const selected = app.selected === entry.path
+  const selected = app.selected === entry.path || view.cursor === entry.path
 
   return (
     <>
       <div
         className={`tree-row${selected ? ' selected' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
-        onClick={() => (entry.is_dir ? toggleExpanded(entry.path) : select(entry.path))}
+        onClick={() => (entry.is_dir ? openDir(entry.path) : select(entry.path))}
         onContextMenu={(e) => {
           if (!entry.is_dir) return
           e.preventDefault()
@@ -100,27 +104,35 @@ function Node({ entry, depth, onMenu }: { entry: Entry; depth: number; onMenu: (
         {dirty && <span className="dot" />}
       </div>
       {open && app.creating?.parent === entry.path && <NewRow parent={entry.path} depth={depth + 1} />}
-      {open && children.map((c) => <Node key={c.path} entry={c} depth={depth + 1} onMenu={onMenu} />)}
+      {open && children.map((c) => <Node key={c.path} entry={c} depth={depth + 1} view={view} onMenu={onMenu} />)}
     </>
   )
 }
 
-export function TreePane() {
+export function TreePane({ api: panel }: IDockviewPanelProps) {
+  const paneId = panel.id
   const app = useApp()
+  const view = paneView(app, paneId)
+  const root = view.root
+  const crowded = Object.keys(app.panes).length > 0
   const [top, setTop] = useState<Entry[]>([])
   const [menu, setMenu] = useState<MenuState | null>(null)
 
   useEffect(() => {
-    if (!app.root) return setTop([])
+    if (!root) return setTop([])
     let live = true
     api
-      .listDir(app.root, app.respectIgnore)
+      .listDir(root, app.respectIgnore)
       .then((c) => live && setTop(c))
       .catch(() => live && setTop([]))
     return () => {
       live = false
     }
-  }, [app.root, app.respectIgnore, app.tick])
+  }, [root, app.respectIgnore, app.tick])
+
+  useEffect(() => {
+    if (paneId !== TREE_PANE && root) panel.setTitle(`Files: ${root.slice(root.lastIndexOf('/') + 1) || root}`)
+  }, [paneId, root, panel])
 
   useEffect(() => {
     if (!menu) return
@@ -134,16 +146,19 @@ export function TreePane() {
     }
   }, [menu])
 
-  if (!app.root) return <div className="empty">Set a root folder above.</div>
+  if (!root) return <div className="empty" onMouseDownCapture={() => activatePane(paneId)}>Set a root folder above.</div>
 
-  const selectedDir = app.selected ? app.selected.slice(0, app.selected.lastIndexOf('/')) : app.root
+  const selectedDir = app.selected?.startsWith(`${root}/`) ? app.selected.slice(0, app.selected.lastIndexOf('/')) : root
   const startCreating = (parent: string, kind: 'note' | 'folder') => {
     expand(parent)
     setCreating({ parent, kind })
   }
 
   return (
-    <div className="tree-wrap">
+    <div
+      className={`tree-wrap${crowded && app.activePane === paneId ? ' active-pane' : ''}`}
+      onMouseDownCapture={() => activatePane(paneId)}
+    >
       <div className="tree-head">
         <button onClick={() => startCreating(selectedDir, 'note')} title={`New note in ${selectedDir}`}>
           New note
@@ -153,20 +168,22 @@ export function TreePane() {
         </button>
       </div>
       <div className="tree" onContextMenu={(e) => {
-        if (e.target === e.currentTarget && app.root) {
+        if (e.target === e.currentTarget) {
           e.preventDefault()
-          setMenu({ x: e.clientX, y: e.clientY, dir: app.root })
+          setMenu({ x: e.clientX, y: e.clientY, dir: root })
         }
       }}>
-        {app.creating?.parent === app.root && <NewRow parent={app.root} depth={0} />}
+        {app.creating?.parent === root && <NewRow parent={root} depth={0} />}
         {top.map((e) => (
-          <Node key={e.path} entry={e} depth={0} onMenu={setMenu} />
+          <Node key={e.path} entry={e} depth={0} view={view} onMenu={setMenu} />
         ))}
       </div>
       {menu && (
         <div className="ctx" style={{ left: menu.x, top: menu.y }}>
           <button onClick={() => startCreating(menu.dir, 'note')}>New note here</button>
           <button onClick={() => startCreating(menu.dir, 'folder')}>New folder here</button>
+          {menu.dir !== root && <button onClick={() => void setRoot(menu.dir)}>Set as root</button>}
+          <button onClick={() => addFilesPane(menu.dir)}>Open in new pane</button>
         </div>
       )}
     </div>

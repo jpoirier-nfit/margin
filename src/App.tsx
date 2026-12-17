@@ -1,4 +1,4 @@
-import { DockviewReact, type DockviewApi, type DockviewReadyEvent } from 'dockview-react'
+import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
@@ -11,63 +11,37 @@ import { startBridge } from './lib/bridge'
 import { QuickLook } from './QuickLook'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
-import { SearchPane } from './panes/SearchPane'
+import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
+import { addPane, addFilesPane, defaultLayout, setDock, togglePane } from './lib/dock'
+import { isCollapsed, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, onFsChanged, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
+  dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
 const PANES = {
-  tree: { title: 'Files', component: TreePane },
-  viewer: { title: 'Preview', component: ViewerPane },
-  recent: { title: 'Recent edits', component: RecentPane },
-  git: { title: 'Git', component: GitPane },
-  changes: { title: 'Changes', component: ChangesPane },
-  search: { title: 'Search', component: SearchPane },
+  tree: TreePane,
+  viewer: ViewerPane,
+  recent: RecentPane,
+  git: GitPane,
+  changes: ChangesPane,
 } as const
 type PaneId = keyof typeof PANES
+const PANE_IDS = Object.keys(PANES) as PaneId[]
+const REMOVED_PANES = ['search']
 
-const components = Object.fromEntries(
-  Object.entries(PANES).map(([id, p]) => [id, p.component]),
-) as Record<PaneId, () => React.JSX.Element>
-
-function defaultLayout(api: DockviewApi) {
-  api.clear()
-  api.addPanel({ id: 'tree', component: 'tree', title: PANES.tree.title })
-  api.addPanel({
-    id: 'viewer', component: 'viewer', title: PANES.viewer.title,
-    position: { referencePanel: 'tree', direction: 'right' },
-  })
-  api.addPanel({
-    id: 'recent', component: 'recent', title: PANES.recent.title,
-    position: { referencePanel: 'viewer', direction: 'right' },
-  })
-  api.addPanel({
-    id: 'git', component: 'git', title: PANES.git.title,
-    position: { referencePanel: 'recent', direction: 'within' },
-  })
-  api.addPanel({
-    id: 'changes', component: 'changes', title: PANES.changes.title,
-    position: { referencePanel: 'recent', direction: 'below' },
-  })
-  api.addPanel({
-    id: 'search', component: 'search', title: PANES.search.title,
-    position: { referencePanel: 'tree', direction: 'within' },
-    inactive: true,
-  })
-  api.getPanel('recent')?.api.setActive()
-  api.getPanel('tree')?.api.setSize({ width: 280 })
-  api.getPanel('recent')?.api.setSize({ width: 460 })
-}
+const components = PANES as unknown as Record<PaneId, React.FunctionComponent<IDockviewPanelProps>>
 
 export default function App() {
   const app = useApp()
   const dock = useRef<DockviewApi | null>(null)
   const [input, setInput] = useState(app.root ?? '')
   const [, force] = useState(0)
+  const [viewOpen, setViewOpen] = useState(false)
+  const [rootsOpen, setRootsOpen] = useState(false)
   const theme = useTheme()
   useGlobalShortcuts()
 
@@ -96,36 +70,27 @@ export default function App() {
 
   const onReady = (e: DockviewReadyEvent) => {
     dock.current = e.api
+    setDock(e.api)
     try {
       const saved = localStorage.getItem(LAYOUT_KEY)
-      if (saved) e.api.fromJSON(JSON.parse(saved))
-      else defaultLayout(e.api)
+      const layout = saved && withoutPanels(JSON.parse(saved), REMOVED_PANES)
+      if (layout && !isCollapsed(layout)) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
+      else {
+        defaultLayout(e.api)
+        savedTreePanes(layout).forEach((id) => addPane(e.api, id))
+      }
     } catch {
       defaultLayout(e.api)
     }
+    pruneTreePanes(e.api.panels.map((p) => p.id))
+    e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     e.api.onDidLayoutChange(() => {
       localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()))
       force((n) => n + 1)
     })
   }
 
-  const togglePane = (id: PaneId) => {
-    const api = dock.current
-    if (!api) return
-    const existing = api.getPanel(id)
-    if (existing) api.removePanel(existing)
-    else api.addPanel({ id, component: id, title: PANES[id].title })
-  }
-
-  useEffect(() => {
-    const api = dock.current
-    if (!app.searchIntent || !api) return
-    const panel = api.getPanel('search') ?? api.addPanel({
-      id: 'search', component: 'search', title: PANES.search.title,
-      position: api.getPanel('tree') ? { referencePanel: 'tree', direction: 'within' } : undefined,
-    })
-    panel.api.setActive()
-  }, [app.searchIntent])
+  const openPaneIds = PANE_IDS.filter((id) => dock.current?.getPanel(id))
 
   const pickFolder = async () => {
     const dir = await open({ directory: true, defaultPath: app.root ?? undefined })
@@ -150,16 +115,36 @@ export default function App() {
             spellCheck={false}
           />
           <button type="button" onClick={pickFolder}>Browse…</button>
-          <select
-            value=""
-            onChange={(e) => e.target.value && void setRoot(e.target.value)}
-            title="Recent roots"
-          >
-            <option value="">Recent roots</option>
-            {app.recents.map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
+          <span className="shortcuts-wrap">
+            <button type="button" className={rootsOpen ? 'on' : ''} onClick={() => setRootsOpen(!rootsOpen)} title="Recent roots">
+              Recent roots
+            </button>
+            {rootsOpen && (
+              <>
+                <div className="shortcuts-backdrop" onClick={() => setRootsOpen(false)} />
+                <div className="menu-list roots-list">
+                  {app.recents.length === 0 && <div className="empty">No recent roots yet.</div>}
+                  {app.recents.map((r) => (
+                    <div key={r} className={`menu-row${r === app.root ? ' current' : ''}`}>
+                      <button
+                        type="button"
+                        title={r}
+                        onClick={() => {
+                          setRootsOpen(false)
+                          void setRoot(r)
+                        }}
+                      >
+                        {r}
+                      </button>
+                      <button type="button" className="menu-x" title="Remove from recent roots" onClick={() => forgetRecentRoot(r)}>
+                        x
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </span>
         </form>
         <label title="Hide files matched by .gitignore">
           <input
@@ -169,16 +154,28 @@ export default function App() {
           />
           respect .gitignore
         </label>
+        <SearchBox />
         <span className="spacer" />
-        {(Object.keys(PANES) as PaneId[]).map((id) => (
-          <button
-            key={id}
-            className={dock.current?.getPanel(id) ? 'on' : ''}
-            onClick={() => togglePane(id)}
-          >
-            {PANES[id].title}
-          </button>
-        ))}
+        <span className="shortcuts-wrap">
+          <button className={viewOpen ? 'on' : ''} onClick={() => setViewOpen(!viewOpen)}>View</button>
+          {viewOpen && (
+            <>
+              <div className="shortcuts-backdrop" onClick={() => setViewOpen(false)} />
+              <div className="menu-list">
+                {paneStatuses(PANE_IDS, openPaneIds).map(({ id, open }) => (
+                  <button key={id} onClick={() => togglePane(id)}>
+                    <span className="menu-check">{open ? '✓' : ''}</span>
+                    {PANE_TITLES[id]}
+                  </button>
+                ))}
+                <button onClick={() => addFilesPane(app.root)}>
+                  <span className="menu-check" />
+                  Add files pane
+                </button>
+              </div>
+            </>
+          )}
+        </span>
         <button onClick={() => dock.current && defaultLayout(dock.current)}>Reset layout</button>
         <ConnectClaude />
         <ThemeToggle />

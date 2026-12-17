@@ -1,6 +1,9 @@
 import type { RefSel, Selection } from './compare'
-import type { History } from './history'
+import { emptyHistory } from './history'
+import { isTreePane, TREE_PANE } from './panes'
 import type { PinsByRoot } from './pins'
+import type { RootView, ViewsByRoot } from './roots'
+import type { PaneView, PaneViews } from './treePanes'
 
 /** Saved state comes from localStorage, which any older build may have written; check every field. */
 
@@ -86,17 +89,26 @@ export interface SavedApp {
   respectIgnore: boolean
   expanded: string[]
   pinsByRoot: PinsByRoot
-  history: History
+  viewsByRoot: ViewsByRoot
+  cursor: string | null
+  activePane: string
+  panes: PaneViews
 }
 
-function history(v: unknown): History {
-  if (!isRecord(v)) return { entries: [], index: -1 }
-  const entries = strings(v.entries)
-  const index = typeof v.index === 'number' && Number.isInteger(v.index) ? v.index : entries.length - 1
-  return { entries, index: Math.min(Math.max(index, entries.length ? 0 : -1), entries.length - 1) }
+function rootView(v: unknown): RootView | null {
+  return isRecord(v) ? { selected: str(v.selected), expanded: strings(v.expanded) } : null
+}
+
+/** Back/forward history is per session, so a stored pane starts with an empty one. */
+function paneView(v: unknown): PaneView | null {
+  if (!isRecord(v)) return null
+  return { root: str(v.root), recents: strings(v.recents), cursor: str(v.cursor), expanded: strings(v.expanded), history: emptyHistory }
 }
 
 export function loadApp(v: Raw): SavedApp {
+  const activePane = typeof v.activePane === 'string' && isTreePane(v.activePane) ? v.activePane : TREE_PANE
+  const panes = recordOf(v.panes, paneView)
+  for (const id of Object.keys(panes)) if (id === activePane || !isTreePane(id)) delete panes[id]
   return {
     root: str(v.root),
     recents: strings(v.recents),
@@ -104,6 +116,9 @@ export function loadApp(v: Raw): SavedApp {
     respectIgnore: bool(v.respectIgnore, true),
     expanded: strings(v.expanded),
     pinsByRoot: recordOf(v.pinsByRoot, (x) => (Array.isArray(x) ? strings(x) : null)),
-    history: history(v.history),
+    viewsByRoot: recordOf(v.viewsByRoot, rootView),
+    cursor: str(v.cursor),
+    activePane,
+    panes,
   }
 }
