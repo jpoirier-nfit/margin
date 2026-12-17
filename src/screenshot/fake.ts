@@ -94,6 +94,80 @@ function listDir(path: string) {
   return out.sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name))
 }
 
+const branch = (name: string, remote: boolean, over: Record<string, unknown> = {}) => ({
+  name, remote, current: false, upstream: null, ahead: 0, behind: 0, gone: false,
+  sha: 'c0ffee1', date: now() - 7_200, subject: 'Tidy spacing in the footer', ...over,
+})
+
+const GIT_INFO = {
+  is_repo: true,
+  head_sha: '4f2a9c1e07d35b6a8c1d0e9f7a6b5c4d3e2f1a09',
+  head_label: 'feature/pricing-page',
+  current: 'feature/pricing-page',
+  default_branch: 'origin/main',
+  branches: [
+    branch('feature/pricing-page', false, { current: true, upstream: 'origin/feature/pricing-page', ahead: 2, subject: 'Add the three plan cards' }),
+    branch('main', false, { upstream: 'origin/main', behind: 3, subject: 'Merge pull request #41 from header-refresh' }),
+    branch('fix/footer-links', false, { upstream: 'origin/fix/footer-links', gone: true, subject: 'Point the footer links at the new docs' }),
+    branch('origin/main', true, { subject: 'Merge pull request #44 from analytics-events' }),
+    branch('origin/feature/pricing-page', true, { subject: 'Draft the pricing copy' }),
+    branch('origin/release/2.4', true, { subject: 'Bump the version to 2.4.0' }),
+  ],
+  tags: ['v2.3.0', 'v2.4.0-rc1'],
+  remotes: ['origin'],
+  last_fetch: now() - 540,
+}
+
+const COMPARE = {
+  base_sha: '9d1b7e3a5c2f4086b1a7e93d5c0f2a41b8e6d7c3',
+  compare_sha: null,
+  files: [
+    { path: 'src/components/Header.tsx', old_path: null, status: 'modified', added: 18, deleted: 6, binary: false },
+    { path: 'src/pages/Home.tsx', old_path: null, status: 'modified', added: 9, deleted: 3, binary: false },
+    { path: 'src/pages/Pricing.tsx', old_path: null, status: 'added', added: 142, deleted: 0, binary: false },
+    { path: 'src/styles/theme.css', old_path: null, status: 'modified', added: 24, deleted: 11, binary: false },
+    { path: 'src/components/Nav.tsx', old_path: 'src/components/Menu.tsx', status: 'renamed', added: 4, deleted: 4, binary: false },
+    { path: 'src/components/LegacyBanner.tsx', old_path: null, status: 'deleted', added: 0, deleted: 37, binary: false },
+    { path: 'assets/hero.png', old_path: null, status: 'modified', added: null, deleted: null, binary: true },
+  ],
+  added: 197,
+  deleted: 61,
+}
+
+const HEADER_DIFF = `diff --git a/src/components/Header.tsx b/src/components/Header.tsx
+index 3b1c2d4..8e7f6a5 100644
+--- a/src/components/Header.tsx
++++ b/src/components/Header.tsx
+@@ -1,12 +1,16 @@
+ import { useState } from 'react'
+ import { Logo } from './Logo'
++import { MobileMenu } from './MobileMenu'
+
+ export function Header() {
+-  const links = ['Home', 'About', 'Contact']
++  const [open, setOpen] = useState(false)
++  const links = ['Home', 'Pricing', 'About', 'Contact']
+   return (
+     <header className="header">
+       <Logo />
+-      <nav>{links.map((l) => <a key={l}>{l}</a>)}</nav>
++      <nav className="wide">{links.map((l) => <a key={l}>{l}</a>)}</nav>
++      <button className="burger" onClick={() => setOpen(!open)}>Menu</button>
++      {open && <MobileMenu links={links} />}
+     </header>
+   )
+ }
+@@ -30,7 +34,9 @@ export function HeaderSkeleton() {
+   return (
+     <header className="header">
+-      <div className="pulse" />
++      <div className="pulse" aria-hidden="true" />
++      <div className="pulse short" aria-hidden="true" />
+     </header>
+   )
+ }
+`
+
 export function handler(cmd: string, payload?: unknown): unknown {
   const args = (payload ?? {}) as Record<string, unknown>
   switch (cmd) {
@@ -119,7 +193,13 @@ export function handler(cmd: string, payload?: unknown): unknown {
     case 'save_note':
       return now()
     case 'git_info':
-      return { is_repo: false, head_sha: '', head_label: '', current: null, default_branch: null, branches: [], tags: [], remotes: [], last_fetch: null }
+      return GIT_INFO
+    case 'git_compare':
+      return COMPARE
+    case 'git_file_diff':
+      return String(args.path) === 'src/components/Header.tsx' ? HEADER_DIFF : ''
+    case 'git_fetch':
+      return null
     case 'update_status':
       return null
     default:

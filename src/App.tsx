@@ -2,10 +2,13 @@ import { DockviewReact, type DockviewApi, type DockviewReadyEvent } from 'dockvi
 import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
+import { ChangesPane } from './panes/ChangesPane'
+import { GitPane } from './panes/GitPane'
 import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
+import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, onFsChanged, resumeRoot, setRespectIgnore, setRoot, useApp,
 } from './lib/store'
@@ -15,6 +18,8 @@ const PANES = {
   tree: { title: 'Files', component: TreePane },
   viewer: { title: 'Preview', component: ViewerPane },
   recent: { title: 'Recent edits', component: RecentPane },
+  git: { title: 'Git', component: GitPane },
+  changes: { title: 'Changes', component: ChangesPane },
 } as const
 type PaneId = keyof typeof PANES
 
@@ -33,8 +38,17 @@ function defaultLayout(api: DockviewApi) {
     id: 'recent', component: 'recent', title: PANES.recent.title,
     position: { referencePanel: 'viewer', direction: 'right' },
   })
+  api.addPanel({
+    id: 'git', component: 'git', title: PANES.git.title,
+    position: { referencePanel: 'recent', direction: 'within' },
+  })
+  api.addPanel({
+    id: 'changes', component: 'changes', title: PANES.changes.title,
+    position: { referencePanel: 'recent', direction: 'below' },
+  })
+  api.getPanel('recent')?.api.setActive()
   api.getPanel('tree')?.api.setSize({ width: 280 })
-  api.getPanel('recent')?.api.setSize({ width: 420 })
+  api.getPanel('recent')?.api.setSize({ width: 460 })
 }
 
 export default function App() {
@@ -44,6 +58,8 @@ export default function App() {
   const [, force] = useState(0)
 
   useEffect(() => setInput(app.root ?? ''), [app.root])
+  useGitRefresh(app.root, app.tick)
+  useGitAutoSync()
   useEffect(() => {
     void resumeRoot()
     const off = listen<string[]>('fs-changed', (e) => onFsChanged(e.payload))

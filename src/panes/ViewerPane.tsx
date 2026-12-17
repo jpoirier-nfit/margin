@@ -6,6 +6,7 @@ import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { extOf, formatSize, isNote, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, useApp } from '../lib/store'
+import { GitTabs } from './DiffView'
 import { NoteEditor } from './NoteEditor'
 
 const MAX_TEXT = 2 * 1024 * 1024
@@ -213,7 +214,9 @@ export function ViewerPane() {
         {editing && app.root ? (
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />
         ) : (
-          <Body key={path} path={path} rev={rev} />
+          <GitTabs path={path} rev={rev}>
+            <Body key={path} path={path} rev={rev} />
+          </GitTabs>
         )}
       </div>
     </div>

@@ -90,3 +90,58 @@ label { color: var(--dim); white-space: nowrap; }
 .ctx { position: fixed; z-index: 50; background: #1c2027; border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .ctx button { display: block; width: 100%; text-align: left; border: 0; background: none; }
 .ctx button:hover { background: #243049; }
+
+/* git compare */
+.changes, .gitpane, .diffview, .git-tabs { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.error-text { color: #ffb4b8; background: #3a1d20; padding: 6px 10px; margin: 6px 8px; border-radius: 5px; word-break: break-word; }
+.compare-bar { padding: 8px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.compare-pickers { display: flex; gap: 6px; align-items: flex-end; }
+.picker { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.picker-label { display: flex; flex-direction: column; gap: 2px; font-size: 10px; font-weight: 700; letter-spacing: .05em; color: var(--dim); }
+.picker select, .picker-other { width: 100%; min-width: 0; font-weight: 400; letter-spacing: 0; font-size: 13px; }
+.swap { padding: 4px 8px; }
+.swap:disabled { opacity: .35; cursor: not-allowed; }
+.compare-mode { display: flex; gap: 6px; }
+.compare-mode select { flex: 1; min-width: 0; }
+.compare-sentence { color: var(--fg); padding: 2px 0; }
+.change-list { flex: 1; overflow: auto; min-height: 0; }
+.change-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 0 8px; height: 24px; cursor: default; white-space: nowrap; }
+.change-row:hover { background: #20252e; }
+.change-row.selected { background: #243049; }
+.st { font-weight: 700; text-align: center; }
+.st-a { color: var(--new); } .st-m { color: var(--mod); } .st-d { color: var(--del); } .st-r { color: var(--accent); }
+.counts { font-variant-numeric: tabular-nums; }
+.plus { color: var(--new); } .minus { color: var(--del); }
+
+.git-head { padding: 8px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--line); }
+.sync-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.branch-list { flex: 1; overflow: auto; min-height: 0; }
+.branch-group { padding: 6px 8px 2px; font-size: 10px; font-weight: 700; letter-spacing: .05em; color: var(--dim); text-transform: uppercase; }
+.branch-row { display: flex; gap: 6px; align-items: center; padding: 0 8px; height: 26px; white-space: nowrap; }
+.branch-row:hover { background: #20252e; }
+.branch-row button { padding: 0 6px; font-size: 11px; flex: none; }
+.branch-name { flex: none; max-width: 45%; }
+.branch-name.current { color: var(--accent); font-weight: 600; }
+.branch-subject { flex: 1; min-width: 0; }
+.pill { flex: none; font-size: 10px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--line); }
+.pill.up { color: var(--new); } .pill.down { color: var(--mod); } .pill.gone { color: var(--del); }
+.pad { padding: 2px 8px; }
+
+.git-tabs .tabs { display: flex; gap: 4px; padding: 4px 10px 0; border-bottom: 1px solid var(--line); }
+.git-tabs .tabs button { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom: 0; }
+.git-tab-body { flex: 1; min-height: 0; overflow: auto; }
+.diff-head { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.diff-labels { min-width: 0; }
+.diff-body { flex: 1; overflow: auto; min-height: 0; }
+.hunk-head { padding: 3px 10px; color: var(--accent); background: #161d29; font: 12px ui-monospace, Menlo, monospace; position: sticky; top: 0; z-index: 1; }
+.dgrid { font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; min-width: max-content; }
+.drow { display: grid; }
+.dgrid.inline .drow { grid-template-columns: 48px 48px 1fr; }
+.dgrid.split .drow { grid-template-columns: 44px minmax(0, 1fr) 44px minmax(0, 1fr); }
+.dno { color: #5b6472; text-align: right; padding: 0 8px; user-select: none; }
+.dtext { white-space: pre; padding-right: 12px; }
+.dtext.k-add { background: #15301f; }
+.dtext.k-del { background: #3a1d20; }
+.dtext.empty-cell { background: #14181e; }
+.dmark { display: inline-block; width: 14px; color: var(--dim); user-select: none; }
+.dtext.k-add .dmark { color: var(--new); } .dtext.k-del .dmark { color: var(--del); }

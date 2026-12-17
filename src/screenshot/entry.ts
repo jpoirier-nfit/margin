@@ -12,6 +12,10 @@ mockConvertFileSrc('macos')
 mockWindows('main')
 mockIPC(handler, { shouldMockEvents: true })
 void import('../main').then(async () => {
+  if (scene === 'diff') {
+    const git = await import('../lib/gitStore')
+    git.openDiff(`${ROOT}/src/components/Header.tsx`)
+  }
   if (scene !== 'notes' && scene !== 'create') return
   const store = await import('../lib/store')
   if (scene === 'notes') store.setEditPath(NOTE)
