@@ -69,6 +69,19 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - State files live in `~/Library/Application Support/Margin/`; the build cache is
   `~/Library/Caches/margin-build/`.
 
+## Releasing
+
+Releases are built from `main` only.
+
+1. Merge the work to `main`.
+2. Bump the version in one commit, everywhere at once: `package.json`, `package-lock.json` (root and
+   `packages[""]`), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the `margin` entry) and
+   `src-tauri/tauri.conf.json`.
+3. Tag that commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. `.github/workflows/release.yml` refuses a tag that is not `vX.Y.Z`, does not point at a commit in
+   `main`'s first-parent history, or does not match every version above; it checks this before any
+   build step. A good tag gets a draft Release with the .dmg. Publish the draft yourself on GitHub.
+
 ## Claude bridge
 
 `bridge.rs` serves MCP over HTTP on 127.0.0.1 (port 47821, falling back to an OS-assigned port). Every request needs

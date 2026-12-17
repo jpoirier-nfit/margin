@@ -79,6 +79,5 @@ token stored in `~/Library/Application Support/Margin/`.
 ---
 
 <sub>Built with Tauri, React and Rust. Curious how it works or want to help? See
-[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: to cut a release, set the same
-version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, merge, then
-tag the merged commit on `main`: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow builds a draft you publish from GitHub.</sub>
+[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: release steps are under
+Releasing in CLAUDE.md.</sub>
