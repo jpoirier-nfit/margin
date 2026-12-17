@@ -175,54 +175,55 @@ export default function App() {
           respect .gitignore
         </label>
         <SearchBox />
-        <span className="spacer" />
-        <span className="shortcuts-wrap">
-          <button className={viewOpen ? 'on' : ''} onClick={() => setViewOpen(!viewOpen)}>View</button>
-          {viewOpen && (
-            <>
-              <div className="shortcuts-backdrop" onClick={() => setViewOpen(false)} />
-              <div className="menu-list">
-                {paneStatuses(PANE_IDS, openPaneIds).map(({ id, open }) => (
-                  <button key={id} disabled={isLockedPane(id)} title={isLockedPane(id) ? 'Always open' : undefined} onClick={() => togglePane(id)}>
-                    <span className="menu-check">{open || isLockedPane(id) ? '✓' : ''}</span>
-                    {PANE_TITLES[id]}
+        <span className="toolbar-right">
+          <span className="shortcuts-wrap">
+            <button className={viewOpen ? 'on' : ''} onClick={() => setViewOpen(!viewOpen)}>View</button>
+            {viewOpen && (
+              <>
+                <div className="shortcuts-backdrop" onClick={() => setViewOpen(false)} />
+                <div className="menu-list">
+                  {paneStatuses(PANE_IDS, openPaneIds).map(({ id, open }) => (
+                    <button key={id} disabled={isLockedPane(id)} title={isLockedPane(id) ? 'Always open' : undefined} onClick={() => togglePane(id)}>
+                      <span className="menu-check">{open || isLockedPane(id) ? '✓' : ''}</span>
+                      {PANE_TITLES[id]}
+                    </button>
+                  ))}
+                  <button onClick={() => addFilesPane(app.root)}>
+                    <span className="menu-check" />
+                    Add files pane
                   </button>
-                ))}
-                <button onClick={() => addFilesPane(app.root)}>
-                  <span className="menu-check" />
-                  Add files pane
-                </button>
-                <button onClick={() => dock.current && balanceLayout(dock.current)}>
-                  <span className="menu-check" />
-                  Balance panes
-                </button>
-                <button onClick={() => dock.current && dockAllFloating(dock.current)}>
-                  <span className="menu-check" />
-                  Dock all floating panes
-                </button>
-                <button
-                  onClick={() => {
-                    setViewOpen(false)
-                    if (dock.current) defaultLayout(dock.current)
-                  }}
-                >
-                  <span className="menu-check" />
-                  Reset layout
-                </button>
-                <button onClick={() => { setViewOpen(false); openGitAuthDialog() }}>
-                  <span className="menu-check" />
-                  Git sign-in...
-                </button>
-                <HiddenMenu />
-              </div>
-            </>
-          )}
+                  <button onClick={() => dock.current && balanceLayout(dock.current)}>
+                    <span className="menu-check" />
+                    Balance panes
+                  </button>
+                  <button onClick={() => dock.current && dockAllFloating(dock.current)}>
+                    <span className="menu-check" />
+                    Dock all floating panes
+                  </button>
+                  <button
+                    onClick={() => {
+                      setViewOpen(false)
+                      if (dock.current) defaultLayout(dock.current)
+                    }}
+                  >
+                    <span className="menu-check" />
+                    Reset layout
+                  </button>
+                  <button onClick={() => { setViewOpen(false); openGitAuthDialog() }}>
+                    <span className="menu-check" />
+                    Git sign-in...
+                  </button>
+                  <HiddenMenu />
+                </div>
+              </>
+            )}
+          </span>
+          <SettingsMenu onShowHidden={() => setViewOpen(true)} />
+          <ConnectClaude />
+          <ThemeToggle />
+          <ShortcutsHelp />
+          <UpdateBar />
         </span>
-        <SettingsMenu onShowHidden={() => setViewOpen(true)} />
-        <ConnectClaude />
-        <ThemeToggle />
-        <ShortcutsHelp />
-        <UpdateBar />
       </div>
       {app.error && (
         <div className="error" onClick={dismissError}>{app.error} (click to dismiss)</div>

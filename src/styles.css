@@ -259,6 +259,9 @@ label { color: var(--dim); white-space: nowrap; }
 
 .toolbar { flex-wrap: wrap; row-gap: 6px; }
 .toolbar button, .toolbar select, .toolbar label { white-space: nowrap; }
+/* The buttons from View onward wrap as one group, right-aligned, so their popups stay on screen; the folder field
+   shrinks before the group leaves the row. */
+.toolbar-right { display: flex; gap: 8px; align-items: center; flex: none; margin-left: auto; }
 
 .menu-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-popup); min-width: 160px; max-width: 520px; padding: 4px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .menu-list button { display: flex; width: 100%; text-align: left; border: 0; background: none; }
@@ -370,6 +373,7 @@ button.primary:hover { filter: brightness(1.08); }
 .settings section + section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
 .settings-title { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); margin: 4px 0 6px; }
 .settings-row { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; color: var(--fg); white-space: normal; cursor: pointer; }
+.toolbar .settings label { white-space: normal; }
 .settings-row input[type=checkbox] { margin-top: 3px; }
 .settings-row.master { font-weight: 600; }
 .settings-row.master .settings-help { font-weight: 400; }
