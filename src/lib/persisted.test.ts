@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { loadApp, loadGit, readJson, saveGit } from './persisted'
+import { loadApp, loadGit, readJson, saveGit, savedTabs } from './persisted'
+import { MAX_TABS } from './tabs'
 
 describe('readJson', () => {
   it.each([null, '', 'not json', '[1,2]', 'null', '42', '"s"'])('%j gives an empty object', (raw) => {
@@ -47,7 +48,7 @@ describe('loadApp', () => {
     })
     expect(a).toEqual({
       root: null, recents: [], selected: null, respectIgnore: true, expanded: ['/a'],
-      pinsByRoot: {}, viewsByRoot: {}, cursor: null, activePane: 'tree', panes: {},
+      pinsByRoot: {}, viewsByRoot: {}, tabsByRoot: {}, cursor: null, activePane: 'tree', panes: {},
     })
   })
 
@@ -77,5 +78,36 @@ describe('loadApp', () => {
     const a = loadApp({ activePane: 'recent', panes: { tree: view, 'tree:3': view, recent: view, 'tree:x': view, 'tree:4': null } })
     expect(a.activePane).toBe('tree')
     expect(Object.keys(a.panes)).toEqual(['tree:3'])
+  })
+})
+
+describe('savedTabs', () => {
+  it.each([null, 5, 'x', [], {}, { tabs: 'x' }, { tabs: {} }])('%j is rejected', (v) => {
+    expect(savedTabs(v)).toBeNull()
+  })
+
+  it('keeps valid tabs and drops corrupt entries, repeats and empty paths', () => {
+    const t = savedTabs({
+      tabs: [{ path: '/a/1', permanent: true }, null, 7, { path: 3 }, { path: '' }, { path: '/a/1' }, { path: '/a/2', permanent: 'yes' }, { path: '/a/3' }],
+      active: '/a/2',
+    })
+    expect(t).toEqual({ tabs: [{ path: '/a/1', permanent: true }, { path: '/a/2', permanent: false }, { path: '/a/3', permanent: false }], active: '/a/2' })
+  })
+
+  it('forgets an active tab that is not in the list', () => {
+    expect(savedTabs({ tabs: [{ path: '/a/1', permanent: true }], active: '/a/9' })?.active).toBeNull()
+    expect(savedTabs({ tabs: [{ path: '/a/1', permanent: true }], active: 4 })?.active).toBeNull()
+  })
+
+  it('keeps at most MAX_TABS', () => {
+    const tabs = Array.from({ length: MAX_TABS + 5 }, (_, i) => ({ path: `/a/${i}`, permanent: true }))
+    expect(savedTabs({ tabs })?.tabs).toHaveLength(MAX_TABS)
+  })
+
+  it('loadApp ignores corrupt tabsByRoot values without blanking the rest', () => {
+    const a = loadApp({ root: '/a', tabsByRoot: { '/a': { tabs: [{ path: '/a/1' }], active: '/a/1' }, '/b': 'junk', '/c': { tabs: 3 } } })
+    expect(a.root).toBe('/a')
+    expect(Object.keys(a.tabsByRoot)).toEqual(['/a'])
+    expect(loadApp({ tabsByRoot: [1, 2] }).tabsByRoot).toEqual({})
   })
 })

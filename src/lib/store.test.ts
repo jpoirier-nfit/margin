@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const gone = vi.hoisted(() => new Set<string>())
+
 vi.mock('./api', () => ({
   api: {
+    stat: async (p: string) => {
+      if (gone.has(p)) throw new Error('missing')
+      return { size: 1 }
+    },
     canonicalize: async (p: string) => p,
     listDir: async () => [],
     watchRoot: async () => undefined,
@@ -22,6 +28,7 @@ type Store = typeof import('./store')
 let s: Store
 
 beforeEach(async () => {
+  gone.clear()
   storage.clear()
   vi.resetModules()
   s = await import('./store')
@@ -150,5 +157,128 @@ describe('files panes', () => {
     s.activatePane('tree')
     s.pruneTreePanes(['tree'])
     expect(s.getApp().panes).toEqual({})
+  })
+})
+
+describe('preview tabs', () => {
+  const paths = () => s.getApp().tabs.tabs.map((t) => t.path)
+
+  it('a single click replaces the preview tab and a double click keeps the file', async () => {
+    await s.setRoot('/a')
+    s.select('/a/one.md')
+    s.select('/a/two.md')
+    expect(paths()).toEqual(['/a/two.md'])
+    s.openFile('/a/two.md', true)
+    s.select('/a/three.md')
+    expect(paths()).toEqual(['/a/two.md', '/a/three.md'])
+    expect(s.getApp().selected).toBe('/a/three.md')
+  })
+
+  it('reopening a file with a tab activates it', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    s.select('/a/one.md')
+    expect(paths()).toEqual(['/a/one.md', '/a/two.md'])
+    expect(s.getApp().tabs.active).toBe('/a/one.md')
+  })
+
+  it('history navigation activates a tab that is open and opens one that is not', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    await s.navigateHistory(-1)
+    expect(s.getApp().tabs.active).toBe('/a/one.md')
+    expect(paths()).toEqual(['/a/one.md', '/a/two.md'])
+    s.closeFileTab('/a/two.md')
+    await s.navigateHistory(1)
+    expect(s.getApp().selected).toBe('/a/two.md')
+    expect(s.getApp().tabs.tabs.find((t) => t.path === '/a/two.md')?.permanent).toBe(false)
+  })
+
+  it('closing the active tab shows the previous one and records no history visit', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    const before = s.getApp().history
+    s.closeFileTab('/a/two.md')
+    expect(s.getApp().selected).toBe('/a/one.md')
+    expect(s.getApp().history).toBe(before)
+    s.closeFileTab('/a/one.md')
+    expect(s.getApp().selected).toBeNull()
+  })
+
+  it('pinning, editing and unsaved edits make a preview tab permanent', async () => {
+    await s.setRoot('/a')
+    s.select('/a/one.md')
+    s.pin('/a/one.md')
+    expect(s.getApp().tabs.tabs[0].permanent).toBe(true)
+    s.select('/a/two.md')
+    s.setNoteDirty('/a/two.md', true)
+    expect(s.getApp().tabs.tabs.map((t) => t.permanent)).toEqual([true, true])
+  })
+
+  it('close all and close others leave pinned tabs, dirty or not', async () => {
+    await s.setRoot('/a')
+    for (const f of ['one', 'two', 'three']) s.openFile(`/a/${f}.md`, true)
+    s.pin('/a/one.md')
+    s.closeOtherTabs('/a/three.md')
+    expect(paths()).toEqual(['/a/one.md', '/a/three.md'])
+    s.closeAllTabs()
+    expect(paths()).toEqual(['/a/one.md'])
+    expect(s.getApp().selected).toBe('/a/one.md')
+  })
+
+  it('never closes a dirty tab to make room and says so when it cannot', async () => {
+    await s.setRoot('/a')
+    for (let i = 0; i < 20; i++) {
+      s.openFile(`/a/f${i}.md`, true)
+      s.setNoteDirty(`/a/f${i}.md`, true)
+    }
+    s.openFile('/a/extra.md', true)
+    expect(paths()).toHaveLength(20)
+    expect(paths()).not.toContain('/a/extra.md')
+    expect(s.getApp().selected).toBe('/a/f19.md')
+    expect(s.getApp().tabNotice).not.toBeNull()
+  })
+
+  it('keeps each root its own tabs and restores them on relaunch', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.select('/a/two.md')
+    await s.setRoot('/b')
+    expect(paths()).toEqual([])
+    s.openFile('/b/x.md', true)
+    await s.setRoot('/a')
+    expect(paths()).toEqual(['/a/one.md', '/a/two.md'])
+    expect(s.getApp().selected).toBe('/a/two.md')
+
+    vi.resetModules()
+    const again = await import('./store')
+    expect(again.getApp().tabs.tabs).toEqual([
+      { path: '/a/one.md', permanent: true },
+      { path: '/a/two.md', permanent: false },
+    ])
+    expect(again.getApp().selected).toBe('/a/two.md')
+  })
+
+  it('drops a restored tab whose file is gone, without an error', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    vi.resetModules()
+    const again = await import('./store')
+    gone.add('/a/two.md')
+    await again.resumeRoot()
+    expect(again.getApp().tabs.tabs.map((t) => t.path)).toEqual(['/a/one.md'])
+    expect(again.getApp().selected).toBe('/a/one.md')
+    expect(again.getApp().error).toBeNull()
+  })
+
+  it('starts with no tabs when the saved ones are corrupt', async () => {
+    storage.set('margin.state.v1', JSON.stringify({ root: '/a', selected: '/a/one.md', tabsByRoot: { '/a': { tabs: 'oops' } } }))
+    vi.resetModules()
+    const again = await import('./store')
+    expect(again.getApp().tabs.tabs.map((t) => t.path)).toEqual(['/a/one.md'])
   })
 })

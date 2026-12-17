@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { expand, getApp, select } from './store'
+import { expand, getApp, openFile } from './store'
 import type { BridgeStatus } from './bridgeNotice'
 
 const DEBOUNCE_MS = 300
@@ -33,7 +33,7 @@ export function openFromBridge(path: string) {
       expand(dir)
     }
   }
-  select(path)
+  openFile(path, true)
 }
 
 /** Pushes UI state to the backend bridge and handles its open requests. Returns a cleanup. */

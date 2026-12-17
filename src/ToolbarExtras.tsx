@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
+import { closeActiveTab } from './lib/closeTab'
 import { canBack, canForward } from './lib/history'
 import { nthPin } from './lib/pins'
-import { getApp, navigateHistory, select, useApp } from './lib/store'
+import { getApp, navigateHistory, openFile, useApp } from './lib/store'
 import { nextSetting, setThemeSetting, useThemeSetting } from './lib/theme'
 
-/** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history. */
+/** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history; Cmd-W closes the open tab. */
 export function useGlobalShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -12,11 +13,14 @@ export function useGlobalShortcuts() {
       if (e.key === '[' || e.key === ']') {
         e.preventDefault()
         navigateHistory(e.key === '[' ? -1 : 1)
+      } else if (e.key === 'w') {
+        e.preventDefault()
+        closeActiveTab()
       } else if (/^[1-9]$/.test(e.key)) {
         const path = nthPin(getApp().pinned, Number(e.key))
         if (path) {
           e.preventDefault()
-          select(path)
+          openFile(path, true)
         }
       }
     }
@@ -48,6 +52,7 @@ const SHORTCUTS: [string, string][] = [
   ['Space', 'Quick look at the selected file (outside text fields)'],
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
+  ['Cmd-W', 'Close the open file tab (not while typing in a field)'],
   ['Cmd-[', 'Back to the previous file, folder or root'],
   ['Cmd-]', 'Forward to the next file, folder or root'],
   ['Cmd-S', 'Save the note being edited'],

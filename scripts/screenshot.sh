@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Renders docs/screenshot.png (or the path given) from the real UI and a fake project (src/screenshot/fake.ts).
-# SCENE=notes|search|diff|pins|light|create|reopen|tabs renders that state instead.
+# SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|repos|float|balance|maximize|minimums|dragover|dragover-light|ops
+# renders that state instead.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

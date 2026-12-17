@@ -91,13 +91,13 @@ function RefPicker({ role, value, info, reviewedSha, onChange }: {
   )
 }
 
-function FileRow({ f, selected, onOpen }: { f: ChangedFile; selected: boolean; onOpen: () => void }) {
+function FileRow({ f, selected, onOpen, onKeep }: { f: ChangedFile; selected: boolean; onOpen: () => void; onKeep: () => void }) {
   const st = STATUS[f.status]
   const cut = f.path.lastIndexOf('/')
   const dir = cut >= 0 ? f.path.slice(0, cut + 1) : ''
   const name = f.path.slice(cut + 1)
   return (
-    <div className={`change-row${selected ? ' selected' : ''}`} onClick={onOpen} title={f.old_path ? `${f.old_path} -> ${f.path}` : f.path}>
+    <div className={`change-row${selected ? ' selected' : ''}`} onClick={onOpen} onDoubleClick={onKeep} title={f.old_path ? `${f.old_path} -> ${f.path}` : f.path}>
       <span className={`st ${st.cls}`}>{st.letter}</span>
       <span className="change-path ellipsis">
         <span className="dim">{dir}</span>
@@ -117,11 +117,12 @@ function FileRow({ f, selected, onOpen }: { f: ChangedFile; selected: boolean; o
 const ROW_HEIGHT = 24
 
 /** Only the rows in view are in the DOM; the list can hold thousands of files. */
-function ChangeList({ files, repo, selected, onOpen }: {
+function ChangeList({ files, repo, selected, onOpen, onKeep }: {
   files: ChangedFile[]
   repo: string
   selected: string | null
   onOpen: (abs: string) => void
+  onKeep: (abs: string) => void
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ top: 0, height: 0 })
@@ -144,7 +145,7 @@ function ChangeList({ files, repo, selected, onOpen }: {
       <div style={{ height: start * ROW_HEIGHT }} />
       {files.slice(start, end).map((f) => {
         const abs = `${repo}/${f.path}`
-        return <FileRow key={f.path} f={f} selected={selected === abs} onOpen={() => onOpen(abs)} />
+        return <FileRow key={f.path} f={f} selected={selected === abs} onOpen={() => onOpen(abs)} onKeep={() => onKeep(abs)} />
       })}
       <div style={{ height: (files.length - end) * ROW_HEIGHT }} />
     </div>
@@ -197,7 +198,7 @@ export function ChangesPane() {
       ) : g.changes.files.length === 0 ? (
         <div className="empty">No changes between these two points.</div>
       ) : (
-        <ChangeList files={g.changes.files} repo={repo} selected={app.selected} onOpen={openDiff} />
+        <ChangeList files={g.changes.files} repo={repo} selected={app.selected} onOpen={openDiff} onKeep={(abs) => openDiff(abs, true)} />
       )}
     </div>
   )

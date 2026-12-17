@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   canonicalize: vi.fn(async (p: string) => p),
   listDir: vi.fn(async () => []),
   watchRoot: vi.fn(async () => {}),
+  stat: vi.fn(async () => ({})),
 }))
 vi.mock('./api', () => ({ api }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
@@ -28,6 +29,9 @@ function findRepo(path: string): string | null {
 const settle = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(async () => {
+  // Drop the last test's selection first, so setRoot does not restore it and start a status read for it.
+  store.select(null)
+  await settle()
   forgetRepoBoundaries()
   repoCache.clear()
   api.gitRepoRoot.mockReset().mockImplementation(async (p: string) => findRepo(p))

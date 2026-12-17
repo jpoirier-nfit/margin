@@ -8,6 +8,7 @@ import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
 import { startBridge } from './lib/bridge'
+import { bindCloseTabToMenu } from './lib/closeTab'
 import { QuickLook } from './QuickLook'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
@@ -69,6 +70,7 @@ export default function App() {
   }, [])
 
   useEffect(() => startBridge(subscribe), [])
+  useEffect(() => void bindCloseTabToMenu(), [])
 
   useEffect(() => {
     const el = dockEl.current

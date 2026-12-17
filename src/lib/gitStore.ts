@@ -8,7 +8,7 @@ import { touchesGitDirOf } from './gitPaths'
 import { loadGit, readJson, saveGit } from './persisted'
 import { isWatched } from './repoSelect'
 import { singleFlight } from './singleFlight'
-import { getApp, refreshGit, select, touchesRepo, useApp } from './store'
+import { getApp, openFile, refreshGit, touchesRepo, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
 
@@ -200,8 +200,8 @@ export function setViewMode(viewMode: ViewMode) {
 }
 
 /** Selects a file and opens it on its diff tab. */
-export function openDiff(absPath: string) {
-  select(absPath)
+export function openDiff(absPath: string, permanent = false) {
+  openFile(absPath, permanent)
   set({ viewMode: 'diff', viewPath: absPath })
 }
 

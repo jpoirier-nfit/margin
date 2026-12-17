@@ -5,6 +5,7 @@ import { api, type Entry, type TextFile } from '../lib/api'
 import { canHighlight, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
+import { useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { GitTabs } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
@@ -213,6 +214,7 @@ export function ViewerPane() {
   const path = app.selected
   const [meta, setMeta] = useState<Entry | null>(null)
   const [rev, setRev] = useState(0)
+  const scroll = useTabScroll(path)
   const editing = path !== null && app.editPath === path && app.root !== null
 
   useEffect(() => {
@@ -228,12 +230,14 @@ export function ViewerPane() {
     return (
       <div className="viewer">
         <PinBar />
+        <ViewerTabs />
         <div className="empty">Pick a file from the tree or the recent list.</div>
       </div>
     )
   return (
     <div className="viewer">
       <PinBar />
+      <ViewerTabs />
       <div className="viewer-head">
         <div className="viewer-title">
           <strong>{path.split('/').pop()}</strong>
@@ -249,7 +253,7 @@ export function ViewerPane() {
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
-      <div className="viewer-body">
+      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll}>
         {editing && app.root ? (
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />
         ) : (

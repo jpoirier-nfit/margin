@@ -4,7 +4,7 @@ import { addFilesPane } from '../lib/dock'
 import { api, type Entry } from '../lib/api'
 import { TREE_PANE } from '../lib/panes'
 import {
-  activatePane, expand, onFsChanged, openDir, paneView, select, setCreating, setEditPath, setRoot, useApp,
+  activatePane, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, useApp,
 } from '../lib/store'
 import type { PaneView } from '../lib/treePanes'
 
@@ -91,6 +91,7 @@ function Node({ entry, depth, view, onMenu }: { entry: Entry; depth: number; vie
         className={`tree-row${selected ? ' selected' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => (entry.is_dir ? openDir(entry.path) : select(entry.path))}
+        onDoubleClick={() => !entry.is_dir && openFile(entry.path, true)}
         onContextMenu={(e) => {
           if (!entry.is_dir) return
           e.preventDefault()
