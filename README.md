@@ -14,8 +14,8 @@ Code editors are built for *writing*. A lot of work now looks different: you ask
 step away, and come back to a pile of changes. You don't need a cursor. You need a clear view of what happened.
 
 **Margin is a calm place to look.** Point it at any folder and it shows you what's in there and, more
-importantly, what just changed. It never changes your code or any other file you're reviewing; the only files it writes are the notes you
-edit, so looking can't break anything.
+importantly, what just changed. It never edits your code or any other file you're reviewing; it writes only the notes you
+edit and the tidying you ask for, so looking can't break anything.
 
 ## What you get
 
@@ -51,6 +51,9 @@ Markdown only, and Margin saves as you go. It is deliberately not a code editor.
 **Pin the files you keep coming back to.**
 Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd-2 and so on. Go back and forward
 through what you've looked at, or press Space for a quick look at anything.
+
+**Tidy up as you go.**
+Drag files into folders, rename, copy or move them to the Trash, and take any of it back with Cmd-Z.
 
 **Works with Claude.**
 One click on *Connect Claude* gives Claude Code a way to see which file and note you have open, read any text

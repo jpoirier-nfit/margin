@@ -2,7 +2,7 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif; overflow: hidden; }
-.shell { display: flex; flex-direction: column; height: 100%; }
+.shell { position: relative; display: flex; flex-direction: column; height: 100%; }
 /* Stacking scale: dock < popups < modals < overlay. `.dock-layer` wraps dockview in its own stacking context,
    so its sashes (99), floating panes (999) and drop targets stay inside it, under everything the app draws on
    top. Popups inside a pane (context menus) render into <body> so they sit on this scale too. */
@@ -12,6 +12,8 @@ body { background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, B
 .toolbar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .rootbar { display: flex; gap: 6px; flex: 1; max-width: 760px; }
 .rootbar input { flex: 1; }
+.rootbar { min-width: 320px; }
+.rootbar input { min-width: 0; }
 .spacer { flex: 1; }
 input, select, button { background: #0f1217; color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; font: inherit; }
 input[type=checkbox] { vertical-align: middle; margin-right: 4px; }
@@ -321,3 +323,64 @@ label { color: var(--dim); white-space: nowrap; }
 .auth-input { width: 100%; box-sizing: border-box; font-family: ui-monospace, Menlo, monospace; }
 .auth-bad { color: var(--del); }
 .auth-actions { display: flex; justify-content: flex-end; }
+
+/* file operations in the tree */
+.tree:focus { outline: none; }
+.tree-row.cut .name, .tree-row.cut .caret { opacity: .5; }
+.tree-row.drop-target { background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: inset 0 0 0 1px var(--accent); border-radius: 4px; }
+.tree.drop-root { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
+.tree-head .tree-undo { margin-left: auto; display: flex; gap: 4px; }
+.tree-head .tree-undo button { padding: 0 7px; font-size: 15px; line-height: 20px; color: var(--fg); }
+.tree-head .tree-undo button:not(:disabled):hover { color: var(--fg); }
+.tree-head button:disabled { opacity: .4; cursor: default; }
+.tree-head button:disabled:hover { border-color: var(--line); }
+.tree-hint { padding: 4px 10px; font-size: 12px; color: var(--mod); border-top: 1px solid var(--line); }
+.rename { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.rename input { padding: 0 4px; height: 20px; border-color: var(--accent); }
+.rename .err { color: var(--del); font-size: 11px; line-height: 1.3; white-space: normal; }
+.tree-row:has(.rename .err) { height: auto; padding-bottom: 2px; }
+.drag-ghost { position: fixed; top: -100px; left: -100px; display: flex; align-items: center; gap: 8px; padding: 3px 10px; background: var(--ctx-bg); color: var(--fg); border: 1px solid var(--accent); border-radius: 5px; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; }
+.drag-count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.ctx { min-width: 200px; }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+.ctx button:disabled { color: var(--dim); opacity: .55; cursor: default; }
+.ctx button:disabled:hover { background: none; }
+
+.toast { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: var(--z-popup); display: flex; gap: 10px; align-items: center; max-width: min(640px, 90vw); padding: 7px 8px 7px 14px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.toast-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast-done, .toast-undone { border-left: 3px solid var(--accent); }
+.toast-error { border-left: 3px solid var(--mod); border-color: color-mix(in srgb, var(--mod) 60%, var(--line)); }
+.toast-error .toast-text { white-space: normal; }
+.toast button { padding: 2px 10px; }
+.toast .toast-x { border: 0; background: none; color: var(--dim); padding: 2px 6px; }
+.toast .toast-x:hover { color: var(--fg); }
+
+.modal-center { position: fixed; inset: 0; z-index: var(--z-modal); display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); }
+.conflict { width: 440px; max-width: 90vw; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px 14px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 16px 48px rgba(0,0,0,.5); }
+.conflict-title { font-weight: 600; font-size: 14px; word-break: break-word; }
+.conflict-help { font-size: 12px; }
+.conflict-all { display: flex; align-items: center; color: var(--fg); white-space: normal; cursor: pointer; }
+.conflict-actions { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.conflict-actions .link { border: 0; background: none; color: var(--dim); padding-left: 0; }
+.conflict-actions .link:hover { color: var(--fg); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary:hover { filter: brightness(1.08); }
+
+.menu-list.settings { left: auto; right: 0; width: 380px; max-width: 90vw; padding: 6px 12px 10px; }
+.settings section + section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+.settings-title { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); margin: 4px 0 6px; }
+.settings-row { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; color: var(--fg); white-space: normal; cursor: pointer; }
+.settings-row input[type=checkbox] { margin-top: 3px; }
+.settings-row.master { font-weight: 600; }
+.settings-row.master .settings-help { font-weight: 400; }
+.settings-row label { color: var(--fg); }
+.settings-row select { padding: 1px 6px; margin-left: 4px; }
+.settings-group { padding-left: 20px; }
+.settings-group.off .settings-row { opacity: .45; cursor: default; }
+.settings-help { display: block; font-size: 11px; }
+.settings-note { margin-top: 6px; }
+.menu-list .settings-link { display: inline-flex; width: auto; padding: 2px 0; color: var(--accent); }
+.menu-list .settings-link:hover { background: none; text-decoration: underline; }
+[data-theme="light"] .toast, [data-theme="light"] .conflict { box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+[data-theme="light"] .modal-backdrop, [data-theme="light"] .modal-center { background: rgba(20,24,32,.25); }
+[data-theme="light"] button.primary { background: var(--accent); color: #fff; }

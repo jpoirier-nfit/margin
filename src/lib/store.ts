@@ -11,6 +11,7 @@ import {
   type RepoScanResult,
 } from './repoSelect'
 import { singleFlight } from './singleFlight'
+import { remapPath } from './treeSelection'
 import {
   blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane, type PaneView, type PaneViews,
 } from './treePanes'
@@ -50,8 +51,8 @@ export interface AppState {
   tabNotice: string | null
   /** The note open in the editor, if any. */
   editPath: string | null
-  /** A folder where the tree is asking for the name of a new note or folder. */
-  creating: { parent: string; kind: 'note' | 'folder' } | null
+  /** A folder where the tree is asking for the name of a new note, folder or (any type) file. */
+  creating: { parent: string; kind: 'note' | 'folder' | 'file' } | null
   /** Pinned files of the current root. */
   pinned: string[]
   /** Pinned files of every root, persisted. */
@@ -449,6 +450,26 @@ export function removeTreePane(id: string) {
 export function pruneTreePanes(open: readonly string[]) {
   const stale = Object.keys(state.panes).filter((id) => !open.includes(id) && id !== TREE_PANE)
   if (stale.length) set({ panes: stale.reduce(withoutPane, state.panes) })
+}
+
+/** Points the selection, tabs, pins, open folders and the note being edited at where a move or rename
+ *  put them (`pairs` of from and to); a path inside a moved folder moves with it. */
+export function followMoves(pairs: [string, string][]) {
+  if (pairs.length === 0) return
+  const at = (p: string) => remapPath(p, pairs)
+  const opt = (p: string | null) => (p === null ? null : at(p))
+  const tabs = { ...state.tabs, tabs: state.tabs.tabs.map((t) => ({ ...t, path: at(t.path) })), active: opt(state.tabs.active), recent: state.tabs.recent.map(at) }
+  const pinned = state.pinned.map(at)
+  set({
+    tabs,
+    selected: tabs.active ?? opt(state.selected),
+    cursor: opt(state.cursor),
+    expanded: state.expanded.map(at),
+    editPath: opt(state.editPath),
+    dirtyNotes: state.dirtyNotes.map(at),
+    pinned,
+    pinsByRoot: state.root ? { ...state.pinsByRoot, [state.root]: pinned } : state.pinsByRoot,
+  })
 }
 
 export function onFsChanged(paths: string[]) {

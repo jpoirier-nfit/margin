@@ -1,5 +1,5 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core'
-import type { Conflict, FileAction, OpRecord } from './fileOps'
+import { runBatch, type Conflict, type FileAction, type OpRecord } from './fileOps'
 import type { FileOpsSettings } from './settings'
 import type { GitAuthWire, RouteId } from './gitAuthModel'
 
@@ -124,7 +124,7 @@ export const api = {
     invoke<OpRecord>('file_ops_trash_for_undo', { root, paths, flags }),
 }
 
-/** Runs one file action; `UndoStack` takes `(a) => runFileAction(root, a, flags)`. */
+/** Runs one file action; `UndoStack` takes `(a, root) => runFileAction(root, a, flags)`. */
 export function runFileAction(root: string, a: FileAction, flags: FileOpsSettings): Promise<OpRecord> {
   switch (a.op) {
     case 'move': return api.fileMove(root, a.sources, a.destDir, a.conflict, flags)
@@ -137,6 +137,7 @@ export function runFileAction(root: string, a: FileAction, flags: FileOpsSetting
     case 'restore': return api.fileRestore(root, a.trashed, a.original, null, flags)
     case 'moveExact': return api.fileMoveExact(root, a.from, a.to, flags)
     case 'trashForUndo': return api.fileTrashForUndo(root, a.paths, flags)
+    case 'batch': return runBatch((x) => runFileAction(root, x, flags), a.actions)
   }
 }
 
