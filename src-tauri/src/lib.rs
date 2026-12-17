@@ -171,9 +171,7 @@ struct RouteTest {
 #[tauri::command]
 async fn git_auth_test(root: String, route: git_auth::Route, config: git_auth::AuthConfig) -> Result<RouteTest, String> {
     blocking(move || {
-        let git = git_ops::Git::new(&root);
-        let url = git_ops::remote_in_use(&git).map(|(_, u)| u).ok_or("This repository has no remote.")?;
-        let target = git_auth::parse_remote(&url).ok_or("Margin does not sign in to this kind of remote URL.")?;
+        let target = git_auth::sign_in_target(&git_ops::Git::new(&root), &config)?;
         let (ok, detail) = git_auth::test_route(route, &config, &target, &git_auth::SystemHost);
         Ok(RouteTest { ok, detail })
     })

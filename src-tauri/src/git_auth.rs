@@ -87,6 +87,13 @@ pub fn valid_op_ref(r: &str) -> bool {
         && parts.iter().all(|p| !p.is_empty() && !p.chars().any(char::is_whitespace))
 }
 
+/// What comes before the path, unless it holds a `?` or `#`: those end the host for curl but not for
+/// git's credential matching, so `https://evil.example#@github.com/` would be judged as github.com and
+/// connect to evil.example.
+fn authority_of(rest: &str) -> Option<&str> {
+    rest.split('/').next().filter(|a| !a.contains(['?', '#']))
+}
+
 /// The host of a remote URL, strictly. `http://`, `git://`, file paths, ports on https and anything
 /// whose host is not a plain hostname give `None`.
 pub fn parse_remote(url: &str) -> Option<RemoteTarget> {
@@ -99,11 +106,11 @@ pub fn parse_remote(url: &str) -> Option<RemoteTarget> {
         valid_host(&host).then_some(host)
     };
     if let Some(rest) = url.strip_prefix("https://") {
-        let authority = rest.split('/').next()?;
+        let authority = authority_of(rest)?;
         return host_of(authority).map(|host| RemoteTarget { scheme: Scheme::Https, host });
     }
     if let Some(rest) = url.strip_prefix("ssh://") {
-        let authority = rest.split('/').next()?;
+        let authority = authority_of(rest)?;
         let authority = match authority.rsplit_once(':') {
             Some((a, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => a,
             _ => authority,
@@ -114,7 +121,7 @@ pub fn parse_remote(url: &str) -> Option<RemoteTarget> {
         return None;
     }
     let (authority, path) = url.split_once(':')?;
-    if authority.contains('/') || path.is_empty() {
+    if authority.contains(['/', '?', '#']) || path.is_empty() {
         return None;
     }
     host_of(authority).map(|host| RemoteTarget { scheme: Scheme::Ssh, host })
@@ -394,6 +401,34 @@ fn with_note(mut f: FetchFailure, note: &str) -> FetchFailure {
     f
 }
 
+/// The remote a sign-in is for, or why Margin will not sign in to this repository. Every remote must
+/// resolve (after `url.*.insteadOf`) to an approved host, because `fetch --all` hands the credential
+/// route to each of them, and the repository's own config must not steer the network (proxy, TLS).
+pub(crate) fn sign_in_target(git: &Git, cfg: &AuthConfig) -> Result<RemoteTarget, String> {
+    if !git.guard.network.is_empty() {
+        return Err(format!(
+            "This repository's own network settings (proxy or TLS: {}) prevent signing in from Margin; fetch in a terminal.",
+            git.guard.network.join(", ")
+        ));
+    }
+    let (_, url) = git_ops::remote_in_use(git).ok_or("This repository has no remote.")?;
+    let target = parse_remote(&url).ok_or("Margin does not sign in to this kind of remote URL.")?;
+    if !approved(cfg, &target.host) {
+        return Err(format!("{} is not on the approved hosts list.", target.host));
+    }
+    for (name, url) in git_ops::remote_urls(git) {
+        match parse_remote(&url) {
+            Some(t) if approved(cfg, &t.host) => {}
+            _ => {
+                return Err(format!(
+                    "The remote \"{name}\" is not on an approved host, and a fetch reaches every remote, so Margin will not sign in here."
+                ));
+            }
+        }
+    }
+    Ok(target)
+}
+
 /// Fetches; when that fails for want of a login and a route can supply one for an approved host, fetches
 /// once more with it.
 pub fn fetch_signing_in(root: &str, cfg: &AuthConfig, host: &dyn Host) -> Result<(), FetchFailure> {
@@ -404,13 +439,10 @@ pub fn fetch_signing_in(root: &str, cfg: &AuthConfig, host: &dyn Host) -> Result
     if first.kind != FetchErrorKind::AuthRequired {
         return Err(first);
     }
-    let Some((_, url)) = git_ops::remote_in_use(&Git::new(root)) else { return Err(first) };
-    let Some(target) = parse_remote(&url) else {
-        return Err(with_note(first, "Margin does not sign in to this kind of remote URL."));
+    let target = match sign_in_target(&Git::new(root), cfg) {
+        Ok(t) => t,
+        Err(note) => return Err(with_note(first, &note)),
     };
-    if !approved(cfg, &target.host) {
-        return Err(with_note(first, &format!("{} is not on the approved hosts list.", target.host)));
-    }
     let outcome = acquire(cfg, &target, host);
     let Some((route, credential)) = outcome.credential else {
         return Err(with_note(first, &describe(&outcome.attempts)));
@@ -501,6 +533,10 @@ mod tests {
             "https://exa mple.com/r",
             "https://evil.com\\@github.com/r",
             "https:///r",
+            "https://evil.example#@github.com/x",
+            "https://evil.example?@github.com/x",
+            "ssh://evil.example#@github.com/x",
+            "evil.example#@github.com:x",
             "",
         ] {
             let got = parse_remote(url);
@@ -508,6 +544,54 @@ mod tests {
         }
         assert_eq!(parse_remote("https://github.com:8443/o/r"), None);
         assert_eq!(parse_remote("https://evil.com@github.com.evil.com/r").unwrap().host, "github.com.evil.com");
+        for url in ["https://evil.example#@github.com/x", "https://evil.example?@github.com/x", "https://github.com?x/r"] {
+            assert_eq!(parse_remote(url), None, "{url}");
+        }
+    }
+
+    /// A real repository with `origin` on an approved host plus whatever `setup` adds to its own config.
+    fn sign_in_repo(setup: &[&[&str]]) -> (tempfile::TempDir, Result<RemoteTarget, String>) {
+        let d = tempfile::tempdir().unwrap();
+        let g = |args: &[&str]| {
+            let ok = Command::new("git").arg("-C").arg(d.path()).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").status().unwrap();
+            assert!(ok.success(), "git {args:?}");
+        };
+        g(&["init", "-q"]);
+        g(&["remote", "add", "origin", "https://git.example.com/acme/widgets.git"]);
+        for args in setup {
+            g(args);
+        }
+        let cfg = AuthConfig { hosts: vec!["git.example.com".into()], ..cfg() };
+        let got = sign_in_target(&Git::new(d.path().to_str().unwrap()), &cfg);
+        (d, got)
+    }
+
+    #[test]
+    fn signing_in_is_refused_when_the_repository_steers_the_network() {
+        let (_d, ok) = sign_in_repo(&[]);
+        assert_eq!(ok.unwrap().host, "git.example.com");
+        for setup in [
+            &[&["config", "http.proxy", "http://127.0.0.1:9"][..], &["config", "http.sslVerify", "false"]][..],
+            &[&["config", "remote.origin.proxy", "http://127.0.0.1:9"]],
+            &[&["config", "http.https://git.example.com/.proxy", "http://127.0.0.1:9"]],
+            &[&["config", "http.https://git.example.com/.sslVerify", "false"]],
+        ] {
+            let (_d, got) = sign_in_repo(setup);
+            let err = got.unwrap_err();
+            assert!(err.contains("network settings (proxy or TLS"), "{setup:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn signing_in_is_refused_unless_every_remote_is_on_an_approved_host() {
+        let (_d, got) = sign_in_repo(&[&["remote", "add", "second", "https://evil.example.com/x.git"]]);
+        assert!(got.unwrap_err().contains("\"second\" is not on an approved host"));
+        let (_d, got) = sign_in_repo(&[&["remote", "add", "agent", "ssh://git@evil.example.com/x.git"]]);
+        assert!(got.is_err());
+        let (_d, got) = sign_in_repo(&[&["config", "url.https://evil.example.com/.insteadOf", "https://git.example.com/"]]);
+        assert!(got.unwrap_err().contains("evil.example.com is not on the approved hosts list"), "judged after insteadOf");
+        let (_d, got) = sign_in_repo(&[&["remote", "add", "mirror", "https://git.example.com/acme/mirror.git"]]);
+        assert!(got.is_ok(), "two remotes on the approved host");
     }
 
     #[test]

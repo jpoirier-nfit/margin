@@ -37,9 +37,25 @@ pub(crate) struct RepoGuard {
     pub overrides: Vec<String>,
     /// `core.sshCommand` from the user's own (global or system) config.
     pub user_ssh_command: Option<String>,
+    /// Repository keys that name a program no override can blank. A fetch is refused while any is set;
+    /// the read-only queries still run, because none of these keys is read by them.
+    pub refused: Vec<String>,
+    /// Repository keys that change how git reaches a remote (any `http.*` key, a remote's proxy). Signing
+    /// in is refused while any is set, so a token never travels through a route the repository picked.
+    pub network: Vec<String>,
 }
 
-/// Parses `git config --show-scope -z --list`.
+/// The last part of a key that names a program to run.
+const PROGRAM_SUFFIXES: [&str; 10] =
+    ["command", "cmd", "program", "helper", "askpass", "uploadpack", "receivepack", "vcs", "hookspath", "fsmonitor"];
+
+/// Sections whose programs only run for commands Margin never starts (commit signing, merges, tools,
+/// mail, browsers, aliases, pagers on a terminal).
+const IDLE_SECTIONS: [&str; 12] =
+    ["gpg", "merge", "mergetool", "difftool", "sequence", "gui", "guitool", "sendemail", "browser", "man", "alias", "pager"];
+
+/// Parses `git config --show-scope -z --list`. Repository-scope keys pass untouched unless they can name a
+/// program or steer the network: those are blanked by an override, or listed in `refused` or `network`.
 pub(crate) fn repo_guard(raw: &str) -> RepoGuard {
     let mut entries: Vec<(bool, &str, &str)> = Vec::new();
     let mut tokens = raw.split('\0');
@@ -48,35 +64,58 @@ pub(crate) fn repo_guard(raw: &str) -> RepoGuard {
         entries.push((matches!(scope, "local" | "worktree"), key, value));
     }
     let mut guard = RepoGuard::default();
-    let mut push = |s: String| {
-        if !guard.overrides.contains(&s) {
-            guard.overrides.push(s);
+    let add = |list: &mut Vec<String>, s: String| {
+        if !list.contains(&s) {
+            list.push(s);
         }
     };
     for &(local, key, _) in &entries {
         let Some((section_sub, var)) = key.rsplit_once('.') else { continue };
         let var = var.to_ascii_lowercase();
         let section = section_sub.split('.').next().unwrap_or("").to_ascii_lowercase();
+        let sub = section_sub.split_once('.').map(|(_, s)| s);
         if !local {
             continue;
         }
         match (section.as_str(), var.as_str()) {
-            ("filter", "clean" | "smudge" | "process") if section_sub.contains('.') => {
-                push(format!("{key}="));
-                push(format!("{section_sub}.required=false"));
+            ("filter", "clean" | "smudge" | "process") if sub.is_some() => {
+                add(&mut guard.overrides, format!("{key}="));
+                add(&mut guard.overrides, format!("{section_sub}.required=false"));
             }
-            ("diff", "textconv" | "command") if section_sub.contains('.') => push(format!("{key}=")),
+            ("diff", "textconv" | "command") if sub.is_some() => add(&mut guard.overrides, format!("{key}=")),
             ("credential", "helper") => {
                 // An empty value resets the helper list; the user's own helpers are added back.
-                push(format!("{key}="));
+                add(&mut guard.overrides, format!("{key}="));
                 for &(l, k, v) in &entries {
                     if !l && k == key {
-                        push(format!("{key}={v}"));
+                        add(&mut guard.overrides, format!("{key}={v}"));
                     }
                 }
             }
-            ("core", "gitproxy") => push("protocol.git.allow=never".to_string()),
-            ("core", "askpass") => push("core.askPass=".to_string()),
+            ("core", "gitproxy") => add(&mut guard.overrides, "protocol.git.allow=never".to_string()),
+            ("core", "askpass") => add(&mut guard.overrides, "core.askPass=".to_string()),
+            ("core", "pager") => add(&mut guard.overrides, "core.pager=cat".to_string()),
+            // Runs once per alternate object store during a fetch; `true` lists no refs.
+            ("core", "alternaterefscommand") => add(&mut guard.overrides, "core.alternateRefsCommand=true".to_string()),
+            // `fetch` sets GIT_SSH_COMMAND, which wins; SAFE_CONFIG covers fsmonitor and the hooks folder.
+            ("core", "sshcommand" | "fsmonitor" | "hookspath") => {}
+            ("hook", _) if sub.is_some() => {
+                // An empty event resets the list, so the hook fires on nothing; `enabled` where git knows it.
+                add(&mut guard.overrides, format!("{section_sub}.event="));
+                add(&mut guard.overrides, format!("{section_sub}.enabled=false"));
+                add(&mut guard.overrides, format!("{section_sub}.command="));
+            }
+            // git keeps the first `uploadpack` it reads, so a `-c` cannot replace the repository's, and
+            // `fetch --all` does not pass `--upload-pack` to the fetch it starts for each remote.
+            ("remote", "uploadpack") if sub.is_some() => add(&mut guard.refused, key.to_string()),
+            // Only a push runs it.
+            ("remote", "receivepack") if sub.is_some() => {}
+            ("remote", "proxy" | "proxyauthmethod") if sub.is_some() => add(&mut guard.network, key.to_string()),
+            ("http", _) => add(&mut guard.network, key.to_string()),
+            ("remote", "vcs") => add(&mut guard.refused, key.to_string()),
+            (s, v) if !IDLE_SECTIONS.contains(&s) && PROGRAM_SUFFIXES.iter().any(|p| v.ends_with(p)) => {
+                add(&mut guard.refused, key.to_string())
+            }
             _ => {}
         }
     }
@@ -103,7 +142,7 @@ pub(crate) fn tool_path() -> String {
 /// Runs git in one root so that nothing named by the repository's config is executed.
 pub(crate) struct Git {
     root: String,
-    guard: RepoGuard,
+    pub(crate) guard: RepoGuard,
 }
 
 impl Git {
@@ -558,6 +597,9 @@ pub fn fetch(root: &str) -> Result<(), FetchFailure> {
 /// `fetch` with extra `-c` settings and environment for this one process (see `git_auth`).
 pub(crate) fn fetch_with(root: &str, extras: &FetchExtras) -> Result<(), FetchFailure> {
     let git = Git::new(root);
+    if !git.guard.refused.is_empty() {
+        return Err(refused_fetch(&git.guard.refused));
+    }
     let mut cmd = git.command();
     for kv in &extras.config {
         cmd.arg("-c").arg(kv);
@@ -606,6 +648,28 @@ pub(crate) fn fetch_with(root: &str, extras: &FetchExtras) -> Result<(), FetchFa
     } else {
         Err(classify(&err, remote_in_use(&git).as_ref().map(|(n, u)| (n.as_str(), u.as_str())), false))
     }
+}
+
+/// The failure shown when the repository's config names a program Margin cannot blank.
+fn refused_fetch(keys: &[String]) -> FetchFailure {
+    FetchFailure {
+        kind: crate::fetch_error::FetchErrorKind::Other,
+        message: "Can't sync: this repository's own settings name a program, and Margin does not run those.".into(),
+        hint: "If you trust this repository, run `git fetch` in a terminal.".into(),
+        raw: format!("Repository settings that stopped the fetch: {}", keys.join(", ")),
+    }
+}
+
+/// Every remote's name and URLs as git will use them (`url.*.insteadOf` applied).
+pub(crate) fn remote_urls(git: &Git) -> Vec<(String, String)> {
+    let names = git.run(&["remote"]).unwrap_or_default();
+    names
+        .lines()
+        .flat_map(|name| {
+            let urls = git.run(&["remote", "get-url", "--all", name]).unwrap_or_default();
+            urls.lines().map(|u| (name.to_string(), u.trim().to_string())).collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 fn unclassified(raw: String) -> FetchFailure {
@@ -1202,6 +1266,35 @@ mod tests {
         assert_eq!(repo_guard(""), RepoGuard::default());
     }
 
+    #[test]
+    fn repo_guard_neutralizes_hooks_and_lists_what_it_cannot_blank() {
+        let raw = [
+            "global", "remote.mine.uploadpack\n/usr/local/bin/git-upload-pack",
+            "local", "remote.a.b.uploadpack\n/x/pwn",
+            "local", "remote.a.b.receivepack\n/x/pwn",
+            "local", "hook.evil.command\n/x/pwn",
+            "local", "core.alternaterefscommand\n/x/pwn",
+            "local", "remote.v.vcs\n../evil",
+            "local", "http.proxy\nhttp://127.0.0.1:9",
+            "local", "http.https://h.example/.sslverify\nfalse",
+            "local", "remote.origin.proxy\nhttp://127.0.0.1:9",
+            "local", "future.somecommand\n/x/pwn",
+            "local", "gpg.program\ngpg2",
+            "local", "pull.rebase\ntrue",
+        ]
+        .join("\0");
+        let g = repo_guard(&raw);
+        for o in [
+            "hook.evil.event=",
+            "hook.evil.enabled=false",
+            "core.alternateRefsCommand=true",
+        ] {
+            assert!(g.overrides.iter().any(|x| x == o), "missing {o}: {:?}", g.overrides);
+        }
+        assert_eq!(g.refused, ["remote.a.b.uploadpack", "remote.v.vcs", "future.somecommand"]);
+        assert_eq!(g.network, ["http.proxy", "http.https://h.example/.sslverify", "remote.origin.proxy"]);
+    }
+
     /// A folder whose `.git/config` names programs for every hook git offers a repository.
     /// Opening it, reading status, comparing, diffing and fetching must run none of them.
     #[test]
@@ -1245,7 +1338,8 @@ mod tests {
         file_diff(root, &i.head_sha, None, "a.txt", None).unwrap();
         file_diff(root, &i.head_sha, None, "u.txt", None).unwrap();
         current_branch(root).unwrap();
-        fetch(root).unwrap();
+        let refused = fetch(root).unwrap_err();
+        assert!(refused.raw.contains("remote.origin.uploadpack"), "{refused:?}");
 
         let ran: Vec<_> = fs::read_dir(marks.path())
             .unwrap()
@@ -1253,6 +1347,104 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| !n.ends_with(".sh"))
             .collect();
+        assert!(ran.is_empty(), "the repository ran: {ran:?}");
+    }
+
+    /// Every way a repository's own config can name a program, one fresh repository each. Opening it,
+    /// reading status, comparing, diffing and fetching (which may be refused) must run none of them.
+    #[test]
+    fn no_repository_config_vector_runs_a_program() {
+        let marks = tempdir().unwrap();
+        let mark = |name: &str| marks.path().join(name).to_string_lossy().into_owned();
+        let script = |name: &str, body: &str| {
+            let p = marks.path().join(format!("{name}.sh"));
+            fs::write(&p, format!("#!/bin/sh\ntouch '{}'\n{body}\n", mark(name))).unwrap();
+            fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let bare = || {
+            let r = tempdir().unwrap();
+            g(r.path(), &["init", "-q", "--bare", "-b", "main"]);
+            r
+        };
+        let upstream = repo();
+        commit(upstream.path(), "up.txt", "up\n");
+        let push_to = |r: &TempDir| g(upstream.path(), &["push", "-q", r.path().to_str().unwrap(), "main"]);
+
+        type Setup<'a> = Box<dyn Fn(&Path, &str) + 'a>;
+        let vectors: Vec<(&str, Setup)> = vec![
+            ("fsmonitor", Box::new(|d, s| { g(d, &["config", "core.fsmonitor", s]); })),
+            ("textconv", Box::new(|d, s| { g(d, &["config", "diff.evil.textconv", s]); })),
+            ("clean", Box::new(|d, s| { g(d, &["config", "filter.evil.clean", s]); })),
+            ("uploadpack-first", Box::new(|d, s| { g(d, &["config", "remote.origin.uploadpack", &format!("{s}; git-upload-pack")]); })),
+            ("uploadpack-second", Box::new(|d, s| {
+                let second = bare();
+                push_to(&second);
+                g(d, &["remote", "add", "second", second.path().to_str().unwrap()]);
+                g(d, &["config", "remote.second.uploadpack", &format!("{s}; git-upload-pack")]);
+                std::mem::forget(second);
+            })),
+            ("receivepack", Box::new(|d, s| { g(d, &["config", "remote.origin.receivepack", s]); })),
+            ("alternaterefs", Box::new(|d, s| {
+                let alt = repo();
+                commit(alt.path(), "alt.txt", "alt\n");
+                fs::write(d.join(".git/objects/info/alternates"), format!("{}\n", alt.path().join(".git/objects").display())).unwrap();
+                g(d, &["config", "core.alternateRefsCommand", s]);
+                std::mem::forget(alt);
+            })),
+            ("hook-config", Box::new(|d, s| {
+                g(d, &["config", "hook.evil.command", s]);
+                g(d, &["config", "hook.evil.event", "reference-transaction"]);
+            })),
+            ("remote-vcs", Box::new(|d, s| {
+                fs::create_dir_all(d.join("git-remote-..")).unwrap();
+                fs::copy(s, d.join("git-remote-../evil")).unwrap();
+                g(d, &["config", "remote.v.url", "x"]);
+                g(d, &["config", "remote.v.vcs", "../evil"]);
+            })),
+            ("credential", Box::new(|d, s| { g(d, &["config", "credential.helper", s]); })),
+            ("askpass", Box::new(|d, s| { g(d, &["config", "core.askPass", s]); })),
+            ("sshcommand", Box::new(|d, s| {
+                g(d, &["remote", "add", "viassh", "ssh://git@127.0.0.1:1/x.git"]);
+                g(d, &["config", "core.sshCommand", s]);
+            })),
+            ("pager", Box::new(|d, s| { g(d, &["config", "core.pager", s]); })),
+            ("includeif", Box::new(|d, s| {
+                let inc = d.parent().unwrap().join(format!("{}.inc", d.file_name().unwrap().to_string_lossy()));
+                fs::write(&inc, format!("[remote \"origin\"]\n\tuploadpack = \"{s}; git-upload-pack\"\n[core]\n\talternateRefsCommand = {s}\n")).unwrap();
+                g(d, &["config", &format!("includeIf.gitdir:{}/.path", d.display()), inc.to_str().unwrap()]);
+            })),
+            ("insteadof-ext", Box::new(|d, s| {
+                g(d, &["remote", "add", "rewritten", "https://rewrite.invalid/x.git"]);
+                g(d, &["config", &format!("url.ext::{s}.insteadOf"), "https://rewrite.invalid/"]);
+            })),
+            ("submodule-update", Box::new(|d, s| { g(d, &["config", "submodule.sub.update", &format!("!{s}")]); })),
+        ];
+
+        let mut ran = Vec::new();
+        for (name, setup) in &vectors {
+            let d = repo();
+            commit(d.path(), ".gitattributes", "*.txt diff=evil filter=evil\n");
+            commit(d.path(), "a.txt", "one\n");
+            fs::write(d.path().join("a.txt"), "two\n").unwrap();
+            fs::write(d.path().join("u.txt"), "new\n").unwrap();
+            let origin = bare();
+            push_to(&origin);
+            g(d.path(), &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+            setup(d.path(), &script(name, ""));
+
+            let root = s(&d);
+            crate::fs_ops::git_status(root);
+            let i = info(root);
+            let _ = compare(root, "HEAD", None, true, &Matcher::none());
+            let _ = file_diff(root, &i.head_sha, None, "a.txt", None);
+            let _ = file_diff(root, &i.head_sha, None, "u.txt", None);
+            let _ = current_branch(root);
+            let _ = fetch(root);
+            if Path::new(&mark(name)).exists() {
+                ran.push(*name);
+            }
+        }
         assert!(ran.is_empty(), "the repository ran: {ran:?}");
     }
 
