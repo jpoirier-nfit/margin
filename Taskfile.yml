@@ -17,11 +17,20 @@ tasks:
       - npm run typecheck
       - cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
+  test:scripts:
+    desc: Tests for the release scripts (temporary git repositories only)
+    cmds: [bash scripts/test-release-lib.sh]
+
   check:
     desc: Everything a change must pass before it ships
     cmds:
       - task: lint
       - task: test
+      - task: test:scripts
+
+  bump-version:
+    desc: Set the version in every version file (task bump-version -- X.Y.Z); commit it with a PR
+    cmds: ['bash scripts/bump-version.sh {{.CLI_ARGS}}']
 
   build:
     desc: Release build of Margin.app

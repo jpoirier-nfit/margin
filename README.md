@@ -88,7 +88,8 @@ and paste again.
 ---
 
 <sub>Built with Tauri, React and Rust. Curious how it works or want to help? See
-[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: release steps are under
-Releasing in CLAUDE.md.</sub>
+[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: merge to main, bump the versions
+with a PR (`task bump-version -- X.Y.Z`), then run Cut release in the Actions tab; review the draft and publish
+it. Details are under Releasing in CLAUDE.md.</sub>
 
 License: MIT. If you use or redistribute it, keep the copyright notice.
