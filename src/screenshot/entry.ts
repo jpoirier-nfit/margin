@@ -110,13 +110,16 @@ void import('../main').then(async () => {
     }, 800)
     return
   }
-  if (scene === 'git' || scene === 'repos') {
+  if (scene === 'git' || scene === 'repos' || scene === 'fetcherror') {
     // The Git tab shares a group with Recent; bring it forward.
     setTimeout(() => {
       const tab = [...document.querySelectorAll<HTMLElement>('.dv-tab *, .dv-tab')]
         .find((t) => t.children.length === 0 && t.textContent?.trim() === 'Git')
       for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
         tab?.dispatchEvent(new MouseEvent(type, { bubbles: true }))
+      }
+      if (scene === 'fetcherror') {
+        setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Update from remote')?.click(), 600)
       }
     }, 800)
   }

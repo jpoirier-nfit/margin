@@ -3,6 +3,7 @@
 //! Every git process Margin starts goes through [`Git`], because an opened folder can carry a
 //! hostile `.git/config` and Margin runs git on it without being asked.
 
+use crate::fetch_error::{classify, FetchFailure};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -517,7 +518,7 @@ pub fn file_diff(
 
 /// `git fetch --all --prune`: updates remote-tracking refs only; the working tree and branches are untouched.
 /// The repository cannot pick the upload-pack program or the ssh command, and no gc runs afterwards.
-pub fn fetch(root: &str) -> Result<(), String> {
+pub fn fetch(root: &str) -> Result<(), FetchFailure> {
     let git = Git::new(root);
     let mut cmd = git.command();
     cmd.args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]).args([
@@ -536,8 +537,8 @@ pub fn fetch(root: &str) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("git fetch: {e}"))?;
-    let mut stderr = child.stderr.take().ok_or("git fetch: no stderr")?;
+        .map_err(|e| unclassified(format!("git fetch: {e}")))?;
+    let mut stderr = child.stderr.take().ok_or_else(|| unclassified("git fetch: no stderr".into()))?;
     let reader = std::thread::spawn(move || {
         let mut s = String::new();
         let _ = stderr.read_to_string(&mut s);
@@ -546,12 +547,12 @@ pub fn fetch(root: &str) -> Result<(), String> {
 
     let started = Instant::now();
     let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| format!("git fetch: {e}"))? {
+        if let Some(status) = child.try_wait().map_err(|e| unclassified(format!("git fetch: {e}")))? {
             break status;
         }
         if started.elapsed() > FETCH_TIMEOUT {
             stop(&mut child);
-            return Err(format!("fetch timed out after {}s", FETCH_TIMEOUT.as_secs()));
+            return Err(classify(&format!("fetch timed out after {}s", FETCH_TIMEOUT.as_secs()), None, true));
         }
         std::thread::sleep(Duration::from_millis(100));
     };
@@ -559,8 +560,20 @@ pub fn fetch(root: &str) -> Result<(), String> {
     if status.success() {
         Ok(())
     } else {
-        Err(err.trim().lines().last().unwrap_or("git fetch failed").to_string())
+        Err(classify(&err, remote_in_use(&git).as_ref().map(|(n, u)| (n.as_str(), u.as_str())), false))
     }
+}
+
+fn unclassified(raw: String) -> FetchFailure {
+    classify(&raw, None, false)
+}
+
+/// The name and URL of `origin`, or of the first remote when there is no `origin`.
+fn remote_in_use(git: &Git) -> Option<(String, String)> {
+    let names = git.run(&["remote"]).ok()?;
+    let name = names.lines().find(|n| *n == "origin").or_else(|| names.lines().next())?.to_string();
+    let url = git.run(&["remote", "get-url", &name]).ok()?.trim().to_string();
+    Some((name, url))
 }
 
 /// SIGTERM first so git removes its lock files, SIGKILL if it is still running after a grace period.
@@ -971,6 +984,15 @@ mod tests {
         let d = repo();
         g(d.path(), &["remote", "add", "origin", "/nonexistent/path/repo.git"]);
         assert!(fetch(s(&d)).is_err());
+    }
+
+    #[test]
+    fn fetch_failure_from_a_missing_local_remote_is_classified_as_remote_gone() {
+        let d = repo();
+        g(d.path(), &["remote", "add", "origin", "/nonexistent/path/repo.git"]);
+        let f = fetch(s(&d)).unwrap_err();
+        assert_eq!(f.kind, crate::fetch_error::FetchErrorKind::RemoteGone);
+        assert!(f.raw.contains("does not appear to be a git repository"));
     }
 
     #[test]

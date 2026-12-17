@@ -1,4 +1,5 @@
 mod bridge;
+mod fetch_error;
 mod fs_ops;
 mod git_ops;
 mod notes_ops;
@@ -126,8 +127,10 @@ async fn git_file_diff(
 }
 
 #[tauri::command]
-async fn git_fetch(root: String) -> Result<(), String> {
-    blocking(move || git_ops::fetch(&root)).await
+async fn git_fetch(root: String) -> Result<(), fetch_error::FetchFailure> {
+    tauri::async_runtime::spawn_blocking(move || git_ops::fetch(&root))
+        .await
+        .map_err(|e| fetch_error::classify(&format!("task: {e}"), None, false))?
 }
 
 #[tauri::command]
