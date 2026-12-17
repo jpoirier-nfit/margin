@@ -109,13 +109,13 @@ pub fn list_dir(path: &str, respect_ignore: bool) -> Result<Vec<Entry>, String> 
     Ok(entries)
 }
 
-/// Files under `root`, newest first. `limit == 0` returns every file.
-pub fn recent_files(root: &str, limit: usize, respect_ignore: bool) -> Result<Vec<Entry>, String> {
+/// Files under `root` modified at or after `since` (epoch seconds; 0 = no cutoff), newest first.
+/// `limit == 0` returns every file. The `git` field is left empty: callers overlay `git_status`.
+pub fn recent_files(root: &str, limit: usize, respect_ignore: bool, since: f64) -> Result<Vec<Entry>, String> {
     let root_path = Path::new(root);
     if !root_path.is_dir() {
         return Err(format!("{root}: not a directory"));
     }
-    let git = git_status(root);
     let mut files: Vec<Entry> = walker(root_path, respect_ignore)
         .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
         .build()
@@ -123,9 +123,8 @@ pub fn recent_files(root: &str, limit: usize, respect_ignore: bool) -> Result<Ve
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
         .filter_map(|e| {
             let md = e.metadata().ok()?;
-            let mut entry = entry_from(e.path(), &md);
-            entry.git = git.get(&entry.path).cloned();
-            Some(entry)
+            let entry = entry_from(e.path(), &md);
+            (entry.mtime >= since).then_some(entry)
         })
         .collect();
     files.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
@@ -265,9 +264,21 @@ mod tests {
         touch(&d.path().join("sub/mid.txt"), 2000);
         touch(&d.path().join("new.txt"), 10);
         let p = d.path().to_str().unwrap();
-        let names: Vec<_> = recent_files(p, 0, true).unwrap().into_iter().map(|e| e.name).collect();
+        let names: Vec<_> = recent_files(p, 0, true, 0.0).unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["new.txt", "mid.txt", "old.txt"]);
-        assert_eq!(recent_files(p, 2, true).unwrap().len(), 2);
+        assert_eq!(recent_files(p, 2, true, 0.0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn recent_files_since_drops_files_older_than_the_cutoff() {
+        let d = tempdir().unwrap();
+        touch(&d.path().join("old.txt"), 3000);
+        touch(&d.path().join("new.txt"), 10);
+        let p = d.path().to_str().unwrap();
+        let cutoff = UNIX_EPOCH.elapsed().unwrap().as_secs_f64() - 600.0;
+        let names: Vec<_> = recent_files(p, 0, true, cutoff).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["new.txt"]);
+        assert!(recent_files(p, 0, true, 0.0).unwrap().iter().all(|e| e.git.is_none()));
     }
 
     #[test]
@@ -276,7 +287,7 @@ mod tests {
         touch(&d.path().join(".git/HEAD"), 0);
         touch(&d.path().join("node_modules/x/index.js"), 0);
         touch(&d.path().join("src/main.rs"), 0);
-        let names: Vec<_> = recent_files(d.path().to_str().unwrap(), 0, false)
+        let names: Vec<_> = recent_files(d.path().to_str().unwrap(), 0, false, 0.0)
             .unwrap()
             .into_iter()
             .map(|e| e.name)
