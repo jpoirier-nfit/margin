@@ -27,6 +27,7 @@ notify = "8"
 ignore = "0.4.35"
 regex = "1"
 tauri-plugin-dialog = "2"
+tauri-plugin-window-state = "=2.5.1"
 tiny_http = "0.12"
 
 
