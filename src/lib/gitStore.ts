@@ -1,18 +1,18 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { api, type Compare, type GitInfo } from './api'
 import {
   defaultSelection, resolveSelection, type Mode, type RefSel, type Selection,
 } from './compare'
-import { touchesGitDir } from './gitPaths'
+import { touchesGitDirOf } from './gitPaths'
 import { singleFlight } from './singleFlight'
-import { getApp, select, useApp } from './store'
+import { getApp, select, touchesRepo, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
 
 export interface GitState {
   info: GitInfo | null
-  /** The root `info` and `changes` were read for. */
-  loadedRoot: string | null
+  /** The repository `info` and `changes` were read for. */
+  loadedRepo: string | null
   changes: Compare | null
   changesError: string | null
   loadingChanges: boolean
@@ -45,7 +45,7 @@ function load(): Partial<GitState> {
 
 let state: GitState = {
   info: null,
-  loadedRoot: null,
+  loadedRepo: null,
   changes: null,
   changesError: null,
   loadingChanges: false,
@@ -83,17 +83,17 @@ export function useGit(): GitState {
 
 export const getGit = () => state
 
-const rootNow = () => getApp().root
+const repoNow = () => getApp().repo
 
-/** The saved selection for a root, else the default for what its repo looks like. */
-export function selectionFor(s: GitState, root: string | null): Selection | null {
-  if (!root) return null
-  const saved = s.selections[root]
+/** The saved selection for a repository, else the default for what it looks like. */
+export function selectionFor(s: GitState, repo: string | null): Selection | null {
+  if (!repo) return null
+  const saved = s.selections[repo]
   if (saved) return saved
-  return s.info && s.loadedRoot === root && s.info.is_repo ? defaultSelection(s.info) : null
+  return s.info && s.loadedRepo === repo && s.info.is_repo ? defaultSelection(s.info) : null
 }
 
-export const reviewedFor = (s: GitState, root: string | null) => (root ? (s.reviewed[root] ?? null) : null)
+export const reviewedFor = (s: GitState, repo: string | null) => (repo ? (s.reviewed[repo] ?? null) : null)
 
 export function canSwap(sel: Selection): boolean {
   return sel.compare.kind === 'rev' && sel.base.kind === 'rev'
@@ -105,30 +105,30 @@ export function lastSyncMs(s: GitState): number {
 }
 
 export async function refreshInfo() {
-  const root = rootNow()
-  if (!root) return set({ info: null, loadedRoot: null, changes: null, changesError: null })
+  const repo = repoNow()
+  if (!repo) return set({ info: null, loadedRepo: null, changes: null, changesError: null })
   try {
-    const info = await api.gitInfo(root)
-    if (rootNow() !== root) return
-    set({ info, loadedRoot: root })
+    const info = await api.gitInfo(repo)
+    if (repoNow() !== repo) return
+    set({ info, loadedRepo: repo })
   } catch (e) {
-    if (rootNow() !== root) return
-    set({ info: null, loadedRoot: root, changes: null, changesError: String(e) })
+    if (repoNow() !== repo) return
+    set({ info: null, loadedRepo: repo, changes: null, changesError: String(e) })
   }
 }
 
 let changesSeq = 0
 
 export async function refreshChanges() {
-  const root = rootNow()
+  const repo = repoNow()
   const seq = ++changesSeq
-  const sel = selectionFor(state, root)
-  if (!root || !sel || !state.info?.is_repo) return set({ changes: null, changesError: null, loadingChanges: false })
-  const r = resolveSelection(sel, reviewedFor(state, root))
+  const sel = selectionFor(state, repo)
+  if (!repo || !sel || !state.info?.is_repo) return set({ changes: null, changesError: null, loadingChanges: false })
+  const r = resolveSelection(sel, reviewedFor(state, repo))
   if ('error' in r) return set({ changes: null, changesError: r.error, loadingChanges: false })
   set({ loadingChanges: true })
   try {
-    const changes = await api.gitCompare(root, r.base, r.compare, r.sinceFork)
+    const changes = await api.gitCompare(repo, r.base, r.compare, r.sinceFork)
     if (seq === changesSeq) set({ changes, changesError: null, loadingChanges: false })
   } catch (e) {
     if (seq === changesSeq) set({ changes: null, changesError: String(e), loadingChanges: false })
@@ -136,10 +136,10 @@ export async function refreshChanges() {
 }
 
 function updateSelection(f: (s: Selection) => Selection) {
-  const root = rootNow()
-  const cur = selectionFor(state, root)
-  if (!root || !cur) return
-  set({ selections: { ...state.selections, [root]: f(cur) } })
+  const repo = repoNow()
+  const cur = selectionFor(state, repo)
+  if (!repo || !cur) return
+  set({ selections: { ...state.selections, [repo]: f(cur) } })
   void refreshChanges()
 }
 
@@ -151,21 +151,21 @@ export const swap = () =>
   updateSelection((s) => (canSwap(s) ? { ...s, base: s.compare, compare: s.base } : s))
 
 export function markReviewed() {
-  const root = rootNow()
+  const repo = repoNow()
   const sha = state.info?.head_sha
-  if (!root || !sha) return
-  set({ reviewed: { ...state.reviewed, [root]: sha } })
+  if (!repo || !sha) return
+  set({ reviewed: { ...state.reviewed, [repo]: sha } })
   void refreshChanges()
 }
 
 export async function syncNow() {
-  const root = rootNow()
-  if (!root || state.syncing) return
+  const repo = repoNow()
+  if (!repo || state.syncing) return
   if (!state.info?.remotes.length) return set({ syncError: 'This repository has no remotes to update from.' })
   set({ syncing: true, syncError: null })
   try {
-    await api.gitFetch(root)
-    if (rootNow() !== root) return set({ syncing: false })
+    await api.gitFetch(repo)
+    if (repoNow() !== repo) return set({ syncing: false })
     set({ syncing: false, lastSync: Date.now() })
     await refreshInfo()
     await refreshChanges()
@@ -192,37 +192,52 @@ let infoStale = false
 
 /** Branch info only changes when something under `.git` does; the change list changes with every edit. */
 const refreshAll = singleFlight(async () => {
-  if (infoStale || state.info === null || state.loadedRoot !== rootNow()) {
+  const repo = repoNow()
+  if (!repo) return
+  if (infoStale || state.info === null || state.loadedRepo !== repo) {
     infoStale = false
     await refreshInfo()
   }
   await refreshChanges()
 })
 
-/** Refreshes git info and the change list, debounced, whenever the root or the fs tick moves. */
-export function useGitRefresh(root: string | null, tick: number) {
+/** Refreshes git info and the change list, debounced, whenever the repository or a change inside it moves. */
+export function useGitRefresh(repo: string | null, tick: number) {
+  const shown = useRef<string | null>(null)
   useEffect(() => {
-    set({ syncError: null, info: null, changes: null, changesError: null })
-  }, [root])
+    set({ syncError: null, info: null, loadedRepo: null, changes: null, changesError: null })
+  }, [repo])
 
   useEffect(() => {
-    if (touchesGitDir(getApp().changed)) infoStale = true
-    const id = setTimeout(() => void refreshAll(), 300)
+    const switched = shown.current !== repo
+    shown.current = repo
+    const changed = getApp().changed
+    if (!switched && !touchesRepo(repo, changed)) return
+    if (repo && touchesGitDirOf(repo, changed)) infoStale = true
+    const id = setTimeout(() => void refreshAll(), switched ? 0 : 300)
     return () => clearTimeout(id)
-  }, [root, tick])
+  }, [repo, tick])
 }
 
-/** Fetches on root change, on an interval and on window focus. Fetch errors land in `syncError`. */
+/** Fetches on an interval and on window focus, and once at launch or when auto-sync is switched on. Never on a selection change. Fetch errors land in `syncError`. */
 export function useGitAutoSync() {
-  const root = useApp().root
+  const repo = useApp().repo
   const g = useGit()
-  const hasRemotes = !!g.info?.remotes.length && g.loadedRoot === root
+  const hasRemotes = !!g.info?.remotes.length && g.loadedRepo === repo
   const { autoSync, syncMinutes } = g
+  const armed = useRef(true)
 
   useEffect(() => {
-    if (!root || !autoSync || !hasRemotes) return
+    armed.current = true
+  }, [autoSync])
+
+  useEffect(() => {
+    if (!repo || !autoSync || !hasRemotes) return
     const stale = () => Date.now() - lastSyncMs(state) > STALE_MS
-    if (stale()) void syncNow()
+    if (armed.current) {
+      armed.current = false
+      if (stale()) void syncNow()
+    }
     const id = setInterval(() => void syncNow(), syncMinutes * 60_000)
     const onFocus = () => stale() && void syncNow()
     window.addEventListener('focus', onFocus)
@@ -230,5 +245,5 @@ export function useGitAutoSync() {
       clearInterval(id)
       window.removeEventListener('focus', onFocus)
     }
-  }, [root, autoSync, hasRemotes, syncMinutes])
+  }, [repo, autoSync, hasRemotes, syncMinutes])
 }

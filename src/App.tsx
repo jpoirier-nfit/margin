@@ -76,7 +76,7 @@ export default function App() {
   useGlobalShortcuts()
 
   useEffect(() => setInput(app.root ?? ''), [app.root])
-  useGitRefresh(app.root, app.tick)
+  useGitRefresh(app.repo, app.tick)
   useGitAutoSync()
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

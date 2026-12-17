@@ -235,6 +235,12 @@ export function handler(cmd: string, payload?: unknown): unknown {
       return searchContents(String(args.query), Boolean(args.caseSensitive))
     case 'save_note':
       return now()
+    case 'git_repo_root':
+      return ROOT
+    case 'git_repos_under':
+      return { repos: [], truncated: false }
+    case 'git_fingerprint':
+      return 'fingerprint'
     case 'git_info':
       return GIT_INFO
     case 'git_compare':

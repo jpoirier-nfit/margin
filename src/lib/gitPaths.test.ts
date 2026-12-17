@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { touchesGitDir } from './gitPaths'
+import { touchesGitDirOf } from './gitPaths'
 
-describe('touchesGitDir', () => {
-  it('is true when any path is inside .git', () => {
-    expect(touchesGitDir(['/r/src/a.ts', '/r/.git/refs/heads/main'])).toBe(true)
-    expect(touchesGitDir(['/r/.git/FETCH_HEAD'])).toBe(true)
+describe('touchesGitDirOf', () => {
+  it('is true when any path is inside the repo own .git', () => {
+    expect(touchesGitDirOf('/r', ['/r/src/a.ts', '/r/.git/refs/heads/main'])).toBe(true)
+    expect(touchesGitDirOf('/r', ['/r/.git/FETCH_HEAD'])).toBe(true)
   })
 
-  it('is false for working tree edits, including files named like .git', () => {
-    expect(touchesGitDir(['/r/src/a.ts', '/r/.gitignore', '/r/docs/.github/x.md'])).toBe(false)
-    expect(touchesGitDir([])).toBe(false)
+  it('is false for working tree edits, files named like .git and another repo', () => {
+    expect(touchesGitDirOf('/r', ['/r/src/a.ts', '/r/.gitignore', '/r/docs/.github/x.md'])).toBe(false)
+    expect(touchesGitDirOf('/r', ['/other/.git/HEAD', '/r/sub/.git/HEAD'])).toBe(false)
+    expect(touchesGitDirOf('/r', [])).toBe(false)
   })
 })

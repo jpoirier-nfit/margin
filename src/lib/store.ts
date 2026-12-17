@@ -4,6 +4,10 @@ import { emptyHistory, step, visit, type History } from './history'
 import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
 import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
 import type { SearchMode } from './search'
+import {
+  anchorFor, forgetRepoBoundaries, isWithin, lookupRepo, movesRepoBoundary, repoScans,
+  type RepoScanResult,
+} from './repoSelect'
 import { singleFlight } from './singleFlight'
 
 export interface AppState {
@@ -12,7 +16,13 @@ export interface AppState {
   selected: string | null
   respectIgnore: boolean
   expanded: string[]
-  /** absolute path -> git status, for the current root's repo */
+  /** The repository git panes read: the one holding the selection, else the one holding the root. */
+  repo: string | null
+  /** The path `repo` was looked up for. null until the lookup finishes; `repo` null after that means no repository. */
+  repoAnchor: string | null
+  /** Repositories below the root, listed while the anchor is outside any repository. */
+  scan: RepoScanResult | null
+  /** absolute path -> git status, for `repo` */
   git: Record<string, string>
   /** directories that contain at least one changed file */
   dirtyDirs: Set<string>
@@ -55,6 +65,9 @@ let state: AppState = {
   selected: null,
   respectIgnore: true,
   expanded: [],
+  repo: null,
+  repoAnchor: null,
+  scan: null,
   git: {},
   dirtyDirs: new Set(),
   tick: 0,
@@ -79,6 +92,7 @@ function set(patch: Partial<AppState>) {
     patch = { pinned: pinsFor(state.pinsByRoot, patch.root), history: emptyHistory, ...patch }
   }
   state = { ...state, ...patch }
+  if (patch.root !== undefined || patch.selected !== undefined) queueMicrotask(() => void updateRepo())
   const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
   localStorage.setItem(KEY, JSON.stringify(persisted))
   listeners.forEach((l) => l())
@@ -113,12 +127,63 @@ function dirsOf(paths: string[]): Set<string> {
 
 /** One `git status` at a time: a burst of fs batches costs one run in flight and one follow-up. */
 export const refreshGit = singleFlight(async () => {
-  const root = state.root
-  if (!root) return
-  const git = await api.gitStatus(root)
-  if (state.root !== root) return
+  const repo = state.repo
+  if (!repo) return
+  const git = await api.gitStatus(repo)
+  if (state.repo !== repo) return
   set({ git, dirtyDirs: dirsOf(Object.keys(git)) })
 })
+
+let scanSeq = 0
+let scanningRoot: string | null = null
+
+/** Lists the repositories under the root for the "not a git repo" view. */
+async function listRepos(root: string) {
+  const known = repoScans.get(root)
+  if (known) return state.scan === known ? undefined : set({ scan: known })
+  if (scanningRoot === root) return
+  const seq = ++scanSeq
+  scanningRoot = root
+  try {
+    const found = await api.gitReposUnder(root)
+    if (seq !== scanSeq || state.root !== root || state.repo !== null) return
+    const scan = { ...found, root }
+    repoScans.set(root, scan)
+    set({ scan })
+  } catch {
+    // cancelled by a newer lookup, or the folder is unreadable: the list stays empty
+  } finally {
+    if (seq === scanSeq) scanningRoot = null
+  }
+}
+
+/** Stops a running listing: a repository was found, or the root changed. */
+function stopListing() {
+  scanSeq++
+  if (scanningRoot) void api.gitCancelRepoScan()
+  scanningRoot = null
+  if (state.scan) set({ scan: null })
+}
+
+let repoSeq = 0
+
+/** Points `repo` at the repository holding the selection (or the root), keeping the old one until the lookup lands. */
+export async function updateRepo(force = false) {
+  const anchor = anchorFor(state.root, state.selected)
+  if (!force && anchor === state.repoAnchor) return
+  const seq = ++repoSeq
+  if (!anchor) {
+    stopListing()
+    return set({ repo: null, repoAnchor: null, git: {}, dirtyDirs: new Set() })
+  }
+  const repo = await lookupRepo(anchor, api.gitRepoRoot)
+  if (seq !== repoSeq) return
+  if (repo === null && state.root) void listRepos(state.root)
+  else stopListing()
+  if (repo === state.repo) return set({ repoAnchor: anchor })
+  set({ repo, repoAnchor: anchor, git: {}, dirtyDirs: new Set() })
+  await refreshGit()
+}
 
 export async function setRoot(path: string) {
   try {
@@ -129,9 +194,9 @@ export async function setRoot(path: string) {
       ? { ...state.viewsByRoot, [state.root]: { selected: state.selected, expanded: state.expanded } }
       : state.viewsByRoot
     const view = viewFor(viewsByRoot, root)
-    set({ root, recents, viewsByRoot, ...view, error: null, git: {}, dirtyDirs: new Set() })
+    forgetRepoBoundaries()
+    set({ root, recents, viewsByRoot, ...view, error: null, repo: null, repoAnchor: null, scan: null, git: {}, dirtyDirs: new Set() })
     await api.watchRoot(root)
-    await refreshGit()
   } catch (e) {
     set({ error: String(e) })
   }
@@ -144,7 +209,7 @@ export async function resumeRoot() {
   if (!state.root) return
   try {
     await api.watchRoot(state.root)
-    await refreshGit()
+    await updateRepo()
   } catch (e) {
     set({ error: String(e), root: null })
   }
@@ -189,5 +254,14 @@ export function toggleExpanded(path: string) {
 
 export function onFsChanged(paths: string[]) {
   set({ tick: state.tick + 1, changed: paths })
-  void refreshGit()
+  if (movesRepoBoundary(paths)) {
+    forgetRepoBoundaries()
+    void updateRepo(true)
+  }
+  if (touchesRepo(state.repo, paths)) void refreshGit()
+}
+
+/** Whether a batch of changes can affect `repo`. A batch cut at the watcher's cap may hide some, so it counts. */
+export function touchesRepo(repo: string | null, paths: string[]): boolean {
+  return !!repo && (paths.length >= 500 || paths.some((p) => isWithin(repo, p)))
 }

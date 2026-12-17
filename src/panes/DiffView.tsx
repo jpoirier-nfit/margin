@@ -52,7 +52,7 @@ function HunkView({ hunk, split, hunkRef }: { hunk: Hunk; split: boolean; hunkRe
 export function DiffView({ path, file, rev }: { path: string; file: ChangedFile; rev: number }) {
   const app = useApp()
   const g = useGit()
-  const root = app.root
+  const root = app.repo
   const [text, setText] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [current, setCurrent] = useState(-1)
@@ -143,9 +143,9 @@ export function DiffView({ path, file, rev }: { path: string; file: ChangedFile;
 export function GitTabs({ path, rev, children }: { path: string; rev: number; children: ReactNode }) {
   const app = useApp()
   const g = useGit()
-  const root = app.root
+  const root = app.repo
   const file =
-    root && g.changes && g.loadedRoot === root
+    root && g.changes && g.loadedRepo === root
       ? g.changes.files.find((f) => `${root}/${f.path}` === path)
       : undefined
   if (!file) return <>{children}</>

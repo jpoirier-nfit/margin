@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, type Entry } from '../lib/api'
 import { formatSize, timeAgo, typeLabel } from '../lib/fileKind'
 import { select, useApp } from '../lib/store'
+import { RepoHeader } from './RepoView'
 
 type SortKey = 'mtime' | 'name' | 'size' | 'type' | 'path'
 const WINDOWS: [string, number][] = [
@@ -78,6 +79,7 @@ export function RecentPane() {
   if (!app.root) return <div className="empty">Set a root folder above.</div>
   return (
     <div className="recent">
+      <RepoHeader />
       <div className="recent-controls">
         <select value={windowSecs} onChange={(e) => setWindowSecs(Number(e.target.value))}>
           {WINDOWS.map(([label, secs]) => (
