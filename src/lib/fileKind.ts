@@ -33,6 +33,12 @@ export function extOf(path: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : base.toLowerCase()
 }
 
+/** The text after the last dot, or empty when the name has no extension (dotfiles included). */
+export function typeLabel(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
 /** `other` means: sniff the bytes and fall back to text, hex or a metadata card. */
 export function kindOf(path: string): FileKind {
   return BY_EXT[extOf(path).replace(/^\./, '')] ?? 'other'

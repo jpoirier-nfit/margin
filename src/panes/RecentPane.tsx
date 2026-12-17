@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type Entry } from '../lib/api'
-import { extOf, formatSize, timeAgo } from '../lib/fileKind'
+import { formatSize, timeAgo, typeLabel } from '../lib/fileKind'
 import { select, useApp } from '../lib/store'
 
 type SortKey = 'mtime' | 'name' | 'size' | 'type' | 'path'
@@ -18,7 +18,7 @@ const comparators: Record<SortKey, (a: Entry, b: Entry) => number> = {
   mtime: (a, b) => a.mtime - b.mtime,
   name: (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()),
   size: (a, b) => a.size - b.size,
-  type: (a, b) => extOf(a.name).localeCompare(extOf(b.name)),
+  type: (a, b) => typeLabel(a.name).localeCompare(typeLabel(b.name)),
   path: (a, b) => a.path.localeCompare(b.path),
 }
 
@@ -111,9 +111,9 @@ export function RecentPane() {
             >
               <span className={`name${f.git ? ` git-${f.git}` : ''}`}>{f.name}</span>
               <span className="dim ellipsis">{dir || '.'}</span>
-              <span className="dim">{extOf(f.name)}</span>
-              <span className="dim">{formatSize(f.size)}</span>
-              <span className="dim">{timeAgo(f.mtime, now)}</span>
+              <span className="dim ellipsis">{typeLabel(f.name)}</span>
+              <span className="dim ellipsis">{formatSize(f.size)}</span>
+              <span className="dim ellipsis">{timeAgo(f.mtime, now)}</span>
             </div>
           )
         })}

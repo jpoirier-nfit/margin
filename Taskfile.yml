@@ -47,7 +47,11 @@ tasks:
     desc: Restore the previously installed build
     cmds: [bash scripts/rollback.sh]
 
+  screenshot:
+    desc: Render docs/screenshot.png from the real UI and a fake project (needs Google Chrome)
+    cmds: [bash scripts/screenshot.sh]
+
   clean:
     desc: Remove build outputs
     cmds:
-      - rm -rf dist src-tauri/target
+      - rm -rf dist dist-screenshot src-tauri/target

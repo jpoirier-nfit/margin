@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Renders docs/screenshot.png from the real UI and a fake project (src/screenshot/fake.ts).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT="${1:-$ROOT/docs/screenshot.png}"
+CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
+PORT="${PORT:-4173}"
+
+cd "$ROOT"
+npx vite build --config vite.screenshot.config.ts >/dev/null
+python3 -m http.server "$PORT" --directory dist-screenshot >/dev/null 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null || true' EXIT
+sleep 1
+
+mkdir -p "$(dirname "$OUT")"
+"$CHROME" --headless=new --disable-gpu --hide-scrollbars \
+  --window-size=1560,940 --force-device-scale-factor=2 \
+  --default-background-color=00000000 --virtual-time-budget=6000 \
+  --screenshot="$OUT" "http://localhost:$PORT/screenshot.html" >/dev/null 2>&1
+echo "wrote $OUT"

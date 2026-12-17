@@ -33,13 +33,13 @@ label { color: var(--dim); white-space: nowrap; }
 .recent { display: flex; flex-direction: column; height: 100%; }
 .recent-controls { display: flex; gap: 6px; padding: 6px; border-bottom: 1px solid var(--line); }
 .recent-controls input[placeholder] { flex: 1; min-width: 0; }
-.recent-head, .recent-row { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(60px, 2fr) 48px 64px 72px; gap: 8px; padding: 0 8px; align-items: center; }
+.recent-head, .recent-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.6fr) 52px 64px 76px; gap: 8px; padding: 0 8px; align-items: center; }
 .recent-head { border-bottom: 1px solid var(--line); }
-.th { background: none; border: 0; text-align: left; color: var(--dim); padding: 4px 0; }
+.th { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; text-align: left; color: var(--dim); padding: 4px 0; }
 .th.active { color: var(--accent); }
 .recent-body { flex: 1; overflow: auto; }
 .recent-row { height: 24px; cursor: default; white-space: nowrap; }
-.recent-row .name { overflow: hidden; text-overflow: ellipsis; }
+.recent-row > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-row:hover { background: #20252e; }
 .recent-row.selected { background: #243049; }
 .recent-foot { padding: 3px 8px; color: var(--dim); border-top: 1px solid var(--line); }
@@ -68,3 +68,4 @@ label { color: var(--dim); white-space: nowrap; }
 .csv th { background: #0f1217; position: sticky; top: 0; }
 .update-note { color: var(--accent); }
 .update-failed { border-color: var(--del); color: var(--del); }
+.markdown blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--accent); color: var(--dim); }

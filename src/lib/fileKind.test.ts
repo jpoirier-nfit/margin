@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extOf, formatSize, kindOf, parseCsv, timeAgo } from './fileKind'
+import { extOf, formatSize, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
 
 describe('kindOf', () => {
   it.each([
@@ -15,6 +15,16 @@ describe('kindOf', () => {
   it('treats a dotfile as its own name, not an extension', () => {
     expect(extOf('/a/.gitignore')).toBe('.gitignore')
   })
+})
+
+describe('typeLabel', () => {
+  it.each([
+    ['photo.PNG', 'png'],
+    ['archive.tar.gz', 'gz'],
+    ['5698e7a4b3554', ''],
+    ['.gitignore', ''],
+    ['Makefile', ''],
+  ])('%s -> %j', (name, label) => expect(typeLabel(name)).toBe(label))
 })
 
 describe('parseCsv', () => {

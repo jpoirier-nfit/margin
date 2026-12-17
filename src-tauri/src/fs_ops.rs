@@ -178,7 +178,11 @@ pub fn git_status(root: &str) -> HashMap<String, String> {
 }
 
 pub fn read_text(path: &str, max_bytes: u64) -> Result<TextFile, String> {
-    let size = fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
+    let md = fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
+    if !md.is_file() {
+        return Err("Not a regular file (a socket, pipe or device), so there is nothing to preview.".to_string());
+    }
+    let size = md.len();
     let mut buf = Vec::new();
     fs::File::open(path)
         .and_then(|f| f.take(max_bytes).read_to_end(&mut buf))
@@ -304,6 +308,16 @@ mod tests {
         fs::write(&bin, [1u8, 0, 2]).unwrap();
         let b = read_text(bin.to_str().unwrap(), 100).unwrap();
         assert!(b.binary && b.content.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_text_explains_that_a_socket_has_nothing_to_preview() {
+        let d = tempdir().unwrap();
+        let sock = d.path().join("s");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let err = read_text(sock.to_str().unwrap(), 100).unwrap_err();
+        assert!(err.contains("Not a regular file"), "{err}");
     }
 
     #[test]
