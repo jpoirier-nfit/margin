@@ -3,7 +3,7 @@
 //! Every git process Margin starts goes through [`Git`], because an opened folder can carry a
 //! hostile `.git/config` and Margin runs git on it without being asked.
 
-use crate::fetch_error::{classify, FetchFailure};
+use crate::fetch_error::{classify, redact, FetchFailure};
 use crate::git_auth::FetchExtras;
 use crate::hidden::Matcher;
 use serde::Serialize;
@@ -174,8 +174,28 @@ pub struct GitInfo {
     pub branches: Vec<BranchInfo>,
     pub tags: Vec<String>,
     pub remotes: Vec<String>,
+    /// Each remote's fetch URL, credentials redacted, so a changed URL is visible as well as a changed name.
+    pub remote_urls: Vec<RemoteUrl>,
     /// Seconds since the Unix epoch of the last fetch, if there was one.
     pub last_fetch: Option<f64>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct RemoteUrl {
+    pub name: String,
+    /// The fetch URL with any user info replaced by `***` (see [`redact`]).
+    pub url: String,
+}
+
+/// Parses `git remote -v`, keeping the fetch URL of each remote.
+fn parse_remote_urls(out: &str) -> Vec<RemoteUrl> {
+    out.lines()
+        .filter_map(|line| {
+            let (name, rest) = line.split_once('\t')?;
+            let url = rest.strip_suffix(" (fetch)")?;
+            Some(RemoteUrl { name: name.to_string(), url: redact(url) })
+        })
+        .collect()
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -282,6 +302,7 @@ pub fn info(root: &str) -> GitInfo {
         .lines()
         .map(String::from)
         .collect();
+    let remote_urls = parse_remote_urls(&run(&["remote", "-v"]).unwrap_or_default());
 
     let default_branch = run(&["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
         .ok()
@@ -311,6 +332,7 @@ pub fn info(root: &str) -> GitInfo {
         branches,
         tags,
         remotes,
+        remote_urls,
         last_fetch,
     }
 }
@@ -1006,6 +1028,16 @@ mod tests {
         let d = repo();
         g(d.path(), &["remote", "add", "origin", "/nonexistent/path/repo.git"]);
         assert!(fetch(s(&d)).is_err());
+    }
+
+    #[test]
+    fn info_reports_each_remote_url_redacted_and_follows_a_url_change() {
+        let d = repo();
+        g(d.path(), &["remote", "add", "origin", "https://user:secret@example.com/team/app.git"]);
+        let urls = info(s(&d)).remote_urls;
+        assert_eq!(urls, vec![RemoteUrl { name: "origin".into(), url: "https://***@example.com/team/app.git".into() }]);
+        g(d.path(), &["remote", "set-url", "origin", "git@example.com:team/app.git"]);
+        assert_eq!(info(s(&d)).remote_urls[0].url, "git@example.com:team/app.git");
     }
 
     #[test]

@@ -24,6 +24,13 @@ export const BACKOFF_MS: Record<SyncFailureKind, number> = {
 
 export const backoffMs = (kind: SyncFailureKind) => BACKOFF_MS[kind]
 
+/**
+ * Identifies a repository's remotes for the backoff: name and fetch URL of each, so renaming a remote or
+ * changing its URL (https to ssh, say) ends the wait. URLs arrive with credentials already redacted.
+ */
+export const remotesKey = (remotes: { name: string; url: string }[]) =>
+  remotes.map((r) => `${r.name}\t${r.url}`).sort().join('\n')
+
 /** Only an unexplained failure is an alarm; the others are conditions the owner can act on at leisure. */
 export const isAlarming = (kind: SyncFailureKind) => kind === 'other'
 

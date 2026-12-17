@@ -4,7 +4,7 @@ import { defaultSelection, describeCompare, resolveSelection, rev, type Selectio
 
 const info = (over: Partial<GitInfo>): GitInfo => ({
   is_repo: true, head_sha: 'abc', head_label: 'x', current: 'feature/x', default_branch: 'origin/main',
-  branches: [], tags: [], remotes: ['origin'], last_fetch: null, ...over,
+  branches: [], tags: [], remotes: ['origin'], remote_urls: [], last_fetch: null, ...over,
 })
 
 describe('defaultSelection', () => {

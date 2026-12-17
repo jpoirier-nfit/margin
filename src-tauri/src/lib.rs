@@ -402,10 +402,12 @@ fn is_app_url(url: &tauri::Url, dev: bool) -> bool {
     }
 }
 
-/// Paths whose changes are not worth a refresh. Branch and HEAD moves and fetches inside `.git` are kept.
+/// Paths whose changes are not worth a refresh. Branch and HEAD moves, fetches and config edits (a remote added
+/// or its URL changed) inside `.git` are kept.
 fn is_noise(path: &str) -> bool {
     if path.contains("/.git/") {
         let keep = path.ends_with("/.git/HEAD")
+            || path.ends_with("/.git/config")
             || path.ends_with("/.git/packed-refs")
             || path.ends_with("/.git/FETCH_HEAD")
             || path.contains("/.git/refs/");
@@ -578,6 +580,8 @@ mod tests {
         assert!(!is_noise("/r/.git/HEAD"));
         assert!(!is_noise("/r/.git/refs/heads/main"));
         assert!(!is_noise("/r/.git/FETCH_HEAD"));
+        assert!(!is_noise("/r/.git/config"));
+        assert!(is_noise("/r/.git/config.lock"));
         assert!(is_noise("/r/.git/refs/heads/main.lock"));
         assert!(is_noise("/r/.git/index"));
         assert!(is_noise("/r/.git/objects/ab/cdef"));

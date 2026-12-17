@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { backoffMs, hintParts, isAlarming, toSyncFailure } from './syncFailure'
+import { backoffMs, hintParts, isAlarming, remotesKey, toSyncFailure } from './syncFailure'
+
+describe('remotesKey', () => {
+  const origin = (url: string) => [{ name: 'origin', url }]
+  it('changes when a remote URL changes, not only when a name does', () => {
+    expect(remotesKey(origin('https://example.com/a/b.git'))).not.toBe(remotesKey(origin('git@example.com:a/b.git')))
+    expect(remotesKey(origin('https://example.com/a/b.git'))).not.toBe(remotesKey([{ name: 'upstream', url: 'https://example.com/a/b.git' }]))
+  })
+  it('ignores the order remotes are listed in', () => {
+    const a = { name: 'origin', url: 'u1' }
+    const b = { name: 'fork', url: 'u2' }
+    expect(remotesKey([a, b])).toBe(remotesKey([b, a]))
+  })
+})
 
 describe('backoffMs', () => {
   it('waits 30 minutes after a login problem and a gone remote', () => {

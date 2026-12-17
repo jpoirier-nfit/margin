@@ -139,5 +139,5 @@ other states. Sample data is fictional by design; never put real paths or file n
   clicked, the image host sees the request (no referrer is sent), and an http-only host does not load. Every
   other src (relative, asset, data) is passed through unchanged.
 - The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/`,
-  `.git/packed-refs` and `.git/FETCH_HEAD`, so branch moves and fetches refresh the git panes.
+  `.git/packed-refs`, `.git/FETCH_HEAD` and `.git/config`, so branch moves, fetches and remote changes refresh the git panes.
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.

@@ -151,6 +151,7 @@ const GIT_INFO = {
   ],
   tags: ['v2.3.0', 'v2.4.0-rc1'],
   remotes: ['origin'],
+  remote_urls: [{ name: 'origin', url: 'git@example.com:demo/site.git' }],
   last_fetch: now() - 540,
 }
 

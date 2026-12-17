@@ -173,6 +173,8 @@ export interface GitInfo {
   branches: BranchInfo[]
   tags: string[]
   remotes: string[]
+  /** Fetch URL per remote, credentials already redacted by the backend. */
+  remote_urls: { name: string; url: string }[]
   /** Seconds since the Unix epoch. */
   last_fetch: number | null
 }

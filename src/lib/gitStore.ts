@@ -10,7 +10,7 @@ import { toWire } from './gitAuthModel'
 import { loadGit, readJson, saveGit } from './persisted'
 import { isWatched } from './repoSelect'
 import { singleFlight } from './singleFlight'
-import { backoffMs, toSyncFailure, type SyncFailure } from './syncFailure'
+import { backoffMs, remotesKey as keyOf, toSyncFailure, type SyncFailure } from './syncFailure'
 import { getApp, openFile, refreshGit, touchesRepo, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
@@ -183,7 +183,7 @@ let lastAttempt = 0
 /** After a failure, automatic syncs for the same repository and remotes stay quiet until `until`. */
 let backoff: { repo: string; remotes: string; until: number } | null = null
 
-const remotesKey = () => (state.info?.remotes ?? []).join('\n')
+const remotesKey = () => keyOf(state.info?.remote_urls ?? [])
 
 function inBackoff(): boolean {
   const repo = repoNow()
