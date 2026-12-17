@@ -25,6 +25,8 @@ export function addPane(api: DockviewApi, id: string) {
 export function defaultLayout(api: DockviewApi) {
   api.clear()
   DEFAULT_ORDER.forEach((id) => addPane(api, id))
+  // Each split redistributes the columns, so the widths are set again once every pane is placed.
+  for (const [id, width] of Object.entries(PANE_WIDTHS)) api.getPanel(id)?.api.setSize({ width })
   api.getPanel('recent')?.api.setActive()
 }
 
