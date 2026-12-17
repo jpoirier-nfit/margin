@@ -7,7 +7,7 @@ localStorage.clear()
 localStorage.setItem('margin.theme.v1', scene === 'light' ? 'light' : 'dark')
 localStorage.setItem(
   'margin.state.v1',
-  JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : SELECTED, respectIgnore: true, expanded: EXPANDED,
+  JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : scene === 'repos' ? null : SELECTED, respectIgnore: true, expanded: EXPANDED,
     pinsByRoot: scene === 'pins' || scene === 'light' ? { [ROOT]: PINNED } : {} }),
 )
 mockConvertFileSrc('macos')
@@ -17,6 +17,16 @@ void import('../main').then(async () => {
   if (scene === 'diff') {
     const git = await import('../lib/gitStore')
     git.openDiff(`${ROOT}/src/components/Header.tsx`)
+  }
+  if (scene === 'git' || scene === 'repos') {
+    // The Git tab shares a group with Recent; bring it forward.
+    setTimeout(() => {
+      const tab = [...document.querySelectorAll<HTMLElement>('.dv-tab *, .dv-tab')]
+        .find((t) => t.children.length === 0 && t.textContent?.trim() === 'Git')
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        tab?.dispatchEvent(new MouseEvent(type, { bubbles: true }))
+      }
+    }, 800)
   }
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search') return
   const store = await import('../lib/store')

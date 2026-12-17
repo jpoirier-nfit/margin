@@ -70,7 +70,7 @@ Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `
 ## Screenshots
 
 `task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
-(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create bash scripts/screenshot.sh <out.png>` renders
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|git|repos bash scripts/screenshot.sh <out.png>` renders
 other states. Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas
