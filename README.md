@@ -29,7 +29,7 @@ differs, with a plain-English line at the top that says what is being compared w
 side-by-side or inline view and jump from change to change. One click on
 *Update from remote* fetches what's new on GitHub (or turn on auto-sync), so you can see it before you pull. If a
 remote needs a login, *Git sign-in* (in View or Settings) uses the GitHub CLI, 1Password or your SSH agent, for
-the hosts you approve.
+the hosts you approve. A repository whose own settings would run a program during a fetch is not fetched from Margin.
 
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
@@ -56,7 +56,8 @@ through what you've looked at, or press Space for a quick look at anything.
 
 **Tidy up as you go.**
 Drag files into folders, rename, copy or move them to the Trash, and take any of it back with Cmd-Z. Turn any of
-it off in *Settings*.
+it off in *Settings*. Margin changes files only inside a folder you open, never with your home folder or a system
+folder as the root.
 
 **Works with Claude.**
 One click on *Connect Claude* gives Claude Code a way to see which file and note you have open, read any text

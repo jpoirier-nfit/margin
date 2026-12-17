@@ -21,7 +21,7 @@ the `integration/NO-JIRA-next-build` branch; `main`, which the installed app fol
 | notes | create folders and .md/.txt notes, edit with autosave, drafts and conflict handling | built |
 | bridge | Claude MCP bridge on 127.0.0.1: read state, read a text file, open or focus a file, list notes; never writes | built |
 | P6 extras | back/forward, quick look, light theme, shortcuts list | built; multi-root, per-file edit timeline and a review notes pad are not started |
-| file operations | move (drag and drop, cut and paste), copy and duplicate, rename, new folder, new file (any type is an opt-in setting), move to Trash, session undo/redo with a toast, a conflict dialog, a Settings popup with a master switch; the bridge gets none of it | built |
+| file operations | move (drag and drop, cut and paste), copy and duplicate, rename, new folder, new file (any type is an opt-in setting), move to Trash, session undo/redo with a toast, a conflict dialog, a Settings popup with a master switch; only in an open root that is not home, above it or a system folder; the bridge gets none of it | built |
 | performance | changes list renders only visible rows, recent files fetched per window, git refreshes coalesced, blocking work off the async runtime, no syntax highlighting above 256 KB | built |
 | P7 releases | GitHub Actions builds a universal .dmg on a version tag into a draft Release | built; in-app updates from Releases, a Homebrew cask and Developer ID signing are not started |
 

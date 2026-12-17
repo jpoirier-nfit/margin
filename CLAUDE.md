@@ -37,10 +37,10 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |
 | `src/UpdateBar.tsx` | shows self-update progress; hidden in dev mode |
 | `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
-| `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs |
-| `src-tauri/src/hidden.rs`, `src/lib/hidden.ts`, `hiddenStore.ts`, `src/HiddenMenu.tsx` | the hide-system-files matcher shared by recents, changes, search and the bridge's lists (display only), its settings model and View-menu popup |
+| `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs; a fetch is refused when the repository's own config names a program `-c` cannot blank (`remote.<n>.uploadpack`, `remote.<n>.vcs`, an unknown `*.command`-style key) |
+| `src-tauri/src/hidden.rs`, `src/lib/hidden.ts`, `hiddenStore.ts`, `src/HiddenMenu.tsx` | the hide-system-files matcher shared by recents, changes, search and the bridge's lists (display only; in git lists it holds back untracked files only, never a tracked change), its settings model and View-menu popup |
 | `src-tauri/src/fetch_error.rs` | classifies a failed fetch (auth, offline, remote gone, timeout, other), redacts URL credentials |
-| `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper |
+| `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
@@ -63,12 +63,17 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
     move to Trash and put back. It never deletes permanently (a replaced item goes to the Trash), renames
     with `renamex_np(RENAME_EXCL)` so an item that appears at the destination is never replaced, stays
     inside the root without following a symlink item, refuses the root, home, `/` and `.git` in any case,
-    and puts earlier items back when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
+    runs only in a root the frontend registered (`register_root`, `OpenRoots`) and never with home, a folder above it,
+    `/` or a system folder as the root (the same check covers `notes_ops` writes), copies regular files, folders and
+    symlinks only (a pipe, socket or device is refused), and puts earlier items back when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
     switch is off. Undo (`move_exact`, `restore`, `trash_for_undo`) needs only the master switch.
   - In the tree, a switch that is off disables its menu items with the reason and drops its key and drag; the master switch off
-    leaves the read-only tree (notes, Reveal in Finder, Copy path, panes). New note goes through `file_ops` (undoable) when the master
-    switch is on; New folder when New folder is also on; otherwise both use `notes_ops` as before. The New note and New folder
-    buttons stay in every mode.
+    leaves the read-only tree (notes, Reveal in Finder, Copy path, panes). With the master switch on, New note and New folder go
+    through `file_ops` (undoable), and New folder is disabled with its reason when its switch is off; with the master switch off
+    both use `notes_ops`. New note always makes a note; only New file (any file type on) takes another name.
+  - Before an operation moves, renames or trashes a note open in the editor, `fileOpsStore` saves it (`flushNotes` in
+    `noteSaver.ts`) and refuses when the save is refused. Undo and redo run as one batch: a failure puts back what ran and
+    keeps the entry. Undo of a create or copy refuses once the item's time or size changed after it was made.
   Margin is not a code editor: do not add syntax-highlighted editing or a third write path without the owner
   asking.
 - A new filesystem query goes in `fs_ops.rs`, a git query in `git_ops.rs` run through `git_ops::Git`, each
