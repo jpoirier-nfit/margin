@@ -28,6 +28,8 @@ pub struct TextFile {
     pub truncated: bool,
     pub size: u64,
     pub binary: bool,
+    /// The bytes are not valid UTF-8, so `content` has replacement characters in it.
+    pub lossy: bool,
 }
 
 fn entry_from(path: &Path, md: &fs::Metadata) -> Entry {
@@ -181,6 +183,8 @@ pub fn read_text(path: &str, max_bytes: u64) -> Result<TextFile, String> {
         .and_then(|f| f.take(max_bytes).read_to_end(&mut buf))
         .map_err(|e| format!("{path}: {e}"))?;
     let binary = buf.iter().take(8000).any(|&b| b == 0);
+    // A multi-byte character cut by `max_bytes` is truncation, not bad encoding.
+    let lossy = std::str::from_utf8(&buf).is_err_and(|e| e.error_len().is_some());
     Ok(TextFile {
         content: if binary {
             String::new()
@@ -190,6 +194,7 @@ pub fn read_text(path: &str, max_bytes: u64) -> Result<TextFile, String> {
         truncated: size > max_bytes,
         size,
         binary,
+        lossy,
     })
 }
 
@@ -301,6 +306,19 @@ mod tests {
         fs::write(&bin, [1u8, 0, 2]).unwrap();
         let b = read_text(bin.to_str().unwrap(), 100).unwrap();
         assert!(b.binary && b.content.is_empty());
+    }
+
+    #[test]
+    fn read_text_flags_invalid_utf8_but_not_a_character_cut_by_the_limit() {
+        let d = tempdir().unwrap();
+        let bad = d.path().join("latin1.txt");
+        fs::write(&bad, b"caf\xe9\n").unwrap();
+        assert!(read_text(bad.to_str().unwrap(), 100).unwrap().lossy);
+        let cut = d.path().join("utf8.txt");
+        fs::write(&cut, "caf\u{e9}".as_bytes()).unwrap();
+        let t = read_text(cut.to_str().unwrap(), 4).unwrap();
+        assert!(t.truncated && !t.lossy);
+        assert!(!read_text(cut.to_str().unwrap(), 100).unwrap().lossy);
     }
 
     #[cfg(unix)]

@@ -112,6 +112,9 @@ pub fn save_note(
     if !meta.is_file() {
         return Err("That is not a file.".into());
     }
+    if fs::read(&target).is_ok_and(|b| std::str::from_utf8(&b).is_err()) {
+        return Err("This note is not UTF-8 text, so Margin will not rewrite it.".into());
+    }
     if let (Some(expected), false) = (expected_mtime, force)
         && (mtime_secs(&target)? - expected).abs() > 0.001
     {
@@ -277,6 +280,16 @@ mod tests {
         fs::write(d.path().join(format!(".margin-save-{}.tmp", std::process::id())), "stale").unwrap();
         save_note(s(d.path()), &p, "fresh", None, true).unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "fresh");
+    }
+
+    #[test]
+    fn save_note_never_rewrites_a_note_that_is_not_utf8() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("latin1.md");
+        fs::write(&p, b"caf\xe9\n").unwrap();
+        let err = save_note(s(d.path()), s(&p), "caf\u{fffd}\nmore", None, true).unwrap_err();
+        assert!(err.contains("not UTF-8"), "{err}");
+        assert_eq!(fs::read(&p).unwrap(), b"caf\xe9\n");
     }
 
     #[test]

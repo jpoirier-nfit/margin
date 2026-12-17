@@ -14,6 +14,8 @@ export interface TextFile {
   truncated: boolean
   size: number
   binary: boolean
+  /** Not valid UTF-8: `content` has replacement characters in it. */
+  lossy: boolean
 }
 
 export interface NameHit {

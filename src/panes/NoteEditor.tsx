@@ -28,6 +28,7 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
     try {
       const [file, meta] = await Promise.all([api.readText(path, MAX_NOTE), api.stat(path)])
       if (file.truncated || file.binary) throw new Error('This file is too large or not text, so it opens read-only.')
+      if (file.lossy) throw new Error('This file is not UTF-8 text, so it opens read-only.')
       mtime.current = meta.mtime
       dirty.current = false
       setText(file.content)
