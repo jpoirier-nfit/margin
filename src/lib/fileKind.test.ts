@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extOf, formatSize, isNote, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
+import { extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
 
 describe('kindOf', () => {
   it.each([
@@ -55,4 +55,13 @@ describe('formatting', () => {
     expect(timeAgo(1000 - 90, 1000 * 1000)).toBe('1m ago')
     expect(timeAgo(1000 - 7200, 1000 * 1000)).toBe('2h ago')
   })
+})
+
+describe('isPdfDump', () => {
+  it.each([
+    ['00000000  25 50 44 46 2d                                   |%PDF-|\n', true],
+    ['00000000  3c 68 74 6d 6c 3e                                |<html>|\n', false],
+    ['00000000  20 25 50 44 46 2d                                | %PDF-|\n', false],
+    ['', false],
+  ])('%j -> %s', (dump, want) => expect(isPdfDump(dump)).toBe(want))
 })

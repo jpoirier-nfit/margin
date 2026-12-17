@@ -33,6 +33,12 @@ export function extOf(path: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : base.toLowerCase()
 }
 
+/**
+ * True when a `read_hex` dump starts with the PDF signature `%PDF-`. The asset protocol picks a
+ * MIME type from the bytes, so a `.pdf` holding HTML would load in the PDF frame as a web page.
+ */
+export const isPdfDump = (hexDump: string) => hexDump.startsWith('00000000  25 50 44 46 2d')
+
 /** Notes are the only files Margin edits. The backend enforces the same list. */
 export function isNote(path: string): boolean {
   return ['md', 'markdown', 'txt'].includes(typeLabel(path.split('/').pop() ?? ''))

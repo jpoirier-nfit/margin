@@ -350,4 +350,13 @@ mod tests {
         assert!(out.starts_with("00000000  48 69 00"));
         assert!(out.trim_end().ends_with("|Hi.|"));
     }
+
+    /// `isPdfDump` in fileKind.ts matches this prefix before the viewer frames a `.pdf`.
+    #[test]
+    fn read_hex_of_a_pdf_starts_with_the_signature_the_viewer_checks() {
+        let d = tempdir().unwrap();
+        let f = d.path().join("a.pdf");
+        fs::write(&f, b"%PDF-1.7\n").unwrap();
+        assert!(read_hex(f.to_str().unwrap(), 5).unwrap().starts_with("00000000  25 50 44 46 2d"));
+    }
 }

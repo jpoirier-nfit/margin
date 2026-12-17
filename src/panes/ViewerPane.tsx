@@ -4,7 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
-import { extOf, formatSize, isNote, kindOf, parseCsv } from '../lib/fileKind'
+import { extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { GitTabs } from './DiffView'
@@ -172,6 +172,30 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   )
 }
 
+/** Frames the file only once its first bytes say it is a PDF; anything else shows as text. */
+function PdfBody({ path, src, rev }: { path: string; src: string; rev: number }) {
+  const [real, setReal] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    setReal(null)
+    api
+      .readHex(path, 5)
+      .then((dump) => live && setReal(isPdfDump(dump)))
+      .catch(() => live && setReal(false))
+    return () => {
+      live = false
+    }
+  }, [path, rev])
+  if (real === null) return <div className="empty">Loading…</div>
+  if (real) return <iframe className="pdf" src={src} title={path} />
+  return (
+    <>
+      <div className="note">This file is named .pdf but is not a PDF, so it is shown as text.</div>
+      <TextBody path={path} kind="text" rev={rev} />
+    </>
+  )
+}
+
 export function Body({ path, rev }: { path: string; rev: number }) {
   const kind = kindOf(path)
   const src = `${api.assetUrl(path)}?v=${rev}`
@@ -195,7 +219,7 @@ export function Body({ path, rev }: { path: string; rev: number }) {
         </div>
       )
     case 'pdf':
-      return <iframe className="pdf" src={src} title={path} />
+      return <PdfBody path={path} src={src} rev={rev} />
     default:
       return <TextBody path={path} kind={kind} rev={rev} />
   }
