@@ -12,26 +12,57 @@ interface GridNode {
   data: unknown
 }
 
+interface SavedGroup {
+  views: string[]
+  activeView?: string
+}
+
 interface SavedLayout {
   grid?: { root?: GridNode }
   panels?: Record<string, unknown>
+  /** A floating window holds one group (`data`) or a nested grid of groups. */
+  floatingGroups?: { data?: SavedGroup; grid?: { root?: GridNode }; position?: unknown }[]
 }
 
-/** Removes `removed` panels from every group of a saved dockview layout; null when a group would be left empty. */
+/** Every group of a floating window. */
+const floatingLeaves = (f: NonNullable<SavedLayout['floatingGroups']>[number]): SavedGroup[] => {
+  const out: SavedGroup[] = []
+  const visit = (node: GridNode) => {
+    if (node.type === 'branch') return (node.data as GridNode[]).forEach(visit)
+    out.push(node.data as SavedGroup)
+  }
+  if (f.data) out.push(f.data)
+  if (f.grid?.root) visit(f.grid.root)
+  return out
+}
+
+/**
+ * Removes `removed` panels from every group of a saved dockview layout, floating ones included.
+ * Null when a docked group would be left empty; a floating window left empty is dropped.
+ */
 export function withoutPanels(layout: unknown, removed: readonly string[]): unknown | null {
   const saved = structuredClone(layout) as SavedLayout
   const panels = saved?.panels
   if (!panels) return layout
+  const strip = (group: SavedGroup) => {
+    group.views = group.views.filter((v) => !removed.includes(v))
+    if (group.activeView && removed.includes(group.activeView)) group.activeView = group.views[0]
+  }
   let emptied = false
   const visit = (node: GridNode) => {
     if (node.type === 'branch') return (node.data as GridNode[]).forEach(visit)
-    const group = node.data as { views: string[]; activeView?: string }
-    group.views = group.views.filter((v) => !removed.includes(v))
+    const group = node.data as SavedGroup
+    strip(group)
     if (group.views.length === 0) emptied = true
-    else if (group.activeView && removed.includes(group.activeView)) group.activeView = group.views[0]
   }
   if (saved.grid?.root) visit(saved.grid.root)
   if (emptied) return null
+  if (saved.floatingGroups)
+    saved.floatingGroups = saved.floatingGroups.filter((f) => {
+      const groups = floatingLeaves(f)
+      groups.forEach(strip)
+      return groups.some((g) => g.views.length > 0)
+    })
   for (const id of removed) delete panels[id]
   return saved
 }
@@ -93,9 +124,9 @@ function groupsOf(layout: unknown): string[][] {
 export const isCollapsed = (layout: unknown): boolean =>
   groupsOf(layout).some((views) => new Set(views.map(kindOf)).size > 1)
 
-/** Ids of the extra files panes in a saved layout. */
+/** Ids of the extra files panes in a saved layout, docked or floating. */
 export const savedTreePanes = (layout: unknown): string[] =>
-  groupsOf(layout).flat().filter((id) => isTreePane(id) && id !== TREE_PANE)
+  [...groupsOf(layout), ...((layout as SavedLayout)?.floatingGroups ?? []).flatMap(floatingLeaves).map((g) => g.views)].flat().filter((id) => isTreePane(id) && id !== TREE_PANE)
 
 /** Id for a new files pane: one above the highest `tree:<n>` in use. */
 export function nextTreePaneId(existing: readonly string[]): string {
