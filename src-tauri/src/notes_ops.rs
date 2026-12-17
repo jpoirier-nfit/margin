@@ -243,8 +243,10 @@ mod tests {
         let d = tempdir().unwrap();
         let p = create_note(s(d.path()), s(d.path()), "n").unwrap();
         let loaded = save_note(s(d.path()), &p, "mine", None, false).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(30));
         fs::write(&p, "someone else").unwrap();
+        // Another writer's save, dated well after the load: no dependence on the clock moving between calls.
+        let later = std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(loaded + 10.0);
+        fs::File::options().write(true).open(&p).unwrap().set_modified(later).unwrap();
         assert_eq!(save_note(s(d.path()), &p, "x", Some(loaded), false).unwrap_err(), "CHANGED_ON_DISK");
         assert_eq!(fs::read_to_string(&p).unwrap(), "someone else");
         save_note(s(d.path()), &p, "forced", Some(loaded), true).unwrap();

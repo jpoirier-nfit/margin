@@ -849,9 +849,21 @@ mod tests {
         assert_ne!(random_token().unwrap(), token);
     }
 
-    /// A port nothing listens on right now: bind an ephemeral one and let it go.
+    /// A port nothing listens on right now, and a different one on every call. It is taken below
+    /// the OS ephemeral range (49152 and up), so no `bind(0)` or outgoing connection made by a test
+    /// running in parallel can be handed it between this check and the test binding it.
     fn free_port() -> u16 {
-        std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
+        use std::sync::atomic::{AtomicU16, Ordering};
+        // Spread by process id so two test binaries running at once start far apart.
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        let base = 20_000 + (std::process::id() % 500) as u16 * 40;
+        loop {
+            let port = base + NEXT.fetch_add(1, Ordering::SeqCst);
+            assert!(port < 49_152, "no free test port below the ephemeral range");
+            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                return port;
+            }
+        }
     }
 
     fn saved(dir: &Path) -> Value {
@@ -891,7 +903,7 @@ mod tests {
     fn start_back_on_the_preferred_port_after_a_move_replaces_the_token() {
         let d = tempdir().unwrap();
         let preferred = free_port();
-        let elsewhere = std::iter::repeat_with(free_port).find(|p| *p != preferred).unwrap();
+        let elsewhere = free_port();
         write_config(d.path(), &Config { token: TOKEN.into(), port: elsewhere }).unwrap();
         let started = start(d.path(), preferred).unwrap();
         assert_eq!((started.cfg.port, started.moved_from), (preferred, Some(elsewhere)));
