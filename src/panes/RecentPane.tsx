@@ -35,14 +35,15 @@ export function RecentPane() {
   useEffect(() => {
     if (!app.root) return setFiles([])
     let live = true
+    const since = windowSecs ? Date.now() / 1000 - windowSecs : 0
     api
-      .recentFiles(app.root, 0, app.respectIgnore)
+      .recentFiles(app.root, 0, app.respectIgnore, since)
       .then((f) => live && (setFiles(f), setNow(Date.now())))
       .catch(() => live && setFiles([]))
     return () => {
       live = false
     }
-  }, [app.root, app.respectIgnore, app.tick])
+  }, [app.root, app.respectIgnore, app.tick, windowSecs])
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000)
@@ -56,13 +57,13 @@ export function RecentPane() {
     const filtered = files.filter(
       (f) =>
         f.mtime >= cutoff &&
-        (!gitOnly || f.git) &&
+        (!gitOnly || app.git[f.path]) &&
         (!q || f.path.slice(root.length).toLowerCase().includes(q)),
     )
     const cmp = comparators[sort]
     filtered.sort((a, b) => (asc ? cmp(a, b) : cmp(b, a)))
     return filtered
-  }, [files, sort, asc, windowSecs, query, gitOnly, now, app.root])
+  }, [files, app.git, sort, asc, windowSecs, query, gitOnly, now, app.root])
 
   const header = (key: SortKey, label: string) => (
     <button
@@ -102,6 +103,7 @@ export function RecentPane() {
         {rows.slice(0, ROW_CAP).map((f) => {
           const rel = f.path.slice((app.root ?? '').length + 1)
           const dir = rel.slice(0, Math.max(0, rel.length - f.name.length - 1))
+          const git = app.git[f.path]
           return (
             <div
               key={f.path}
@@ -109,7 +111,7 @@ export function RecentPane() {
               onClick={() => select(f.path)}
               title={f.path}
             >
-              <span className={`name${f.git ? ` git-${f.git}` : ''}`}>{f.name}</span>
+              <span className={`name${git ? ` git-${git}` : ''}`}>{f.name}</span>
               <span className="dim ellipsis">{dir || '.'}</span>
               <span className="dim ellipsis">{typeLabel(f.name)}</span>
               <span className="dim ellipsis">{formatSize(f.size)}</span>

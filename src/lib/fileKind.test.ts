@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
+import { canHighlight, extOf, formatSize, HIGHLIGHT_MAX_CHARS, isNote, isPdfDump, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
 
 describe('kindOf', () => {
   it.each([
@@ -64,4 +64,12 @@ describe('isPdfDump', () => {
     ['00000000  20 25 50 44 46 2d                                | %PDF-|\n', false],
     ['', false],
   ])('%j -> %s', (dump, want) => expect(isPdfDump(dump)).toBe(want))
+})
+
+describe('canHighlight', () => {
+  it('highlights up to the limit and not beyond', () => {
+    expect(canHighlight(0)).toBe(true)
+    expect(canHighlight(HIGHLIGHT_MAX_CHARS)).toBe(true)
+    expect(canHighlight(HIGHLIGHT_MAX_CHARS + 1)).toBe(false)
+  })
 })

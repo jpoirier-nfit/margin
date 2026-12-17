@@ -8,9 +8,10 @@ use std::{
     collections::HashMap,
     fs,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant, UNIX_EPOCH},
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -390,6 +391,33 @@ fn line_count(path: &Path) -> Option<u32> {
     Some(buf.split(|&b| b == b'\n').filter(|l| !l.is_empty()).count() as u32)
 }
 
+/// Line counts of untracked files, kept while a file's size and mtime stay the same so a refresh
+/// only reads the files that changed.
+#[derive(Default)]
+struct LineCountCache(HashMap<PathBuf, (SystemTime, u64, Option<u32>)>);
+
+impl LineCountCache {
+    fn count(&mut self, path: &Path) -> Option<u32> {
+        let md = fs::metadata(path).ok()?;
+        let stamp = (md.modified().ok()?, md.len());
+        if let Some((mtime, len, lines)) = self.0.get(path)
+            && (*mtime, *len) == stamp
+        {
+            return *lines;
+        }
+        let lines = line_count(path);
+        self.0.insert(path.to_path_buf(), (stamp.0, stamp.1, lines));
+        lines
+    }
+
+    /// Forgets files that are no longer in `keep`.
+    fn retain_only(&mut self, keep: &std::collections::HashSet<PathBuf>) {
+        self.0.retain(|p, _| keep.contains(p));
+    }
+}
+
+static LINE_COUNTS: LazyLock<Mutex<LineCountCache>> = LazyLock::new(Mutex::default);
+
 /// What changed going from `base` to `compare` (`None` = working tree).
 /// With `since_fork`, the start is the merge-base, so changes that landed on `base` afterwards are hidden.
 pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) -> Result<Compare, String> {
@@ -430,8 +458,12 @@ pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) 
 
     if compare_sha.is_none() {
         let untracked = git.run(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+        let mut cache = LINE_COUNTS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = std::collections::HashSet::new();
         for path in split_nul(&untracked).into_iter().filter(|p| !p.is_empty()) {
-            let lines = line_count(&Path::new(root).join(path));
+            let full = Path::new(root).join(path);
+            let lines = cache.count(&full);
+            seen.insert(full);
             files.push(ChangedFile {
                 path: path.to_string(),
                 old_path: None,
@@ -441,6 +473,7 @@ pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) 
                 binary: lines.is_none(),
             });
         }
+        cache.retain_only(&seen);
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let added = files.iter().filter_map(|f| f.added).sum();
@@ -853,5 +886,23 @@ mod tests {
             .filter(|n| !n.ends_with(".sh"))
             .collect();
         assert!(ran.is_empty(), "the repository ran: {ran:?}");
+    }
+
+    #[test]
+    fn line_count_cache_recounts_only_when_the_file_changes_and_marks_binary() {
+        let d = tempdir().unwrap();
+        let text = d.path().join("a.txt");
+        fs::write(&text, "one\n\ntwo\n").unwrap();
+        let bin = d.path().join("b.bin");
+        fs::write(&bin, [1u8, 0, 2]).unwrap();
+        let mut cache = LineCountCache::default();
+        assert_eq!(cache.count(&text), Some(2));
+        assert_eq!(cache.count(&text), Some(2));
+        assert_eq!(cache.count(&bin), None);
+        fs::write(&text, "one\ntwo\nthree\nfour\n").unwrap();
+        assert_eq!(cache.count(&text), Some(4));
+        cache.retain_only(&std::iter::once(bin.clone()).collect());
+        assert_eq!(cache.0.len(), 1);
+        assert_eq!(cache.count(&d.path().join("missing")), None);
     }
 }

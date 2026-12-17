@@ -5,6 +5,7 @@ import { loadApp, readJson } from './persisted'
 import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
 import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
 import type { SearchMode } from './search'
+import { singleFlight } from './singleFlight'
 import {
   blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane, type PaneView, type PaneViews,
 } from './treePanes'
@@ -124,11 +125,14 @@ function dirsOf(paths: string[]): Set<string> {
   return dirs
 }
 
-export async function refreshGit() {
-  if (!state.root) return
-  const git = await api.gitStatus(state.root)
+/** One `git status` at a time: a burst of fs batches costs one run in flight and one follow-up. */
+export const refreshGit = singleFlight(async () => {
+  const root = state.root
+  if (!root) return
+  const git = await api.gitStatus(root)
+  if (state.root !== root) return
   set({ git, dirtyDirs: dirsOf(Object.keys(git)) })
-}
+})
 
 /** Points the filesystem watcher and git status at the current root. */
 async function followRoot() {

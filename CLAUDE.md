@@ -116,6 +116,6 @@ other states. Sample data is fictional by design; never put real paths or file n
   clicked image is fetched over https, because `img-src` allows `https:` and not `http:`. The tradeoff: once
   clicked, the image host sees the request (no referrer is sent), and an http-only host does not load. Every
   other src (relative, asset, data) is passed through unchanged.
-- The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/` and
-  `.git/packed-refs`, so branch moves refresh the git panes.
+- The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/`,
+  `.git/packed-refs` and `.git/FETCH_HEAD`, so branch moves and fetches refresh the git panes.
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.

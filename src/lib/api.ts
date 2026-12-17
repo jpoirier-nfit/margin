@@ -51,8 +51,9 @@ export const api = {
   stat: (path: string) => invoke<Entry>('stat_path', { path }),
   listDir: (path: string, respectIgnore: boolean) =>
     invoke<Entry[]>('list_dir', { path, respectIgnore }),
-  recentFiles: (root: string, limit: number, respectIgnore: boolean) =>
-    invoke<Entry[]>('recent_files', { root, limit, respectIgnore }),
+  /** `since` is an epoch-seconds cutoff on mtime; 0 means every file. */
+  recentFiles: (root: string, limit: number, respectIgnore: boolean, since = 0) =>
+    invoke<Entry[]>('recent_files', { root, limit, respectIgnore, since }),
   gitStatus: (root: string) => invoke<Record<string, string>>('git_status', { root }),
   readText: (path: string, maxBytes: number) =>
     invoke<TextFile>('read_text', { path, maxBytes }),

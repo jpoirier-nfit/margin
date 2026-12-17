@@ -2,7 +2,7 @@ import hljs from 'highlight.js/lib/common'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
-import { extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
+import { canHighlight, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { GitTabs } from './DiffView'
@@ -20,6 +20,7 @@ const LANG: Record<string, string> = {
 
 function Code({ text, path }: { text: string; path: string }) {
   const html = useMemo(() => {
+    if (!canHighlight(text.length)) return null
     const ext = extOf(path).replace(/^\./, '')
     const lang = LANG[ext] ?? ext
     if (hljs.getLanguage(lang)) return hljs.highlight(text, { language: lang }).value

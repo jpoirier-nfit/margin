@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChangedFile, GitInfo } from '../lib/api'
 import { describeCompare, rev, type Mode, type RefSel } from '../lib/compare'
 import {
   canSwap, markReviewed, openDiff, reviewedFor, selectionFor, setBase, setCompare, setMode, swap, useGit,
 } from '../lib/gitStore'
 import { useApp } from '../lib/store'
+import { visibleRange } from '../lib/windowing'
 
 const STATUS: Record<ChangedFile['status'], { letter: string; cls: string }> = {
   added: { letter: 'A', cls: 'st-a' },
@@ -112,6 +113,43 @@ function FileRow({ f, selected, onOpen }: { f: ChangedFile; selected: boolean; o
   )
 }
 
+const ROW_HEIGHT = 24
+
+/** Only the rows in view are in the DOM; the list can hold thousands of files. */
+function ChangeList({ files, root, selected, onOpen }: {
+  files: ChangedFile[]
+  root: string
+  selected: string | null
+  onOpen: (abs: string) => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState({ top: 0, height: 0 })
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const measure = () => setView({ top: el.scrollTop, height: el.clientHeight })
+    measure()
+    const watch = new ResizeObserver(measure)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+  const { start, end } = visibleRange(view.top, view.height, ROW_HEIGHT, files.length)
+  return (
+    <div
+      ref={box}
+      className="change-list"
+      onScroll={(e) => setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}
+    >
+      <div style={{ height: start * ROW_HEIGHT }} />
+      {files.slice(start, end).map((f) => {
+        const abs = `${root}/${f.path}`
+        return <FileRow key={f.path} f={f} selected={selected === abs} onOpen={() => onOpen(abs)} />
+      })}
+      <div style={{ height: (files.length - end) * ROW_HEIGHT }} />
+    </div>
+  )
+}
+
 export function ChangesPane() {
   const app = useApp()
   const g = useGit()
@@ -156,12 +194,7 @@ export function ChangesPane() {
       ) : g.changes.files.length === 0 ? (
         <div className="empty">No changes between these two points.</div>
       ) : (
-        <div className="change-list">
-          {g.changes.files.map((f) => {
-            const abs = `${root}/${f.path}`
-            return <FileRow key={f.path} f={f} selected={app.selected === abs} onOpen={() => openDiff(abs)} />
-          })}
-        </div>
+        <ChangeList files={g.changes.files} root={root} selected={app.selected} onOpen={openDiff} />
       )}
     </div>
   )

@@ -326,7 +326,7 @@ fn get_state(ui: &UiState) -> Result<Value, String> {
         "recent_changed": [],
     });
     if let Some(root) = ui.root.as_deref() {
-        let recent = fs_ops::recent_files(root, 10, true).unwrap_or_default();
+        let recent = fs_ops::recent_files(root, 10, true, 0.0).unwrap_or_default();
         state["recent_changed"] = recent
             .iter()
             .map(|e| json!({"path": e.path, "modified": e.mtime, "age_seconds": (now - e.mtime).max(0.0).round()}))
@@ -346,7 +346,7 @@ fn list_notes(root: &Path, dir: Option<&str>) -> Result<Value, String> {
     if !base.is_dir() {
         return Err(format!("{}: not a folder", base.display()));
     }
-    let mut notes: Vec<(f64, u64, PathBuf)> = fs_ops::recent_files(&base.to_string_lossy(), 0, true)?
+    let mut notes: Vec<(f64, u64, PathBuf)> = fs_ops::recent_files(&base.to_string_lossy(), 0, true, 0.0)?
         .into_iter()
         .filter(|e| is_note_path(Path::new(&e.path)))
         .map(|e| (e.mtime, e.size, PathBuf::from(e.path)))

@@ -8,11 +8,26 @@ use fs_ops::{Entry, TextFile};
 use git_ops::{Compare, GitInfo};
 use search_ops::{ContentHit, NameHit};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use std::{collections::HashMap, path::Path, sync::Mutex, sync::mpsc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Mutex, atomic::{AtomicU64, Ordering}, mpsc},
+    time::Duration,
+};
 use tauri::{AppHandle, Emitter, State};
+
+/// Ticket of the newest content search; older ones stop walking when it moves.
+static CONTENT_SEARCH: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
 struct WatchState(Mutex<Option<RecommendedWatcher>>);
+
+/// Runs blocking filesystem or git work off the async runtime so it cannot starve other commands.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("task: {e}"))?
+}
 
 #[tauri::command]
 async fn canonicalize_path(path: String) -> Result<String, String> {
@@ -26,17 +41,22 @@ async fn stat_path(path: String) -> Result<Entry, String> {
 
 #[tauri::command]
 async fn list_dir(path: String, respect_ignore: bool) -> Result<Vec<Entry>, String> {
-    fs_ops::list_dir(&path, respect_ignore)
+    blocking(move || fs_ops::list_dir(&path, respect_ignore)).await
 }
 
 #[tauri::command]
-async fn recent_files(root: String, limit: usize, respect_ignore: bool) -> Result<Vec<Entry>, String> {
-    fs_ops::recent_files(&root, limit, respect_ignore)
+async fn recent_files(
+    root: String,
+    limit: usize,
+    respect_ignore: bool,
+    since: Option<f64>,
+) -> Result<Vec<Entry>, String> {
+    blocking(move || fs_ops::recent_files(&root, limit, respect_ignore, since.unwrap_or(0.0))).await
 }
 
 #[tauri::command]
 async fn git_status(root: String) -> HashMap<String, String> {
-    fs_ops::git_status(&root)
+    blocking(move || Ok(fs_ops::git_status(&root))).await.unwrap_or_default()
 }
 
 #[tauri::command]
@@ -51,7 +71,7 @@ async fn read_hex(path: String, max_bytes: u64) -> Result<String, String> {
 
 #[tauri::command]
 async fn git_info(root: String) -> GitInfo {
-    git_ops::info(&root)
+    blocking(move || Ok(git_ops::info(&root))).await.unwrap_or_default()
 }
 
 #[tauri::command]
@@ -61,7 +81,7 @@ async fn git_compare(
     compare: Option<String>,
     since_fork: bool,
 ) -> Result<Compare, String> {
-    git_ops::compare(&root, &base, compare.as_deref(), since_fork)
+    blocking(move || git_ops::compare(&root, &base, compare.as_deref(), since_fork)).await
 }
 
 #[tauri::command]
@@ -72,12 +92,12 @@ async fn git_file_diff(
     path: String,
     old_path: Option<String>,
 ) -> Result<String, String> {
-    git_ops::file_diff(&root, &base_sha, compare.as_deref(), &path, old_path.as_deref())
+    blocking(move || git_ops::file_diff(&root, &base_sha, compare.as_deref(), &path, old_path.as_deref())).await
 }
 
 #[tauri::command]
 async fn git_fetch(root: String) -> Result<(), String> {
-    git_ops::fetch(&root)
+    blocking(move || git_ops::fetch(&root)).await
 }
 
 #[tauri::command]
@@ -124,8 +144,11 @@ async fn search_contents(
     limit: usize,
     respect_ignore: bool,
 ) -> Result<Vec<ContentHit>, String> {
+    // A newer search supersedes this one: its walk stops at the next file.
+    let ticket = CONTENT_SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
-        search_ops::search_contents(&root, &query, regex, case_sensitive, limit, respect_ignore)
+        let cancelled = || CONTENT_SEARCH.load(Ordering::SeqCst) != ticket;
+        search_ops::search_contents(&root, &query, regex, case_sensitive, limit, respect_ignore, &cancelled)
     })
     .await
     .map_err(|e| format!("search: {e}"))?
@@ -180,11 +203,12 @@ fn is_app_url(url: &tauri::Url, dev: bool) -> bool {
     }
 }
 
-/// Paths whose changes are not worth a refresh. Branch and HEAD moves inside `.git` are kept.
+/// Paths whose changes are not worth a refresh. Branch and HEAD moves and fetches inside `.git` are kept.
 fn is_noise(path: &str) -> bool {
     if path.contains("/.git/") {
         let keep = path.ends_with("/.git/HEAD")
             || path.ends_with("/.git/packed-refs")
+            || path.ends_with("/.git/FETCH_HEAD")
             || path.contains("/.git/refs/");
         return !keep || path.ends_with(".lock");
     }
@@ -303,6 +327,7 @@ mod tests {
         assert!(!is_noise("/r/src/main.rs"));
         assert!(!is_noise("/r/.git/HEAD"));
         assert!(!is_noise("/r/.git/refs/heads/main"));
+        assert!(!is_noise("/r/.git/FETCH_HEAD"));
         assert!(is_noise("/r/.git/refs/heads/main.lock"));
         assert!(is_noise("/r/.git/index"));
         assert!(is_noise("/r/.git/objects/ab/cdef"));
