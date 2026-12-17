@@ -1,8 +1,9 @@
 # Margin
 
 A read-only review app for macOS: look at files and at what AI workflows changed. It never changes code or other
-files in the trees it shows; it writes only the notes the owner edits, and a fetch the owner asks for
-updates remote-tracking refs under `.git`. Tauri 2 (Rust backend) + React/TypeScript frontend. Solo project.
+files in the trees it shows; it writes only the notes the owner edits, the file-tree operations the owner
+runs (move, copy, rename, new folder or file, move to Trash), and a fetch the owner asks for updates
+remote-tracking refs under `.git`. Tauri 2 (Rust backend) + React/TypeScript frontend. Solo project.
 
 The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature.
 
@@ -20,6 +21,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; `gitStore.ts` and `theme.ts` are the other two stores |
 | `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
 | `src/lib/persisted.ts` | validates everything read back from localStorage (unit tested) |
+| `src/lib/fileOps.ts` | file operation records and actions, the session undo/redo stack, cut/copy clipboard, multi-select helpers (unit tested, no I/O) |
+| `src/lib/settings.ts` | program settings (`fileOps` switches), validated on load (unit tested) |
 | `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
 | `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview; links open in the browser |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
@@ -29,7 +32,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
-| `src-tauri/src/notes_ops.rs` | the only writes: create folder, create note, save note |
+| `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
+| `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/lib.rs` | Tauri commands, the fs watcher, updater status commands |
 | `scripts/` | self-update pipeline (see below) and `screenshot.sh` |
 | `.github/workflows/release.yml` | builds the universal .dmg into a draft Release for a version tag on `main` |
@@ -37,20 +41,28 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 
 ## Rules
 
-- **Reviewing is read-only.** The only code that writes into a reviewed tree is `src-tauri/src/notes_ops.rs`
-  and `git_ops::fetch` (remote-tracking refs, when the owner fetches or turns on auto-sync, which is off by
-  default). `bridge.rs` writes `bridge.json` in the state dir. `notes_ops.rs` can: create a
-  folder, create a note, save a note. Notes are `.md`, `.markdown` and `.txt` only; saves are atomic, never
-  overwrite on create, refuse a file that changed on disk, and stay inside the root (symlinks included).
-  Code and every other file type stay read-only. Margin is not a code editor: do not add syntax-highlighted
-  editing, rename or delete without the owner asking.
+- **Reviewing is read-only.** Two modules write into a reviewed tree, plus `git_ops::fetch` (remote-tracking
+  refs, when the owner fetches or turns on auto-sync, which is off by default). `bridge.rs` writes
+  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only.
+  - `src-tauri/src/notes_ops.rs` edits text: create a folder, create a note, save a note. Notes are `.md`,
+    `.markdown` and `.txt` only; saves are atomic, never overwrite on create, refuse a file that changed on
+    disk, and stay inside the root (symlinks included). Editing the contents of any other file type stays off.
+  - `src-tauri/src/file_ops.rs` runs file-tree operations the owner starts: move, copy, duplicate, rename,
+    new folder, new file (notes only unless "any file type" is on in Settings), move to Trash and put back.
+    It never deletes permanently (a replaced item goes to the Trash), stays inside the root without
+    following a symlink item, refuses the root, home, `/` and `.git` in any case, and puts earlier items back
+    when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
+    switch is off.
+  Margin is not a code editor: do not add syntax-highlighted editing or a third write path without the owner
+  asking.
 - A new filesystem query goes in `fs_ops.rs`, a git query in `git_ops.rs` run through `git_ops::Git`, each
   with a test, then a thin command in `lib.rs`,
   then a wrapper in `api.ts`. Tauri commands that do I/O are `async` so they stay off the main thread.
 - Panes share state through the stores (`useApp()`, `useGit()`, the theme hook); they do not talk to each other directly.
 - `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
-- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `activePane` and `panes`; back/forward history is per session and not loaded), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout) and `margin.theme.v1`.
+- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `activePane` and `panes`; back/forward history is per session and not loaded), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout), `margin.theme.v1`
+  and `margin.settings.v1` (`fileOps` switches, checked by `settings.ts`). File-operation undo history is per session and not saved.
   `persisted.ts` checks every field on load, so add a new field there too. Renaming or reshaping one needs a new
   storage key version, or old saved state breaks the app on launch.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
