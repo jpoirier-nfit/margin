@@ -7,6 +7,7 @@ import { GitPane } from './panes/GitPane'
 import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { ConnectClaude } from './ConnectClaude'
+import { HiddenMenu } from './HiddenMenu'
 import { startBridge } from './lib/bridge'
 import { QuickLook } from './QuickLook'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
@@ -208,6 +209,7 @@ export default function App() {
                     {PANES[id].title}
                   </button>
                 ))}
+                <HiddenMenu />
               </div>
             </>
           )}

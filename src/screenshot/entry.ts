@@ -18,6 +18,9 @@ void import('../main').then(async () => {
     const git = await import('../lib/gitStore')
     git.openDiff(`${ROOT}/src/components/Header.tsx`)
   }
+  if (scene === 'hidden') {
+    setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'View')?.click(), 800)
+  }
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search') return
   const store = await import('../lib/store')
   if (scene === 'notes') store.setEditPath(NOTE)
