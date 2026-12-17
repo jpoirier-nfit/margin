@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane } from './treePanes'
+import { treePaneTitle, blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane } from './treePanes'
 
 describe('foldersBetween', () => {
   it('lists the folders from the root down to the file, root excluded', () => {
@@ -46,4 +46,14 @@ describe('pane views', () => {
   it('removes a pane without touching the others', () => {
     expect(withoutPane({ a: live, b: other }, 'a')).toEqual({ b: other })
   })
+})
+
+describe('treePaneTitle', () => {
+  it.each([
+    ['/Users/demo/product', 'product'],
+    ['/Users/demo/cognitor/', 'cognitor'],
+    ['/', '/'],
+    [null, 'Files'],
+    ['', 'Files'],
+  ])('titles %s as %s', (root, title) => expect(treePaneTitle(root)).toBe(title))
 })

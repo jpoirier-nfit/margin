@@ -42,3 +42,10 @@ export const withFolders = (expanded: string[], folders: string[]): string[] => 
   ...expanded,
   ...folders.filter((f) => !expanded.includes(f)),
 ]
+
+/** The tab title of a files pane: the folder name of its root, or "Files" when it has none. */
+export function treePaneTitle(root: string | null): string {
+  const trimmed = (root ?? '').replace(/\/+$/, '')
+  if (trimmed === '') return root ? '/' : 'Files'
+  return trimmed.split('/').pop() || 'Files'
+}
