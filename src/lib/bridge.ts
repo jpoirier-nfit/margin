@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { expand, getApp, openFile } from './store'
+import { expand, getApp, openFile, type AppState } from './store'
 import type { BridgeStatus } from './bridgeNotice'
 
 const DEBOUNCE_MS = 300
@@ -10,6 +10,14 @@ function noteIsDirty(): boolean {
   return document.querySelector('.note-status.unsaved, .note-status.saving, .note-status.conflict, .note-status.error') !== null
 }
 
+/**
+ * Whether any note has edits not on disk: the open editor's, or a note in a background tab whose
+ * save on close has not landed (it stays in `dirtyNotes` until it does).
+ */
+export function hasUnsavedNotes(app: Pick<AppState, 'editPath' | 'dirtyNotes'>, editorDirty: boolean): boolean {
+  return (app.editPath !== null && editorDirty) || app.dirtyNotes.length > 0
+}
+
 function snapshot() {
   const app = getApp() as unknown as Record<string, unknown>
   const pinned = Array.isArray(app.pinned) ? app.pinned.filter((p) => typeof p === 'string') : []
@@ -17,7 +25,7 @@ function snapshot() {
     root: getApp().root,
     selected: getApp().selected,
     editPath: getApp().editPath,
-    dirty: getApp().editPath !== null && noteIsDirty(),
+    dirty: hasUnsavedNotes(getApp(), noteIsDirty()),
     pinned,
   }
 }

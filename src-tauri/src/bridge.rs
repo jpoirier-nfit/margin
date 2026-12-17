@@ -182,7 +182,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_get_state",
             "title": "Margin state",
-            "description": "What Margin is showing: open folder, selected file, the note in the editor and whether it has unsaved edits, pinned files, the 10 most recently changed files, and the git branch.",
+            "description": "What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, and the git branch.",
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true}
         },
@@ -324,7 +324,7 @@ fn get_state(ui: &UiState) -> Result<Value, String> {
         "root": ui.root,
         "selected_file": ui.selected,
         "open_note": ui.edit_path,
-        "note_has_unsaved_edits": ui.edit_path.is_some() && ui.dirty,
+        "note_has_unsaved_edits": ui.dirty,
         "pinned_files": ui.pinned,
         "recent_changed": [],
     });
@@ -825,6 +825,11 @@ mod tests {
         assert_eq!(s["pinned_files"], json!(["/x/p.md"]));
         assert_eq!(s["recent_changed"].as_array().unwrap().len(), 1);
         assert!(s["recent_changed"][0]["age_seconds"].is_number());
+
+        // A note in a background tab whose save has not landed still counts, with no note in the editor.
+        let background = Mutex::new(UiState { dirty: true, ..UiState::default() });
+        let b = call(&background, "margin_get_state", json!({}))["result"]["structuredContent"].clone();
+        assert_eq!((b["open_note"].clone(), b["note_has_unsaved_edits"].clone()), (Value::Null, json!(true)));
 
         let empty = call(&Mutex::new(UiState::default()), "margin_get_state", json!({}));
         let e = &empty["result"]["structuredContent"];
