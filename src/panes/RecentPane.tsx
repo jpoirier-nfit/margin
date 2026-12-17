@@ -33,41 +33,42 @@ export function RecentPane() {
   const [query, setQuery] = useState('')
   const [gitOnly, setGitOnly] = useState(false)
   const [now, setNow] = useState(Date.now())
-  const [hiddenCount, setHiddenCount] = useState(0)
   const [reveal, setReveal] = useState(false)
 
   useEffect(() => {
     if (!app.root) return setFiles([])
     let live = true
     const since = windowSecs ? Date.now() / 1000 - windowSecs : 0
+    // Hidden files come back flagged, so the "N hidden" count follows the same filters as the rows.
     api
-      .recentFiles(app.root, 0, app.respectIgnore, since, reveal)
-      .then((r) => live && (setFiles(r.files), setHiddenCount(r.hidden), setNow(Date.now())))
-      .catch(() => live && (setFiles([]), setHiddenCount(0)))
+      .recentFiles(app.root, 0, app.respectIgnore, since, true)
+      .then((r) => live && (setFiles(r.files), setNow(Date.now())))
+      .catch(() => live && setFiles([]))
     return () => {
       live = false
     }
-  }, [app.root, app.respectIgnore, app.tick, windowSecs, reveal])
+  }, [app.root, app.respectIgnore, app.tick, windowSecs])
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(id)
   }, [])
 
-  const rows = useMemo(() => {
+  const { rows, hiddenCount } = useMemo(() => {
     const root = app.root ?? ''
     const q = query.toLowerCase()
     const cutoff = windowSecs ? now / 1000 - windowSecs : 0
-    const filtered = files.filter(
+    const matching = files.filter(
       (f) =>
         f.mtime >= cutoff &&
         (!gitOnly || app.git[f.path]) &&
         (!q || f.path.slice(root.length).toLowerCase().includes(q)),
     )
+    const filtered = reveal ? matching : matching.filter((f) => !f.hidden)
     const cmp = comparators[sort]
     filtered.sort((a, b) => (asc ? cmp(a, b) : cmp(b, a)))
-    return filtered
-  }, [files, app.git, sort, asc, windowSecs, query, gitOnly, now, app.root])
+    return { rows: filtered, hiddenCount: matching.filter((f) => f.hidden).length }
+  }, [files, app.git, sort, asc, windowSecs, query, gitOnly, now, app.root, reveal])
 
   const header = (key: SortKey, label: string) => (
     <button

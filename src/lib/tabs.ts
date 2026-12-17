@@ -37,7 +37,12 @@ export interface OpenResult {
   tabs: Tabs
   /** The tab cap is reached and every tab is pinned or dirty, so nothing was opened. */
   refused: boolean
+  /** A tab Claude opened was closed to make room for another one Claude asked for. */
+  closedClaudeTab?: string
 }
+
+/** Whether `p` is a file under `root`; the disk root `/` holds every other absolute path. */
+export const isUnder = (root: string, p: string) => (root === '/' ? p.startsWith('/') && p !== '/' : p.startsWith(`${root}/`))
 
 const touch = (recent: string[], path: string) => [...recent.filter((p) => p !== path), path]
 
@@ -62,11 +67,21 @@ export function openTab(t: Tabs, path: string, permanent: boolean, keep: Protect
   let recent = touch(t.recent, path)
   if (tabs.length > MAX_TABS) {
     const victim = evictable(t, keep)
-    if (victim === null) return { tabs: t, refused: true }
-    tabs = tabs.filter((x) => x.path !== victim)
-    recent = recent.filter((p) => p !== victim)
+    // A file Claude asks for replaces the oldest tab Claude opened rather than failing out of sight.
+    const claudeVictim = victim === null && source === 'claude' ? oldestClaudeTab(t, keep) : null
+    if (victim === null && claudeVictim === null) return { tabs: t, refused: true }
+    const gone = victim ?? claudeVictim
+    tabs = tabs.filter((x) => x.path !== gone)
+    recent = recent.filter((p) => p !== gone)
+    if (claudeVictim) return { tabs: { tabs, active: path, recent }, refused: false, closedClaudeTab: claudeVictim }
   }
   return { tabs: { tabs, active: path, recent }, refused: false }
+}
+
+/** The least recently shown tab Claude opened that is neither pinned nor dirty. */
+function oldestClaudeTab(t: Tabs, keep: Protected): string | null {
+  const order = [...t.tabs].sort((a, b) => t.recent.indexOf(a.path) - t.recent.indexOf(b.path))
+  return order.find((x) => isClaudeTab(x) && !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path))?.path ?? null
 }
 
 /** The tab the cap closes: a preview tab first, otherwise the least recently shown permanent tab; never pinned or dirty. */
@@ -93,13 +108,15 @@ export function dropTabs(t: Tabs, gone: ReadonlySet<string>): Tabs {
 
 export const closeTab = (t: Tabs, path: string): Tabs => dropTabs(t, new Set([path]))
 
-/** Closes every tab except `path`, the pinned ones and the ones Claude opened. */
-export const closeOthers = (t: Tabs, path: string, pinned: readonly string[]): Tabs =>
-  dropTabs(t, new Set(t.tabs.filter((x) => x.path !== path && !pinned.includes(x.path) && !isClaudeTab(x)).map((x) => x.path)))
+const closable = (x: Tab, keep: Protected) => !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path) && !isClaudeTab(x)
 
-/** Closes every tab except the pinned ones and the ones Claude opened. */
-export const closeAll = (t: Tabs, pinned: readonly string[]): Tabs =>
-  dropTabs(t, new Set(t.tabs.filter((x) => !pinned.includes(x.path) && !isClaudeTab(x)).map((x) => x.path)))
+/** Closes every tab except `path`, the pinned and dirty ones and the ones Claude opened. */
+export const closeOthers = (t: Tabs, path: string, keep: Protected): Tabs =>
+  dropTabs(t, new Set(t.tabs.filter((x) => x.path !== path && closable(x, keep)).map((x) => x.path)))
+
+/** Closes every tab except the pinned and dirty ones and the ones Claude opened. */
+export const closeAll = (t: Tabs, keep: Protected): Tabs =>
+  dropTabs(t, new Set(t.tabs.filter((x) => closable(x, keep)).map((x) => x.path)))
 
 /** Moves the tab `from` to where the tab `to` is. */
 export function moveTab(t: Tabs, from: string, to: string): Tabs {
@@ -116,7 +133,7 @@ export const toSaved = (t: Tabs): SavedTabs => ({ tabs: t.tabs, active: t.active
 /** Rebuilds tabs from storage: only files under `root`, and the active tab last in the recency order. */
 export function restoreTabs(saved: SavedTabs | undefined, root: string | null): Tabs {
   if (!saved || !root) return emptyTabs
-  const tabs = saved.tabs.filter((x) => x.path.startsWith(`${root}/`)).slice(0, MAX_TABS)
+  const tabs = saved.tabs.filter((x) => isUnder(root, x.path)).slice(0, MAX_TABS)
   const active = saved.active !== null && tabs.some((x) => x.path === saved.active) ? saved.active : null
   const recent = tabs.map((x) => x.path).filter((p) => p !== active)
   return { tabs, active, recent: active ? [...recent, active] : recent }

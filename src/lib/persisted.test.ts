@@ -129,3 +129,12 @@ describe('savedTabs', () => {
     expect(loadApp({ tabsByRoot: [1, 2] }).tabsByRoot).toEqual({})
   })
 })
+
+describe('saved records', () => {
+  it('a saved __proto__ key is dropped instead of becoming the prototype', () => {
+    const sel = { base: { kind: 'rev', value: 'HEAD' }, compare: { kind: 'worktree' }, mode: 'direct' }
+    const g = loadGit(readJson(JSON.stringify({ selections: { '/r': sel } }).replace('{"/r"', `{"__proto__":${JSON.stringify(sel)},"/r"`)))
+    expect(Object.getPrototypeOf(g.selections)).toBe(Object.prototype)
+    expect(Object.keys(g.selections)).toEqual(['/r'])
+  })
+})

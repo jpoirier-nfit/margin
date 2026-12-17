@@ -171,7 +171,7 @@ export function ChangesPane() {
   const hiddenFiles = g.changes?.hidden_files ?? []
   const hiddenPaths = new Set(hiddenFiles.map((f) => f.path))
   const shown = reveal && hiddenFiles.length
-    ? [...(g.changes?.files ?? []), ...hiddenFiles].sort((a, b) => a.path.localeCompare(b.path))
+    ? [...(g.changes?.files ?? []), ...hiddenFiles].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     : (g.changes?.files ?? [])
 
   return (

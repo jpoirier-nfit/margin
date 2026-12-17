@@ -21,6 +21,8 @@ function recordOf<T>(v: unknown, item: (x: unknown) => T | null): Record<string,
   const out: Record<string, T> = {}
   if (!isRecord(v)) return out
   for (const [k, x] of Object.entries(v)) {
+    // A saved "__proto__" key would set the record's prototype instead of adding an entry.
+    if (k === '__proto__') continue
     const ok = item(x)
     if (ok !== null) out[k] = ok
   }

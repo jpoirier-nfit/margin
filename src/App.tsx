@@ -1,6 +1,7 @@
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
 import { ChangesPane } from './panes/ChangesPane'
 import { GitPane } from './panes/GitPane'
@@ -12,6 +13,8 @@ import { ConflictDialog, EDIT_MENU, FileOpsToast, useFileOpsShortcuts } from './
 import { SettingsMenu } from './SettingsMenu'
 import { startBridge } from './lib/bridge'
 import { bindCloseTabToMenu } from './lib/closeTab'
+import { flushNotes, unsavedNotes } from './lib/noteSaver'
+import { confirmUnsaved } from './lib/unsavedPrompt'
 import { QuickLook } from './QuickLook'
 import { openGitAuthDialog } from './lib/gitAuth'
 import { GitAuthDialog } from './panes/GitAuthDialog'
@@ -76,6 +79,25 @@ export default function App() {
   }, [])
 
   useEffect(() => startBridge(subscribe), [])
+
+  // Closing the window saves open notes first and asks before losing edits that could not be saved.
+  useEffect(() => {
+    let off: (() => void) | undefined
+    try {
+      void getCurrentWindow()
+        .onCloseRequested(async (e) => {
+          await flushNotes(unsavedNotes())
+          const left = unsavedNotes().length
+          if (!left) return
+          const what = left === 1 ? 'A note has edits' : `${left} notes have edits`
+          if (!(await confirmUnsaved(`${what} that could not be saved. Close Margin anyway? Those edits will be lost.`))) e.preventDefault()
+        })
+        .then((f) => (off = f), () => undefined)
+    } catch {
+      // Not running in a Tauri window (the screenshot harness).
+    }
+    return () => off?.()
+  }, [])
   useEffect(() => void bindCloseTabToMenu(EDIT_MENU), [])
 
   useEffect(() => {
@@ -104,9 +126,24 @@ export default function App() {
     applyMinimums(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
+    // A sash drag fires this on every frame: the save waits for a pause, and the View menu re-renders
+    // only when the set of open panes changes.
+    let saveTimer: ReturnType<typeof setTimeout> | undefined
+    let openIds = ''
     e.api.onDidLayoutChange(() => {
-      localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()))
-      force((n) => n + 1)
+      clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        try {
+          localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()))
+        } catch {
+          // Storage full or unavailable: the layout is not saved this time.
+        }
+      }, 300)
+      const ids = e.api.panels.map((p) => p.id).sort().join('\n')
+      if (ids !== openIds) {
+        openIds = ids
+        force((n) => n + 1)
+      }
     })
   }
 

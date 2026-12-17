@@ -11,13 +11,15 @@ import {
   type RepoScanResult,
 } from './repoSelect'
 import { singleFlight } from './singleFlight'
+import { flushNotes, remapDrafts, unsavedNotes } from './noteSaver'
 import { remapPath } from './treeSelection'
+import { confirmUnsaved } from './unsavedPrompt'
 import {
   blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane, type PaneView, type PaneViews,
 } from './treePanes'
 import { nextTreePaneId, TREE_PANE } from './panes'
 import {
-  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, moveTab, openTab, promoteTab, restoreTabs, toSaved,
+  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, isUnder, moveTab, openTab, promoteTab, restoreTabs, toSaved,
   type SavedTabs, type Tabs,
 } from './tabs'
 
@@ -125,7 +127,12 @@ else if (state.selected) state.tabs = openTab(state.tabs, state.selected, false,
 
 const listeners = new Set<() => void>()
 
-const protection = () => ({ pinned: state.pinned, dirty: state.dirtyNotes })
+/** Tabs the cap never closes: pinned ones, notes with unsaved edits and the note open in the editor. */
+const protectionOf = (s: Pick<AppState, 'dirtyNotes' | 'editPath'>, pinned: string[]) => ({
+  pinned,
+  dirty: s.editPath ? [...s.dirtyNotes, s.editPath] : s.dirtyNotes,
+})
+const protection = () => protectionOf(state, state.pinned)
 /**
  * Keeps `selected` and the active tab in step. A change of root brings in that root's tabs; a change
  * of `selected` alone (history, a pane switch) shows that file in a tab, as a preview when it has none.
@@ -139,8 +146,8 @@ function withTabs(before: AppState, patch: Partial<AppState>): Partial<AppState>
   let selected = patch.selected === undefined ? before.selected : patch.selected
   if (rootChanged && tabs.active) selected = tabs.active
   if (selected !== null && tabs.active !== selected) {
-    tabs = root && selected.startsWith(`${root}/`)
-      ? openTab(tabs, selected, false, { pinned: pinsFor(before.pinsByRoot, root), dirty: before.dirtyNotes }).tabs
+    tabs = root && isUnder(root, selected)
+      ? openTab(tabs, selected, false, protectionOf(before, pinsFor(before.pinsByRoot, root))).tabs
       : { ...tabs, active: null }
   } else if (selected === null && tabs.active !== null) tabs = { ...tabs, active: null }
   return { ...patch, tabs, selected }
@@ -158,7 +165,11 @@ function set(patch: Partial<AppState>) {
   }
   if (patch.root !== undefined || patch.selected !== undefined) queueMicrotask(() => void updateRepo())
   const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
-  localStorage.setItem(KEY, JSON.stringify(persisted))
+  try {
+    localStorage.setItem(KEY, JSON.stringify(persisted))
+  } catch {
+    // Storage full or unavailable: the app keeps working on the state in memory.
+  }
   listeners.forEach((l) => l())
 }
 
@@ -311,9 +322,12 @@ export async function resumeRoot() {
  */
 export function openFile(path: string, permanent = false, source?: 'claude') {
   if (!state.root) return set({ selected: path })
-  const { tabs, refused } = openTab(state.tabs, path, permanent, protection(), source)
+  const { tabs, refused, closedClaudeTab } = openTab(state.tabs, path, permanent, protection(), source)
   if (refused) return set({ tabNotice: 'Too many open tabs: close one to open another.' })
-  set({ tabs, selected: path, cursor: path, tabNotice: null, history: visitPlace(state.history, { root: state.root, path }) })
+  const tabNotice = closedClaudeTab
+    ? `Closed the tab Claude opened longest ago ("${closedClaudeTab.slice(closedClaudeTab.lastIndexOf('/') + 1)}") to make room; nothing was lost.`
+    : null
+  set({ tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
 }
 
 export const select = (selected: string | null) => (selected ? openFile(selected) : set({ selected }))
@@ -330,9 +344,18 @@ function setTabs(tabs: Tabs) {
   const closed = new Set(state.tabs.tabs.map((t) => t.path).filter((p) => !tabs.tabs.some((t) => t.path === p)))
   set({ tabs, selected: tabs.active, ...(state.editPath && closed.has(state.editPath) && { editPath: null }) })
 }
-export const closeFileTab = (path: string) => setTabs(closeTab(state.tabs, path))
-export const closeOtherTabs = (path: string) => setTabs(closeOthers(state.tabs, path, state.pinned))
-export const closeAllTabs = () => setTabs(closeAll(state.tabs, state.pinned))
+/** Closes a tab. A note with unsaved edits is saved first; when that is refused, the owner is asked. */
+export async function closeFileTab(path: string) {
+  if (unsavedNotes().includes(path)) {
+    const left = await flushNotes([path])
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    const message = `"${name}" could not be saved. Close it anyway? Its text is kept until Margin quits and comes back when you open the note again.`
+    if (left.length && !(await confirmUnsaved(message))) return
+  }
+  setTabs(closeTab(state.tabs, path))
+}
+export const closeOtherTabs = (path: string) => setTabs(closeOthers(state.tabs, path, protection()))
+export const closeAllTabs = () => setTabs(closeAll(state.tabs, protection()))
 export const reorderTab = (from: string, to: string) => set({ tabs: moveTab(state.tabs, from, to) })
 
 /** Drops tabs whose file is gone, without a message. Called once the root is attached. */
@@ -434,22 +457,37 @@ export function addTreePane(root: string | null = state.root): string {
   return id
 }
 
-/** Forgets a closed files pane's view; when it was the active one the first pane takes over. */
+/** Forgets a closed files pane's view; when it was the active one the first pane takes over, with its
+ *  stored view or, when it has none, a blank one. */
 export function removeTreePane(id: string) {
   if (id !== state.activePane) {
     if (id in state.panes) set({ panes: withoutPane(state.panes, id) })
     return
   }
-  const view = state.panes[TREE_PANE]
-  if (!view) return
-  set({ panes: withoutPane(state.panes, TREE_PANE), activePane: TREE_PANE, ...view, ...noRepo() })
+  if (id === TREE_PANE) return
+  const view = state.panes[TREE_PANE] ?? blankView(state.recents)
+  set({ panes: withoutPane(withoutPane(state.panes, TREE_PANE), id), activePane: TREE_PANE, ...view, ...noRepo() })
   void followRoot()
 }
 
-/** Drops stored views of files panes that are not in the dock. */
+/** Drops stored views of files panes that are not in the dock; an active pane that is gone hands over to the first one. */
 export function pruneTreePanes(open: readonly string[]) {
   const stale = Object.keys(state.panes).filter((id) => !open.includes(id) && id !== TREE_PANE)
   if (stale.length) set({ panes: stale.reduce(withoutPane, state.panes) })
+  if (state.activePane !== TREE_PANE && !open.includes(state.activePane)) removeTreePane(state.activePane)
+}
+
+/** Shows a folder from a list (the repositories under the root): opens the folders down to it and makes it the
+ *  selection the git panes read, without opening a tab for it. */
+export function showFolder(path: string) {
+  const root = state.root
+  if (!root || !isUnder(root, path)) return
+  set({
+    expanded: withFolders(state.expanded, [...foldersBetween(root, path), path]),
+    cursor: path,
+    selected: path,
+    tabs: { ...state.tabs, active: null },
+  })
 }
 
 /** Points the selection, tabs, pins, open folders and the note being edited at where a move or rename
@@ -458,15 +496,24 @@ export function followMoves(pairs: [string, string][]) {
   if (pairs.length === 0) return
   const at = (p: string) => remapPath(p, pairs)
   const opt = (p: string | null) => (p === null ? null : at(p))
-  const tabs = { ...state.tabs, tabs: state.tabs.tabs.map((t) => ({ ...t, path: at(t.path) })), active: opt(state.tabs.active), recent: state.tabs.recent.map(at) }
-  const pinned = state.pinned.map(at)
+  const unique = (paths: string[]) => [...new Set(paths)]
+  // A replace can move a file onto the path of another open tab: one tab per path remains.
+  const moved = state.tabs.tabs.map((t) => ({ ...t, path: at(t.path) }))
+  const tabs = {
+    ...state.tabs,
+    tabs: moved.filter((t, i) => moved.findIndex((x) => x.path === t.path) === i),
+    active: opt(state.tabs.active),
+    recent: unique(state.tabs.recent.map(at).reverse()).reverse(),
+  }
+  const pinned = unique(state.pinned.map(at))
+  remapDrafts(at)
   set({
     tabs,
     selected: tabs.active ?? opt(state.selected),
     cursor: opt(state.cursor),
     expanded: state.expanded.map(at),
     editPath: opt(state.editPath),
-    dirtyNotes: state.dirtyNotes.map(at),
+    dirtyNotes: unique(state.dirtyNotes.map(at)),
     pinned,
     pinsByRoot: state.root ? { ...state.pinsByRoot, [state.root]: pinned } : state.pinsByRoot,
   })

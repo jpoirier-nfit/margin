@@ -120,18 +120,44 @@ describe('closing', () => {
   })
 
   it('close others keeps the chosen and pinned tabs', () => {
-    const t = closeOthers(openAll([f(1), f(2), f(3), f(4)], true), f(2), [f(4)])
+    const t = closeOthers(openAll([f(1), f(2), f(3), f(4)], true), f(2), { pinned: [f(4)], dirty: [] })
     expect(paths(t)).toEqual([f(2), f(4)])
   })
 
+  it('close others and close all leave a note with unsaved edits open', () => {
+    const open = openAll([f(1), f(2), f(3)], true)
+    expect(paths(closeOthers(open, f(1), { pinned: [], dirty: [f(3)] }))).toEqual([f(1), f(3)])
+    expect(paths(closeAll(open, { pinned: [], dirty: [f(2)] }))).toEqual([f(2)])
+  })
+
   it('close all keeps only pinned tabs and activates one of them', () => {
-    const t = closeAll(openAll([f(1), f(2), f(3)], true), [f(1)])
+    const t = closeAll(openAll([f(1), f(2), f(3)], true), { pinned: [f(1)], dirty: [] })
     expect(paths(t)).toEqual([f(1)])
     expect(t.active).toBe(f(1))
   })
 
   it('close all with nothing pinned empties the list', () => {
-    expect(closeAll(openAll([f(1), f(2)], true), [])).toEqual(emptyTabs)
+    expect(closeAll(openAll([f(1), f(2)], true), none)).toEqual(emptyTabs)
+  })
+})
+
+describe('the cap and Claude', () => {
+  it('a file Claude opens when every tab is protected replaces the oldest Claude tab and says so', () => {
+    let t = emptyTabs
+    for (let i = 0; i < MAX_TABS; i++) t = openTab(t, f(i), true, none, 'claude').tabs
+    const r = openTab(t, f('new'), true, none, 'claude')
+    expect(r.refused).toBe(false)
+    expect(r.closedClaudeTab).toBe(f(0))
+    expect(paths(r.tabs)).toHaveLength(MAX_TABS)
+    expect(paths(r.tabs)).toContain(f('new'))
+    expect(openTab(t, f('mine'), true, none).refused).toBe(true)
+  })
+
+  it('a dirty or pinned Claude tab is never the one replaced', () => {
+    let t = emptyTabs
+    for (let i = 0; i < MAX_TABS; i++) t = openTab(t, f(i), true, none, 'claude').tabs
+    const r = openTab(t, f('new'), true, { pinned: [f(0)], dirty: [f(1)] }, 'claude')
+    expect(r.closedClaudeTab).toBe(f(2))
   })
 })
 
@@ -160,6 +186,18 @@ describe('restoring', () => {
     const back = restoreTabs(toSaved(t), R)
     expect(back.tabs).toEqual(t.tabs)
     expect(back.active).toBe(f(1))
+  })
+
+  it('keeps at most the cap of saved tabs', () => {
+    const saved = { tabs: Array.from({ length: MAX_TABS + 5 }, (_, i) => ({ path: f(i), permanent: true })), active: null }
+    expect(restoreTabs(saved, R).tabs).toHaveLength(MAX_TABS)
+  })
+
+  it('restores tabs saved under the disk root', () => {
+    const saved = { tabs: [{ path: '/etc/hosts', permanent: true }, { path: '/', permanent: true }], active: '/etc/hosts' }
+    const t = restoreTabs(saved, '/')
+    expect(paths(t)).toEqual(['/etc/hosts'])
+    expect(t.active).toBe('/etc/hosts')
   })
 
   it('drops tabs outside the root and nothing from a missing save', () => {

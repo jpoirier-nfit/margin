@@ -74,7 +74,11 @@ const listeners = new Set<() => void>()
 
 function set(patch: Partial<GitState>) {
   state = { ...state, ...patch }
-  localStorage.setItem(KEY, JSON.stringify(saveGit(state)))
+  try {
+    localStorage.setItem(KEY, JSON.stringify(saveGit(state)))
+  } catch {
+    // Storage full or unavailable: the panes keep working on the state in memory.
+  }
   listeners.forEach((l) => l())
 }
 
@@ -148,11 +152,21 @@ export async function refreshChanges() {
   repoCache.beginChanges(repo)
   try {
     const changes = await api.gitCompare(repo, r.base, r.compare, r.sinceFork)
+    // Only the newest read counts: an older one landing late must not overwrite the cache or the pane,
+    // and a list read for one repository must not show once the selection has moved to another.
+    if (seq !== changesSeq) return
     repoCache.putChanges(repo, `${r.base}|${r.compare ?? ''}|${r.sinceFork}`, changes)
-    if (seq === changesSeq) set({ changes, changesError: null, loadingChanges: false })
+    if (repoNow() === repo) set({ changes, changesError: null, loadingChanges: false })
   } catch (e) {
-    if (seq === changesSeq) set({ changes: null, changesError: String(e), loadingChanges: false })
+    if (seq === changesSeq && repoNow() === repo) set({ changes: null, changesError: String(e), loadingChanges: false })
   }
+}
+
+/** The hide filter changed: every cached list is out of date, and the shown status and changes are read again. */
+export function reloadForHiddenChange() {
+  for (const repo of repoCache.repos()) repoCache.markStale(repo)
+  void refreshGit()
+  void refreshChanges()
 }
 
 function updateSelection(f: (s: Selection) => Selection) {

@@ -1,7 +1,6 @@
-import { openFromBridge } from '../lib/bridge'
 import { useGit } from '../lib/gitStore'
 import { anchorFor, repoName } from '../lib/repoSelect'
-import { useApp } from '../lib/store'
+import { showFolder, useApp } from '../lib/store'
 
 /** The folder git is looking at, named for the "not a git repo" messages. */
 function useAnchor() {
@@ -39,7 +38,7 @@ export function NoRepo() {
           <div className="branch-group">Repositories under {app.root ? repoName(app.root) : ''}</div>
           <div className="repo-list">
             {scan.repos.map((r) => (
-              <button key={r.path} className="repo-item ellipsis" title={r.path} onClick={() => openFromBridge(r.path)}>
+              <button key={r.path} className="repo-item ellipsis" title={r.path} onClick={() => showFolder(r.path)}>
                 {r.name}
                 <span className="dim"> {app.root ? r.path.slice(app.root.length + 1) : r.path}</span>
               </button>

@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const gone = vi.hoisted(() => new Set<string>())
 
+const prompt = vi.hoisted(() => ({ answer: false, asked: [] as string[] }))
+vi.mock('./unsavedPrompt', () => ({
+  confirmUnsaved: async (m: string) => (prompt.asked.push(m), prompt.answer),
+}))
+
 vi.mock('./api', () => ({
   api: {
     stat: async (p: string) => {
@@ -151,6 +156,14 @@ describe('files panes', () => {
     expect(Object.keys(s.getApp().panes)).toEqual([])
   })
 
+  it('an active pane missing from the dock hands over to the first pane', async () => {
+    await s.setRoot('/a')
+    s.addTreePane('/b')
+    s.pruneTreePanes(['tree'])
+    expect(s.getApp().activePane).toBe('tree')
+    expect(s.getApp().root).toBe('/a')
+  })
+
   it('prunes stored panes that are not in the dock', async () => {
     await s.setRoot('/a')
     s.addTreePane('/b')
@@ -280,5 +293,48 @@ describe('preview tabs', () => {
     vi.resetModules()
     const again = await import('./store')
     expect(again.getApp().tabs.tabs.map((t) => t.path)).toEqual(['/a/one.md'])
+  })
+})
+
+describe('repositories list and moves', () => {
+  const paths = () => s.getApp().tabs.tabs.map((t) => t.path)
+
+  it('showing a folder selects it and opens the folders down to it without a tab', async () => {
+    await s.setRoot('/a')
+    s.showFolder('/a/x/repo')
+    expect(s.getApp().selected).toBe('/a/x/repo')
+    expect(s.getApp().expanded).toEqual(expect.arrayContaining(['/a/x', '/a/x/repo']))
+    expect(paths()).toEqual([])
+    s.showFolder('/elsewhere')
+    expect(s.getApp().selected).toBe('/a/x/repo')
+  })
+
+  it('a move onto the path of another open tab leaves one tab per path', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    s.followMoves([['/a/one.md', '/a/two.md']])
+    expect(paths()).toEqual(['/a/two.md'])
+    expect(new Set(s.getApp().tabs.recent).size).toBe(s.getApp().tabs.recent.length)
+  })
+})
+
+describe('closing a note with unsaved edits', () => {
+  it('asks when the save is refused and keeps the tab on No', async () => {
+    const { NoteSaver, trackSaver } = await import('./noteSaver')
+    await s.setRoot('/a')
+    s.openFile('/a/n.md', true)
+    const saver = new NoteSaver(() => Promise.reject('CHANGED_ON_DISK'), () => {}, { text: 'a', mtime: 1, crlf: false })
+    const forget = trackSaver('/a/n.md', saver)
+    saver.edit('mine')
+    prompt.answer = false
+    prompt.asked.length = 0
+    await s.closeFileTab('/a/n.md')
+    expect(prompt.asked[0]).toContain('"n.md" could not be saved')
+    expect(s.getApp().tabs.tabs.map((t) => t.path)).toEqual(['/a/n.md'])
+    prompt.answer = true
+    await s.closeFileTab('/a/n.md')
+    expect(s.getApp().tabs.tabs).toEqual([])
+    forget()
   })
 })

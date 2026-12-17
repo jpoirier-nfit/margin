@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { HIDDEN_KEY, defaultHidden, parseHidden, sameSpec, toSpec, type HiddenSettings, type HiddenSpec } from './hidden'
+import { reloadForHiddenChange } from './gitStore'
 import { onFsChanged } from './store'
 
 let settings: HiddenSettings = parseHidden(localStorage.getItem(HIDDEN_KEY))
@@ -16,7 +17,10 @@ async function sync() {
   sent = spec
   try {
     await api.setHiddenPatterns(spec)
-    if (reload) onFsChanged([])
+    if (reload) {
+      onFsChanged([])
+      reloadForHiddenChange()
+    }
   } catch {
     sent = null
   }
