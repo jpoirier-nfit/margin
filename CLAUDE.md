@@ -32,6 +32,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/UpdateBar.tsx` | shows self-update progress; hidden in dev mode |
 | `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
 | `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs |
+| `src-tauri/src/hidden.rs`, `src/lib/hidden.ts`, `hiddenStore.ts`, `src/HiddenMenu.tsx` | the hide-system-files matcher shared by recents, changes, search and the bridge's lists (display only), its settings model and View-menu popup |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
@@ -64,7 +65,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - Panes share state through the stores (`useApp()`, `useGit()`, the theme hook); they do not talk to each other directly.
 - `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
-- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `tabsByRoot`, `activePane` and `panes`; back/forward history is per session and not loaded), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout), `margin.theme.v1`
+- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `tabsByRoot`, `activePane` and `panes`; back/forward history is per session and not loaded), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout), `margin.theme.v1`,
+  `margin.hidden.v1` (hide-system-files categories and custom patterns, checked by `parseHidden` in `hidden.ts`)
   and `margin.settings.v1` (`fileOps` switches, checked by `settings.ts`). File-operation undo history is per session and not saved.
   `persisted.ts` checks every field on load, so add a new field there too. Renaming or reshaping one needs a new
   storage key version, or old saved state breaks the app on launch.
