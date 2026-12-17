@@ -18,7 +18,7 @@ sleep 1
 
 mkdir -p "$(dirname "$OUT")"
 "$CHROME" --headless=new --disable-gpu --hide-scrollbars \
-  --window-size=${WIDTH:-1560},${HEIGHT:-940} --force-device-scale-factor=2 \
+  --window-size="${WIDTH:-1560},${HEIGHT:-940}" --force-device-scale-factor=2 \
   --default-background-color=00000000 --virtual-time-budget=6000 \
   --screenshot="$OUT" "http://127.0.0.1:$PORT/screenshot.html?scene=${SCENE:-main}" >/dev/null 2>&1
 echo "wrote $OUT"
