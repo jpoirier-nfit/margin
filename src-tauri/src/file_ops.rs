@@ -131,12 +131,14 @@ pub fn rename(root: &str, path: &str, new_name: &str) -> Result<OpRecord, String
     if target == src {
         return Ok(record(OpKind::Rename, vec![item(Some(&src), None, Outcome::Skipped, None)]));
     }
-    if let Ok(existing) = fs::symlink_metadata(&target)
-        && !same_file(&fs::symlink_metadata(&src).map_err(|e| e.to_string())?, &existing)
-    {
-        return Err(format!("\"{name}\" already exists."));
-    }
-    fs::rename(&src, &target).map_err(|e| format!("Could not rename \"{}\": {e}", display_name(&src)))?;
+    // A case-only change on a case-insensitive volume names the same file, so it cannot be exclusive.
+    let case_change = fs::symlink_metadata(&target)
+        .is_ok_and(|existing| fs::symlink_metadata(&src).is_ok_and(|m| same_file(&m, &existing)));
+    let res = if case_change { fs::rename(&src, &target) } else { rename_new(&src, &target) };
+    res.map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => format!("\"{name}\" already exists."),
+        _ => format!("Could not rename \"{}\": {e}", display_name(&src)),
+    })?;
     Ok(record(OpKind::Rename, vec![item(Some(&src), Some(&target), Outcome::Done, None)]))
 }
 
@@ -288,7 +290,7 @@ fn restore_with(
             }
         }
     }
-    fs::rename(&trashed, &target)
+    rename_new(&trashed, &target)
         .map_err(|e| journal.roll_back(format!("Could not put back \"{}\": {e}.", display_name(&target))))?;
     Ok(record(OpKind::Restore, vec![item(Some(&trashed), Some(&target), outcome, replaced)]))
 }
@@ -370,14 +372,47 @@ fn trash_existing(target: &Path, bin: &dyn Bin, journal: &mut Journal) -> Result
 
 /// Renames, or on another disk copies and then trashes the original, but only once the copy succeeded.
 fn move_entry(src: &Path, dst: &Path, bin: &dyn Bin, journal: &mut Journal) -> Result<(), String> {
-    match fs::rename(src, dst) {
+    match rename_new(src, dst) {
         Ok(()) => {
             journal.0.push(Step::Moved { from: src.to_path_buf(), to: dst.to_path_buf() });
             Ok(())
         }
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_then_trash(src, dst, bin, journal),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(format!("\"{}\" already exists.", display_name(dst))),
         Err(e) => Err(format!("Could not move \"{}\": {e}.", display_name(src))),
     }
+}
+
+/// Renames `src` to `dst` only while nothing is at `dst`, so an item that appears there after an
+/// existence check is never replaced. On macOS this is one `renamex_np(RENAME_EXCL)` call; a volume
+/// without exclusive rename gets the checked rename, which leaves that small window open.
+fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    match rename_exclusive(src, dst) {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) => {}
+        done => return done,
+    }
+    checked_rename(src, dst)
+}
+
+#[cfg(target_os = "macos")]
+fn rename_exclusive(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
+    let (from, to) = (c(src)?, c(dst)?);
+    // SAFETY: both are valid NUL-terminated strings that outlive the call.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+fn checked_rename(src: &Path, dst: &Path) -> io::Result<()> {
+    if exists(dst) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(src, dst)
 }
 
 fn copy_then_trash(src: &Path, dst: &Path, bin: &dyn Bin, journal: &mut Journal) -> Result<(), String> {
@@ -443,9 +478,9 @@ impl Journal {
         let mut failures = vec![];
         for step in self.0.into_iter().rev() {
             let (what, res) = match &step {
-                Step::Moved { from, to } => (from, fs::rename(to, from)),
+                Step::Moved { from, to } => (from, rename_new(to, from)),
                 Step::Made(p) => (p, remove_own(p)),
-                Step::Trashed { original, trashed } => (original, fs::rename(trashed, original)),
+                Step::Trashed { original, trashed } => (original, rename_new(trashed, original)),
             };
             if let Err(e) = res {
                 failures.push(format!("{}: {e}", display_name(what)));
@@ -1088,6 +1123,36 @@ mod tests {
         for bad in ["", ".env", "a/b", "..", "x:y", &"n".repeat(201)] {
             assert!(create_file(&t.r(), &t.r(), bad, true).is_err(), "{bad:?}");
         }
+    }
+
+    /// The destination appears between the existence check and the rename: the rename must fail and
+    /// leave it alone, for a file and for an empty folder (which a plain rename would replace).
+    #[test]
+    fn a_destination_that_appears_after_the_check_is_never_overwritten() {
+        let t = Tree::new();
+        t.file("a.txt", "mine");
+        t.file("b.txt", "theirs");
+        t.dir("src");
+        t.file("src/x.txt", "x");
+        t.dir("empty");
+        for (src, dst) in [("a.txt", "b.txt"), ("src", "empty")] {
+            #[cfg(target_os = "macos")]
+            assert_eq!(rename_exclusive(&t.p(src), &t.p(dst)).unwrap_err().raw_os_error(), Some(libc::EEXIST));
+            let err = rename_new(&t.p(src), &t.p(dst)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::AlreadyExists, "{src} -> {dst}");
+            let err = checked_rename(&t.p(src), &t.p(dst)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::AlreadyExists, "checked {src} -> {dst}");
+            let mut journal = Journal::default();
+            let err = move_entry(&t.p(src), &t.p(dst), &FakeBin::new(), &mut journal).unwrap_err();
+            assert!(err.contains("already exists"), "{err}");
+            assert!(journal.0.is_empty());
+        }
+        assert_eq!(t.read("a.txt"), "mine");
+        assert_eq!(t.read("b.txt"), "theirs");
+        assert_eq!(t.read("src/x.txt"), "x");
+        assert_eq!(fs::read_dir(t.p("empty")).unwrap().count(), 0);
+        rename_new(&t.p("a.txt"), &t.p("c.txt")).unwrap();
+        assert!(!t.has("a.txt") && t.read("c.txt") == "mine");
     }
 
     #[test]

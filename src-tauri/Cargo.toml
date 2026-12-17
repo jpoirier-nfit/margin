@@ -31,6 +31,8 @@ tauri-plugin-window-state = "=2.5.1"
 tiny_http = "0.12"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# renamex_np with RENAME_EXCL: a rename that never replaces an existing destination.
+libc = "=0.2.191"
 # NSFileManager trashItemAtURL:resultingItemURL:error: reports where a trashed item went.
 objc2 = "=0.6.5"
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }

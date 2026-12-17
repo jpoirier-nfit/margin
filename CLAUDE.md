@@ -51,9 +51,10 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
     disk, and stay inside the root (symlinks included). Editing the contents of any other file type stays off.
   - `src-tauri/src/file_ops.rs` runs file-tree operations the owner starts: move, copy, duplicate, rename,
     new folder, new file (a note, any other extension refused, unless "any file type" is on in Settings),
-    move to Trash and put back. It never deletes permanently (a replaced item goes to the Trash), stays inside the root without
-    following a symlink item, refuses the root, home, `/` and `.git` in any case, and puts earlier items back
-    when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
+    move to Trash and put back. It never deletes permanently (a replaced item goes to the Trash), renames
+    with `renamex_np(RENAME_EXCL)` so an item that appears at the destination is never replaced, stays
+    inside the root without following a symlink item, refuses the root, home, `/` and `.git` in any case,
+    and puts earlier items back when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
     switch is off. Undo (`move_exact`, `restore`, `trash_for_undo`) needs only the master switch.
   Margin is not a code editor: do not add syntax-highlighted editing or a third write path without the owner
   asking.
