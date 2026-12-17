@@ -181,6 +181,14 @@ label { color: var(--dim); white-space: nowrap; }
 .dtext.empty-cell { background: #14181e; }
 .dmark { display: inline-block; width: 14px; color: var(--dim); user-select: none; }
 .dtext.k-add .dmark { color: var(--new); } .dtext.k-del .dmark { color: var(--del); }
+[data-theme="light"] .change-row:hover, [data-theme="light"] .branch-row:hover { background: #eceff4; }
+[data-theme="light"] .change-row.selected { background: var(--sel); }
+[data-theme="light"] .error-text { background: #fde8e9; color: #8f1d22; }
+[data-theme="light"] .hunk-head { background: #e8eef8; }
+[data-theme="light"] .dtext.k-add { background: #dcf5e3; }
+[data-theme="light"] .dtext.k-del { background: #fde3e4; }
+[data-theme="light"] .dtext.empty-cell { background: #f1f3f6; }
+[data-theme="light"] .dno { color: #8a93a2; }
 .code { position: relative; }
 .jump-line { position: absolute; left: 0; right: 0; background: rgba(90, 162, 255, .28); pointer-events: none; animation: jump-fade 1.6s ease-out forwards; }
 @keyframes jump-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
