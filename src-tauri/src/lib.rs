@@ -1,10 +1,11 @@
 mod bridge;
 mod fs_ops;
 mod git_ops;
+mod hidden;
 mod notes_ops;
 mod search_ops;
 
-use fs_ops::{Entry, TextFile};
+use fs_ops::{Entry, Recent, TextFile};
 use git_ops::{Compare, GitInfo};
 use search_ops::{ContentHit, NameHit};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
@@ -41,7 +42,7 @@ async fn stat_path(path: String) -> Result<Entry, String> {
 
 #[tauri::command]
 async fn list_dir(path: String, respect_ignore: bool) -> Result<Vec<Entry>, String> {
-    blocking(move || fs_ops::list_dir(&path, respect_ignore)).await
+    blocking(move || fs_ops::list_dir(&path, respect_ignore, &hidden::current())).await
 }
 
 #[tauri::command]
@@ -50,13 +51,33 @@ async fn recent_files(
     limit: usize,
     respect_ignore: bool,
     since: Option<f64>,
-) -> Result<Vec<Entry>, String> {
-    blocking(move || fs_ops::recent_files(&root, limit, respect_ignore, since.unwrap_or(0.0))).await
+    reveal_hidden: Option<bool>,
+) -> Result<Recent, String> {
+    blocking(move || {
+        let reveal = reveal_hidden.unwrap_or(false);
+        fs_ops::recent_files(&root, limit, respect_ignore, since.unwrap_or(0.0), &hidden::current(), reveal)
+    })
+    .await
+}
+
+/// Replaces the hide-system-files settings every list consults. Display only: nothing on disk changes.
+#[tauri::command]
+fn set_hidden_patterns(spec: hidden::Spec) {
+    hidden::set_current(&spec);
 }
 
 #[tauri::command]
 async fn git_status(root: String) -> HashMap<String, String> {
-    blocking(move || Ok(fs_ops::git_status(&root))).await.unwrap_or_default()
+    blocking(move || {
+        let hide = hidden::current();
+        let mut map = fs_ops::git_status(&root);
+        if !hide.is_empty() {
+            map.retain(|path, _| !hide.is_hidden_abs(&root, path, false));
+        }
+        Ok(map)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -81,7 +102,7 @@ async fn git_compare(
     compare: Option<String>,
     since_fork: bool,
 ) -> Result<Compare, String> {
-    blocking(move || git_ops::compare(&root, &base, compare.as_deref(), since_fork)).await
+    blocking(move || git_ops::compare(&root, &base, compare.as_deref(), since_fork, &hidden::current())).await
 }
 
 #[tauri::command]
@@ -129,7 +150,7 @@ async fn search_names(
     respect_ignore: bool,
 ) -> Result<Vec<NameHit>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        search_ops::search_names(&root, &query, limit, respect_ignore)
+        search_ops::search_names(&root, &query, limit, respect_ignore, &hidden::current())
     })
     .await
     .map_err(|e| format!("search: {e}"))?
@@ -148,7 +169,9 @@ async fn search_contents(
     let ticket = CONTENT_SEARCH.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn_blocking(move || {
         let cancelled = || CONTENT_SEARCH.load(Ordering::SeqCst) != ticket;
-        search_ops::search_contents(&root, &query, regex, case_sensitive, limit, respect_ignore, &cancelled)
+        search_ops::search_contents(
+            &root, &query, regex, case_sensitive, limit, respect_ignore, &hidden::current(), &cancelled,
+        )
     })
     .await
     .map_err(|e| format!("search: {e}"))?
@@ -243,6 +266,7 @@ pub fn run() {
             stat_path,
             list_dir,
             recent_files,
+            set_hidden_patterns,
             git_status,
             read_text,
             read_hex,

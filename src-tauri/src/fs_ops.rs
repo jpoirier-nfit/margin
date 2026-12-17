@@ -1,5 +1,6 @@
 //! Read-only filesystem queries. Nothing in this module writes to a reviewed tree.
 
+use crate::hidden::Matcher;
 use ignore::WalkBuilder;
 use serde::Serialize;
 use std::{
@@ -21,6 +22,16 @@ pub struct Entry {
     pub mtime: f64,
     /// `new`, `modified` or `deleted` when the file is in a git repo and differs from HEAD.
     pub git: Option<String>,
+    /// Matches a hide-system-files pattern. Only set where the entry is shown anyway (the tree,
+    /// or a list the user revealed).
+    pub hidden: bool,
+}
+
+/// Files for a list, plus how many the hide filter held back.
+#[derive(Serialize, Debug)]
+pub struct Recent {
+    pub files: Vec<Entry>,
+    pub hidden: usize,
 }
 
 #[derive(Serialize, Debug)]
@@ -48,6 +59,7 @@ fn entry_from(path: &Path, md: &fs::Metadata) -> Entry {
         size: if md.is_dir() { 0 } else { md.len() },
         mtime,
         git: None,
+        hidden: false,
     }
 }
 
@@ -89,7 +101,8 @@ pub fn stat(path: &str) -> Result<Entry, String> {
     Ok(entry_from(Path::new(path), &md))
 }
 
-pub fn list_dir(path: &str, respect_ignore: bool) -> Result<Vec<Entry>, String> {
+/// Entries that match `hide` are kept and flagged `hidden`, so the tree can dim them.
+pub fn list_dir(path: &str, respect_ignore: bool, hide: &Matcher) -> Result<Vec<Entry>, String> {
     let dir = Path::new(path);
     if !dir.is_dir() {
         return Err(format!("{path}: not a directory"));
@@ -100,6 +113,10 @@ pub fn list_dir(path: &str, respect_ignore: bool) -> Result<Vec<Entry>, String> 
         .filter_map(Result::ok)
         .filter(|e| e.depth() > 0)
         .filter_map(|e| fs::metadata(e.path()).ok().map(|md| entry_from(e.path(), &md)))
+        .map(|mut e| {
+            e.hidden = hide.is_hidden_name(&e.name, e.is_dir);
+            e
+        })
         .collect();
     entries.sort_by(|a, b| {
         b.is_dir
@@ -111,11 +128,21 @@ pub fn list_dir(path: &str, respect_ignore: bool) -> Result<Vec<Entry>, String> 
 
 /// Files under `root` modified at or after `since` (epoch seconds; 0 = no cutoff), newest first.
 /// `limit == 0` returns every file. The `git` field is left empty: callers overlay `git_status`.
-pub fn recent_files(root: &str, limit: usize, respect_ignore: bool, since: f64) -> Result<Vec<Entry>, String> {
+/// Files matching `hide` are counted in `hidden` and left out, or kept and flagged when `reveal`.
+/// The cutoff runs first, so the count covers the same window as the list.
+pub fn recent_files(
+    root: &str,
+    limit: usize,
+    respect_ignore: bool,
+    since: f64,
+    hide: &Matcher,
+    reveal: bool,
+) -> Result<Recent, String> {
     let root_path = Path::new(root);
     if !root_path.is_dir() {
         return Err(format!("{root}: not a directory"));
     }
+    let mut hidden = 0;
     let mut files: Vec<Entry> = walker(root_path, respect_ignore)
         .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
         .build()
@@ -123,15 +150,28 @@ pub fn recent_files(root: &str, limit: usize, respect_ignore: bool, since: f64) 
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
         .filter_map(|e| {
             let md = e.metadata().ok()?;
-            let entry = entry_from(e.path(), &md);
-            (entry.mtime >= since).then_some(entry)
+            let mut entry = entry_from(e.path(), &md);
+            if entry.mtime < since {
+                return None;
+            }
+            if !hide.is_empty() {
+                let rel = e.path().strip_prefix(root_path).ok()?.to_string_lossy();
+                if hide.is_hidden_rel(&rel, false) {
+                    hidden += 1;
+                    if !reveal {
+                        return None;
+                    }
+                    entry.hidden = true;
+                }
+            }
+            Some(entry)
         })
         .collect();
     files.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
     if limit > 0 {
         files.truncate(limit);
     }
-    Ok(files)
+    Ok(Recent { files, hidden })
 }
 
 fn run_git(root: &str, args: &[&str]) -> Option<String> {
@@ -236,7 +276,7 @@ mod tests {
         touch(&d.path().join("b.txt"), 0);
         touch(&d.path().join("A.txt"), 0);
         fs::create_dir(d.path().join("zdir")).unwrap();
-        let names: Vec<_> = list_dir(d.path().to_str().unwrap(), true)
+        let names: Vec<_> = list_dir(d.path().to_str().unwrap(), true, &Matcher::none())
             .unwrap()
             .into_iter()
             .map(|e| e.name)
@@ -251,8 +291,8 @@ mod tests {
         touch(&d.path().join("secret.log"), 0);
         touch(&d.path().join("keep.txt"), 0);
         let p = d.path().to_str().unwrap();
-        let hidden: Vec<_> = list_dir(p, true).unwrap().into_iter().map(|e| e.name).collect();
-        let all: Vec<_> = list_dir(p, false).unwrap().into_iter().map(|e| e.name).collect();
+        let hidden: Vec<_> = list_dir(p, true, &Matcher::none()).unwrap().into_iter().map(|e| e.name).collect();
+        let all: Vec<_> = list_dir(p, false, &Matcher::none()).unwrap().into_iter().map(|e| e.name).collect();
         assert!(!hidden.contains(&"secret.log".to_string()));
         assert!(all.contains(&"secret.log".to_string()));
     }
@@ -264,9 +304,9 @@ mod tests {
         touch(&d.path().join("sub/mid.txt"), 2000);
         touch(&d.path().join("new.txt"), 10);
         let p = d.path().to_str().unwrap();
-        let names: Vec<_> = recent_files(p, 0, true, 0.0).unwrap().into_iter().map(|e| e.name).collect();
+        let names: Vec<_> = recent_files(p, 0, true, 0.0, &Matcher::none(), false).unwrap().files.into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["new.txt", "mid.txt", "old.txt"]);
-        assert_eq!(recent_files(p, 2, true, 0.0).unwrap().len(), 2);
+        assert_eq!(recent_files(p, 2, true, 0.0, &Matcher::none(), false).unwrap().files.len(), 2);
     }
 
     #[test]
@@ -276,9 +316,9 @@ mod tests {
         touch(&d.path().join("new.txt"), 10);
         let p = d.path().to_str().unwrap();
         let cutoff = UNIX_EPOCH.elapsed().unwrap().as_secs_f64() - 600.0;
-        let names: Vec<_> = recent_files(p, 0, true, cutoff).unwrap().into_iter().map(|e| e.name).collect();
+        let names: Vec<_> = recent_files(p, 0, true, cutoff, &Matcher::none(), false).unwrap().files.into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["new.txt"]);
-        assert!(recent_files(p, 0, true, 0.0).unwrap().iter().all(|e| e.git.is_none()));
+        assert!(recent_files(p, 0, true, 0.0, &Matcher::none(), false).unwrap().files.iter().all(|e| e.git.is_none()));
     }
 
     #[test]
@@ -287,12 +327,63 @@ mod tests {
         touch(&d.path().join(".git/HEAD"), 0);
         touch(&d.path().join("node_modules/x/index.js"), 0);
         touch(&d.path().join("src/main.rs"), 0);
-        let names: Vec<_> = recent_files(d.path().to_str().unwrap(), 0, false, 0.0)
+        let names: Vec<_> = recent_files(d.path().to_str().unwrap(), 0, false, 0.0, &Matcher::none(), false)
             .unwrap()
+            .files
             .into_iter()
             .map(|e| e.name)
             .collect();
         assert_eq!(names, ["main.rs"]);
+    }
+
+    fn junk_tree() -> tempfile::TempDir {
+        let d = tempdir().unwrap();
+        touch(&d.path().join("notes.md"), 10);
+        touch(&d.path().join(".DS_Store"), 5);
+        touch(&d.path().join("sub/.DS_Store"), 5);
+        touch(&d.path().join("pkg/__pycache__/m.pyc"), 5);
+        touch(&d.path().join("old/.DS_Store"), 3000);
+        d
+    }
+
+    #[test]
+    fn recent_files_omits_hidden_files_and_counts_those_inside_the_window() {
+        let d = junk_tree();
+        let hide = Matcher::from_spec(&crate::hidden::Spec::defaults());
+        let cutoff = UNIX_EPOCH.elapsed().unwrap().as_secs_f64() - 600.0;
+        let r = recent_files(d.path().to_str().unwrap(), 0, false, cutoff, &hide, false).unwrap();
+        assert_eq!(r.files.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["notes.md"]);
+        assert_eq!(r.hidden, 3, "the old .DS_Store is outside the window and is not counted");
+    }
+
+    #[test]
+    fn recent_files_reveal_keeps_hidden_files_flagged() {
+        let d = junk_tree();
+        let hide = Matcher::from_spec(&crate::hidden::Spec::defaults());
+        let r = recent_files(d.path().to_str().unwrap(), 0, false, 0.0, &hide, true).unwrap();
+        assert_eq!(r.files.len(), 5);
+        assert_eq!(r.hidden, 4);
+        assert!(r.files.iter().all(|e| e.hidden == (e.name != "notes.md")));
+    }
+
+    #[test]
+    fn recent_files_limit_applies_after_hiding() {
+        let d = junk_tree();
+        let hide = Matcher::from_spec(&crate::hidden::Spec::defaults());
+        let r = recent_files(d.path().to_str().unwrap(), 1, false, 0.0, &hide, false).unwrap();
+        assert_eq!(r.files.len(), 1);
+        assert_eq!(r.files[0].name, "notes.md");
+    }
+
+    #[test]
+    fn list_dir_flags_hidden_entries_without_removing_them() {
+        let d = junk_tree();
+        let hide = Matcher::from_spec(&crate::hidden::Spec::defaults());
+        let entries = list_dir(d.path().to_str().unwrap(), false, &hide).unwrap();
+        let flagged: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.hidden)).collect();
+        assert!(flagged.contains(&(".DS_Store", true)));
+        assert!(flagged.contains(&("notes.md", false)));
+        assert!(flagged.contains(&("pkg", false)));
     }
 
     #[test]

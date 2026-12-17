@@ -1,5 +1,6 @@
 //! Git queries and `fetch`. Nothing here changes a working tree, a branch or the index.
 
+use crate::hidden::Matcher;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -84,6 +85,8 @@ pub struct Compare {
     /// `None` means the working tree.
     pub compare_sha: Option<String>,
     pub files: Vec<ChangedFile>,
+    /// Changed files the hide filter held back; `added` and `deleted` leave them out.
+    pub hidden_files: Vec<ChangedFile>,
     pub added: u32,
     pub deleted: u32,
 }
@@ -309,7 +312,13 @@ static LINE_COUNTS: LazyLock<Mutex<LineCountCache>> = LazyLock::new(Mutex::defau
 
 /// What changed going from `base` to `compare` (`None` = working tree).
 /// With `since_fork`, the start is the merge-base, so changes that landed on `base` afterwards are hidden.
-pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) -> Result<Compare, String> {
+pub fn compare(
+    root: &str,
+    base: &str,
+    compare: Option<&str>,
+    since_fork: bool,
+    hide: &Matcher,
+) -> Result<Compare, String> {
     let base_sha = resolve(root, base)?;
     let compare_sha = compare.map(|c| resolve(root, c)).transpose()?;
     let start = if since_fork {
@@ -364,9 +373,10 @@ pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) 
         cache.retain_only(&seen);
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
+    let (hidden_files, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|f| hide.is_hidden_rel(&f.path, false));
     let added = files.iter().filter_map(|f| f.added).sum();
     let deleted = files.iter().filter_map(|f| f.deleted).sum();
-    Ok(Compare { base_sha: start, compare_sha, files, added, deleted })
+    Ok(Compare { base_sha: start, compare_sha, files, hidden_files, added, deleted })
 }
 
 /// Unified diff of one file between `base_sha` (a resolved commit) and `compare` (`None` = working tree).
@@ -570,10 +580,10 @@ mod tests {
         g(d.path(), &["checkout", "-q", "main"]);
         commit(d.path(), "later.txt", "l");
 
-        let fork = compare(s(&d), "main", Some("feat"), true).unwrap();
+        let fork = compare(s(&d), "main", Some("feat"), true, &Matcher::none()).unwrap();
         assert_eq!(names(&fork), [("feature.txt", "added")]);
 
-        let direct = compare(s(&d), "main", Some("feat"), false).unwrap();
+        let direct = compare(s(&d), "main", Some("feat"), false, &Matcher::none()).unwrap();
         assert_eq!(names(&direct), [("feature.txt", "added"), ("later.txt", "deleted")]);
     }
 
@@ -586,7 +596,7 @@ mod tests {
         fs::remove_file(d.path().join("gone.txt")).unwrap();
         fs::write(d.path().join("new.txt"), "1\n2\n").unwrap();
 
-        let c = compare(s(&d), "HEAD", None, true).unwrap();
+        let c = compare(s(&d), "HEAD", None, true, &Matcher::none()).unwrap();
         assert_eq!(
             names(&c),
             [("gone.txt", "deleted"), ("keep.txt", "modified"), ("new.txt", "added")]
@@ -599,12 +609,28 @@ mod tests {
     }
 
     #[test]
+    fn compare_working_tree_sets_hidden_files_aside_and_leaves_totals_without_them() {
+        let d = repo();
+        commit(d.path(), "keep.txt", "a\n");
+        fs::write(d.path().join("keep.txt"), "a\nb\n").unwrap();
+        fs::write(d.path().join(".DS_Store"), "1\n2\n3\n").unwrap();
+        fs::create_dir(d.path().join("__pycache__")).unwrap();
+        fs::write(d.path().join("__pycache__/m.txt"), "x\n").unwrap();
+        let hide = Matcher::from_spec(&crate::hidden::Spec::defaults());
+        let c = compare(s(&d), "HEAD", None, true, &hide).unwrap();
+        assert_eq!(names(&c), [("keep.txt", "modified")]);
+        let hidden: Vec<_> = c.hidden_files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(hidden, [".DS_Store", "__pycache__/m.txt"]);
+        assert_eq!((c.added, c.deleted), (1, 0));
+    }
+
+    #[test]
     fn compare_detects_a_rename() {
         let d = repo();
         commit(d.path(), "old.txt", "some stable content\nline two\nline three\n");
         g(d.path(), &["mv", "old.txt", "new.txt"]);
         g(d.path(), &["commit", "-q", "-m", "rename"]);
-        let c = compare(s(&d), "HEAD~1", Some("HEAD"), false).unwrap();
+        let c = compare(s(&d), "HEAD~1", Some("HEAD"), false, &Matcher::none()).unwrap();
         assert_eq!(c.files.len(), 1);
         assert_eq!(c.files[0].status, "renamed");
         assert_eq!(c.files[0].old_path.as_deref(), Some("old.txt"));
@@ -618,7 +644,7 @@ mod tests {
         fs::write(d.path().join("img.bin"), [0u8, 1, 2, 0]).unwrap();
         g(d.path(), &["add", "img.bin"]);
         g(d.path(), &["commit", "-q", "-m", "bin"]);
-        let c = compare(s(&d), "HEAD~1", Some("HEAD"), false).unwrap();
+        let c = compare(s(&d), "HEAD~1", Some("HEAD"), false, &Matcher::none()).unwrap();
         assert!(c.files[0].binary);
     }
 
@@ -626,8 +652,8 @@ mod tests {
     fn compare_rejects_option_like_and_unknown_revisions() {
         let d = repo();
         commit(d.path(), "a.txt", "1");
-        assert!(compare(s(&d), "--output=/tmp/x", None, false).is_err());
-        assert!(compare(s(&d), "no-such-branch", None, false).is_err());
+        assert!(compare(s(&d), "--output=/tmp/x", None, false, &Matcher::none()).is_err());
+        assert!(compare(s(&d), "no-such-branch", None, false, &Matcher::none()).is_err());
     }
 
     #[test]
