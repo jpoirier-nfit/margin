@@ -1,11 +1,13 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import { api, type Compare, type GitInfo } from './api'
 import {
   defaultSelection, resolveSelection, type Mode, type RefSel, type Selection,
 } from './compare'
+import { repoCache } from './gitCache'
 import { touchesGitDirOf } from './gitPaths'
+import { isWatched } from './repoSelect'
 import { singleFlight } from './singleFlight'
-import { getApp, select, touchesRepo, useApp } from './store'
+import { getApp, refreshGit, select, touchesRepo, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
 
@@ -108,7 +110,10 @@ export async function refreshInfo() {
   const repo = repoNow()
   if (!repo) return set({ info: null, loadedRepo: null, changes: null, changesError: null })
   try {
+    // The fingerprint is read first: a change during the read leaves a stale one, so the next check re-reads.
+    const fp = await api.gitFingerprint(repo).catch(() => null)
     const info = await api.gitInfo(repo)
+    repoCache.putInfo(repo, info, fp)
     if (repoNow() !== repo) return
     set({ info, loadedRepo: repo })
   } catch (e) {
@@ -119,6 +124,14 @@ export async function refreshInfo() {
 
 let changesSeq = 0
 
+/** What a resolved selection compares, as a string: the cached change list is only valid for the same one. */
+function compareKey(s: GitState, repo: string): string | null {
+  const sel = selectionFor(s, repo)
+  if (!sel) return null
+  const r = resolveSelection(sel, reviewedFor(s, repo))
+  return 'error' in r ? null : `${r.base}|${r.compare ?? ''}|${r.sinceFork}`
+}
+
 export async function refreshChanges() {
   const repo = repoNow()
   const seq = ++changesSeq
@@ -127,8 +140,10 @@ export async function refreshChanges() {
   const r = resolveSelection(sel, reviewedFor(state, repo))
   if ('error' in r) return set({ changes: null, changesError: r.error, loadingChanges: false })
   set({ loadingChanges: true })
+  repoCache.beginChanges(repo)
   try {
     const changes = await api.gitCompare(repo, r.base, r.compare, r.sinceFork)
+    repoCache.putChanges(repo, `${r.base}|${r.compare ?? ''}|${r.sinceFork}`, changes)
     if (seq === changesSeq) set({ changes, changesError: null, loadingChanges: false })
   } catch (e) {
     if (seq === changesSeq) set({ changes: null, changesError: String(e), loadingChanges: false })
@@ -189,24 +204,50 @@ export function openDiff(absPath: string) {
 }
 
 let infoStale = false
+let verifyFingerprint = false
 
-/** Branch info only changes when something under `.git` does; the change list changes with every edit. */
+/** Shows what is cached for `repo` at once, or clears the panes when nothing is. The re-read follows. */
+function activate(repo: string | null) {
+  const e = repo ? repoCache.get(repo) : undefined
+  const reset = { syncError: null, changesError: null }
+  if (!repo || !e?.info) return set({ ...reset, info: null, loadedRepo: null, changes: null })
+  const key = compareKey({ ...state, info: e.info, loadedRepo: repo }, repo)
+  set({ ...reset, info: e.info, loadedRepo: repo, changes: key !== null && key === e.changesKey ? e.changes : null })
+  verifyFingerprint = true
+}
+
+/**
+ * Branch info only changes when something under `.git` does; the change list changes with every edit.
+ * A repository shown from the cache is checked against its fingerprint and re-read only when it moved
+ * or a change landed in it since it was cached.
+ */
 const refreshAll = singleFlight(async () => {
   const repo = repoNow()
   if (!repo) return
-  if (infoStale || state.info === null || state.loadedRepo !== repo) {
+  const shown = state.info !== null && state.loadedRepo === repo
+  if (infoStale || !shown) {
     infoStale = false
+    verifyFingerprint = false
     await refreshInfo()
+  } else if (verifyFingerprint) {
+    verifyFingerprint = false
+    const fp = await api.gitFingerprint(repo).catch(() => null)
+    if (repoNow() !== repo) return
+    if (fp === null || fp !== repoCache.peek(repo)?.fp) {
+      repoCache.markStale(repo)
+      await refreshInfo()
+      void refreshGit()
+    }
   }
-  await refreshChanges()
+  const e = repoCache.peek(repo)
+  const current = shown && !!e && !e.changesDirty && state.changes !== null && state.changes === e.changes
+  if (!current || !isWatched(repo, getApp().root)) await refreshChanges()
 })
 
 /** Refreshes git info and the change list, debounced, whenever the repository or a change inside it moves. */
 export function useGitRefresh(repo: string | null, tick: number) {
   const shown = useRef<string | null>(null)
-  useEffect(() => {
-    set({ syncError: null, info: null, loadedRepo: null, changes: null, changesError: null })
-  }, [repo])
+  useLayoutEffect(() => activate(repo), [repo])
 
   useEffect(() => {
     const switched = shown.current !== repo

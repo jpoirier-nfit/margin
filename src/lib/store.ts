@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
+import { BATCH_CAP, repoCache } from './gitCache'
 import { emptyHistory, step, visit, type History } from './history'
 import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
 import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
 import type { SearchMode } from './search'
 import {
-  anchorFor, forgetRepoBoundaries, isWithin, lookupRepo, movesRepoBoundary, repoScans,
+  anchorFor, forgetRepoBoundaries, isWatched, isWithin, lookupRepo, movesRepoBoundary, repoScans,
   type RepoScanResult,
 } from './repoSelect'
 import { singleFlight } from './singleFlight'
@@ -129,7 +130,9 @@ function dirsOf(paths: string[]): Set<string> {
 export const refreshGit = singleFlight(async () => {
   const repo = state.repo
   if (!repo) return
+  repoCache.beginStatus(repo)
   const git = await api.gitStatus(repo)
+  repoCache.putStatus(repo, git)
   if (state.repo !== repo) return
   set({ git, dirtyDirs: dirsOf(Object.keys(git)) })
 })
@@ -178,11 +181,16 @@ export async function updateRepo(force = false) {
   }
   const repo = await lookupRepo(anchor, api.gitRepoRoot)
   if (seq !== repoSeq) return
-  if (repo === null && state.root) void listRepos(state.root)
-  else stopListing()
+  if (repo === null) {
+    if (state.root) void listRepos(state.root)
+    return set({ repo: null, repoAnchor: anchor, git: {}, dirtyDirs: new Set() })
+  }
+  stopListing()
   if (repo === state.repo) return set({ repoAnchor: anchor })
-  set({ repo, repoAnchor: anchor, git: {}, dirtyDirs: new Set() })
-  await refreshGit()
+  const cached = repoCache.get(repo)
+  const status = cached?.status
+  set({ repo, repoAnchor: anchor, git: status ?? {}, dirtyDirs: status ? dirsOf(Object.keys(status)) : new Set() })
+  if (!status || cached.statusDirty || !isWatched(repo, state.root)) await refreshGit()
 }
 
 export async function setRoot(path: string) {
@@ -253,6 +261,7 @@ export function toggleExpanded(path: string) {
 }
 
 export function onFsChanged(paths: string[]) {
+  repoCache.noteChanges(paths)
   set({ tick: state.tick + 1, changed: paths })
   if (movesRepoBoundary(paths)) {
     forgetRepoBoundaries()
@@ -263,5 +272,5 @@ export function onFsChanged(paths: string[]) {
 
 /** Whether a batch of changes can affect `repo`. A batch cut at the watcher's cap may hide some, so it counts. */
 export function touchesRepo(repo: string | null, paths: string[]): boolean {
-  return !!repo && (paths.length >= 500 || paths.some((p) => isWithin(repo, p)))
+  return !!repo && (paths.length >= BATCH_CAP || paths.some((p) => isWithin(repo, p)))
 }

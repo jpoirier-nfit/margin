@@ -4,7 +4,7 @@ const api = vi.hoisted(() => ({
   gitRepoRoot: vi.fn(),
   gitReposUnder: vi.fn(),
   gitCancelRepoScan: vi.fn(async () => {}),
-  gitStatus: vi.fn(async () => ({})),
+  gitStatus: vi.fn(async (_repo: string): Promise<Record<string, string>> => ({})),
   canonicalize: vi.fn(async (p: string) => p),
   listDir: vi.fn(async () => []),
   watchRoot: vi.fn(async () => {}),
@@ -14,6 +14,7 @@ vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 
 const store = await import('./store')
 const { forgetRepoBoundaries } = await import('./repoSelect')
+const { repoCache } = await import('./gitCache')
 
 const ROOT = '/dev'
 const REPOS: Record<string, string> = { '/dev/a': '/dev/a', '/dev/b': '/dev/b' }
@@ -28,6 +29,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(async () => {
   forgetRepoBoundaries()
+  repoCache.clear()
   api.gitRepoRoot.mockReset().mockImplementation(async (p: string) => findRepo(p))
   api.gitReposUnder.mockReset().mockResolvedValue({ repos: [{ path: '/dev/a', name: 'a' }], truncated: false })
   api.gitStatus.mockReset().mockResolvedValue({})
@@ -71,6 +73,31 @@ describe('the repository git reads', () => {
     store.select('/dev/a/src/z.ts')
     await settle()
     expect(store.getApp().repo).toBe('/dev/a')
+    expect(api.gitStatus.mock.calls.length).toBe(calls)
+  })
+
+  it('shows a repo status from memory when switching back, and reads again after a change in it', async () => {
+    api.gitStatus.mockImplementation(async (r: string) => ({ [`${r}/x`]: 'new' }))
+    store.select('/dev/a/x')
+    await settle()
+    store.select('/dev/b/x')
+    await settle()
+    const calls = api.gitStatus.mock.calls.length
+    store.select('/dev/a/x')
+    await settle()
+    expect(store.getApp().git).toEqual({ '/dev/a/x': 'new' })
+    expect(api.gitStatus.mock.calls.length).toBe(calls)
+    store.onFsChanged(['/dev/a/y'])
+    await settle()
+    expect(api.gitStatus.mock.calls.length).toBe(calls + 1)
+  })
+
+  it('does not read status again for a change in a different repo', async () => {
+    store.select('/dev/a/x')
+    await settle()
+    const calls = api.gitStatus.mock.calls.length
+    store.onFsChanged(['/dev/b/y'])
+    await settle()
     expect(api.gitStatus.mock.calls.length).toBe(calls)
   })
 
