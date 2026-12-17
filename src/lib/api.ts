@@ -7,6 +7,14 @@ export interface Entry {
   size: number
   mtime: number
   git: 'new' | 'modified' | 'deleted' | null
+  /** Matches a hide-system-files pattern; set in the tree and in a revealed list. */
+  hidden: boolean
+}
+
+export interface Recent {
+  files: Entry[]
+  /** Files inside the window that the hide filter matched. */
+  hidden: number
 }
 
 export interface TextFile {
@@ -50,8 +58,10 @@ export const api = {
   listDir: (path: string, respectIgnore: boolean) =>
     invoke<Entry[]>('list_dir', { path, respectIgnore }),
   /** `since` is an epoch-seconds cutoff on mtime; 0 means every file. */
-  recentFiles: (root: string, limit: number, respectIgnore: boolean, since = 0) =>
-    invoke<Entry[]>('recent_files', { root, limit, respectIgnore, since }),
+  recentFiles: (root: string, limit: number, respectIgnore: boolean, since = 0, revealHidden = false) =>
+    invoke<Recent>('recent_files', { root, limit, respectIgnore, since, revealHidden }),
+  setHiddenPatterns: (spec: { categories: string[]; custom: string[] }) =>
+    invoke<void>('set_hidden_patterns', { spec }),
   gitStatus: (root: string) => invoke<Record<string, string>>('git_status', { root }),
   readText: (path: string, maxBytes: number) =>
     invoke<TextFile>('read_text', { path, maxBytes }),
@@ -118,6 +128,8 @@ export interface Compare {
   /** null means the working tree. */
   compare_sha: string | null
   files: ChangedFile[]
+  /** Changed files the hide filter held back; not counted in `added` and `deleted`. */
+  hidden_files: ChangedFile[]
   added: number
   deleted: number
 }

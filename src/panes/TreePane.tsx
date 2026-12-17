@@ -60,7 +60,12 @@ function NewRow({ parent, depth }: { parent: string; depth: number }) {
   )
 }
 
-function Node({ entry, depth, onMenu }: { entry: Entry; depth: number; onMenu: (m: MenuState) => void }) {
+function Node({ entry, depth, onMenu, parentHidden = false }: {
+  entry: Entry
+  depth: number
+  onMenu: (m: MenuState) => void
+  parentHidden?: boolean
+}) {
   const app = useApp()
   const open = entry.is_dir && app.expanded.includes(entry.path)
   const [children, setChildren] = useState<Entry[]>([])
@@ -80,11 +85,12 @@ function Node({ entry, depth, onMenu }: { entry: Entry; depth: number; onMenu: (
   const git = app.git[entry.path]
   const dirty = entry.is_dir && app.dirtyDirs.has(entry.path)
   const selected = app.selected === entry.path
+  const dim = entry.hidden || parentHidden
 
   return (
     <>
       <div
-        className={`tree-row${selected ? ' selected' : ''}`}
+        className={`tree-row${selected ? ' selected' : ''}${dim ? ' hidden-file' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => (entry.is_dir ? toggleExpanded(entry.path) : select(entry.path))}
         onContextMenu={(e) => {
@@ -100,7 +106,7 @@ function Node({ entry, depth, onMenu }: { entry: Entry; depth: number; onMenu: (
         {dirty && <span className="dot" />}
       </div>
       {open && app.creating?.parent === entry.path && <NewRow parent={entry.path} depth={depth + 1} />}
-      {open && children.map((c) => <Node key={c.path} entry={c} depth={depth + 1} onMenu={onMenu} />)}
+      {open && children.map((c) => <Node key={c.path} entry={c} depth={depth + 1} onMenu={onMenu} parentHidden={dim} />)}
     </>
   )
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, type Entry } from '../lib/api'
 import { formatSize, timeAgo, typeLabel } from '../lib/fileKind'
 import { select, useApp } from '../lib/store'
+import { HiddenNote } from './HiddenNote'
 
 type SortKey = 'mtime' | 'name' | 'size' | 'type' | 'path'
 const WINDOWS: [string, number][] = [
@@ -31,19 +32,21 @@ export function RecentPane() {
   const [query, setQuery] = useState('')
   const [gitOnly, setGitOnly] = useState(false)
   const [now, setNow] = useState(Date.now())
+  const [hiddenCount, setHiddenCount] = useState(0)
+  const [reveal, setReveal] = useState(false)
 
   useEffect(() => {
     if (!app.root) return setFiles([])
     let live = true
     const since = windowSecs ? Date.now() / 1000 - windowSecs : 0
     api
-      .recentFiles(app.root, 0, app.respectIgnore, since)
-      .then((f) => live && (setFiles(f), setNow(Date.now())))
-      .catch(() => live && setFiles([]))
+      .recentFiles(app.root, 0, app.respectIgnore, since, reveal)
+      .then((r) => live && (setFiles(r.files), setHiddenCount(r.hidden), setNow(Date.now())))
+      .catch(() => live && (setFiles([]), setHiddenCount(0)))
     return () => {
       live = false
     }
-  }, [app.root, app.respectIgnore, app.tick, windowSecs])
+  }, [app.root, app.respectIgnore, app.tick, windowSecs, reveal])
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000)
@@ -107,7 +110,7 @@ export function RecentPane() {
           return (
             <div
               key={f.path}
-              className={`recent-row${app.selected === f.path ? ' selected' : ''}`}
+              className={`recent-row${app.selected === f.path ? ' selected' : ''}${f.hidden ? ' hidden-file' : ''}`}
               onClick={() => select(f.path)}
               title={f.path}
             >
@@ -122,7 +125,10 @@ export function RecentPane() {
         {rows.length > ROW_CAP && <div className="empty">Showing {ROW_CAP} of {rows.length}. Narrow the filter.</div>}
         {rows.length === 0 && <div className="empty">No files in this window.</div>}
       </div>
-      <div className="recent-foot">{rows.length} files</div>
+      <div className="recent-foot">
+        {rows.length} files
+        <HiddenNote count={hiddenCount} revealed={reveal} onToggle={() => setReveal(!reveal)} />
+      </div>
     </div>
   )
 }

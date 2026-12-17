@@ -45,7 +45,7 @@ describe('resolveSelection', () => {
 })
 
 const result = (over: Partial<Compare> = {}): Compare => ({
-  base_sha: 'a1', compare_sha: null, files: [], added: 0, deleted: 0, ...over,
+  base_sha: 'a1', compare_sha: null, files: [], hidden_files: [], added: 0, deleted: 0, ...over,
 })
 const file = { path: 'a', old_path: null, status: 'modified' as const, added: 1, deleted: 1, binary: false }
 

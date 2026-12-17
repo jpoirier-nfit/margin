@@ -220,3 +220,15 @@ label { color: var(--dim); white-space: nowrap; }
 .menu-row > button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .menu-row .menu-x { width: auto; color: var(--dim); }
 .menu-row .menu-x:hover { color: var(--del); }
+
+.hidden-menu { border-top: 1px solid var(--line); margin-top: 4px; padding: 6px 4px 2px; width: 380px; }
+.hidden-title { font-weight: 600; margin-bottom: 4px; }
+.hidden-cat { display: flex; gap: 6px; align-items: flex-start; padding: 2px 0; cursor: pointer; }
+.hidden-examples { display: block; font-size: 11px; }
+.hidden-custom { display: block; margin-top: 6px; }
+.hidden-custom textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; font-family: ui-monospace, Menlo, monospace; }
+.hidden-help { font-size: 11px; margin-top: 4px; }
+.hidden-note { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; }
+.recent-foot .hidden-note { margin-left: 8px; }
+.hidden-note:hover { text-decoration: underline; }
+.tree-row.hidden-file .name, .tree-row.hidden-file .caret, .recent-row.hidden-file, .change-row.hidden-file { opacity: 0.45; }
