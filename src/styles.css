@@ -207,3 +207,6 @@ label { color: var(--dim); white-space: nowrap; }
 .search-loc { flex: none; color: var(--accent); font-size: 12px; }
 .search-snippet { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12px ui-monospace, 'SF Mono', Menlo, monospace; color: var(--fg); }
 .search-snippet mark { background: rgba(229, 184, 92, .3); color: var(--fg); border-radius: 2px; }
+
+.toolbar { flex-wrap: wrap; row-gap: 6px; }
+.toolbar button, .toolbar select, .toolbar label { white-space: nowrap; }
