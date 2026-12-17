@@ -78,18 +78,17 @@ async function dockScene(name: string) {
 
 localStorage.clear()
 localStorage.setItem('margin.theme.v1', scene === 'light' || scene === 'dragover-light' ? 'light' : 'dark')
-const HEADER = `${ROOT}/src/components/Header.tsx`
 const tab = (rel: string, permanent: boolean) => ({ path: `${ROOT}/${rel}`, permanent })
 const docTabs = {
   tabs: [
     tab('docs/launch-plan.md', true), tab('src/components/Header.tsx', true), tab('docs/meeting-notes.md', true),
     { ...tab('src/lib/api.ts', true), source: 'claude' }, tab('data/signups.csv', true), tab('src/pages/Pricing.tsx', false),
   ],
-  active: HEADER,
+  active: NOTE,
 }
 localStorage.setItem(
   'margin.state.v1',
-  JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : scene === 'doctabs' ? HEADER : scene === 'repos' ? null : SELECTED, respectIgnore: true, expanded: EXPANDED,
+  JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : scene === 'doctabs' ? NOTE : scene === 'repos' ? null : SELECTED, respectIgnore: true, expanded: EXPANDED,
     pinsByRoot: scene === 'pins' || scene === 'light' ? { [ROOT]: PINNED } : scene === 'doctabs' ? { [ROOT]: [SELECTED] } : {},
     tabsByRoot: scene === 'doctabs' ? { [ROOT]: docTabs } : {} }),
 )
@@ -123,7 +122,10 @@ void import('../main').then(async () => {
   if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search' && scene !== 'doctabs') return
   const store = await import('../lib/store')
-  if (scene === 'doctabs') store.setNoteDirty(NOTE, true)
+  if (scene === 'doctabs') {
+    store.setEditPath(NOTE)
+    setTimeout(() => store.setNoteDirty(NOTE, true), 1500)
+  }
   if (scene === 'notes') store.setEditPath(NOTE)
   if (scene === 'search') setTimeout(() => store.requestSearch({ mode: 'both', query: 'header' }), 800)
   if (scene === 'create') store.setCreating({ parent: `${ROOT}/docs`, kind: 'note' })
