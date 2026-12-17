@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { api } from '../lib/api'
 import { typeLabel } from '../lib/fileKind'
+import { MarkdownView } from './MarkdownView'
 import {
   fromDisk, keepDraft, NoteSaver, takeDraft, usesCrlf, type NoteStatus as Status,
 } from '../lib/noteSaver'
@@ -125,7 +124,7 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
         />
         {isMarkdown && preview && (
           <div className="markdown note-preview">
-            <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
+            <MarkdownView text={text} />
           </div>
         )}
       </div>

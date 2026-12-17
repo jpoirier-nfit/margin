@@ -156,6 +156,21 @@ async fn check_for_update() -> Result<(), String> {
         .map_err(|e| format!("check-now: {e}"))
 }
 
+/// Where the window may navigate: the app itself, the asset protocol (the PDF frame) and blank
+/// frames. Anything else, such as a link clicked in rendered Markdown, is refused.
+fn is_app_url(url: &tauri::Url, dev: bool) -> bool {
+    let host = url.host_str();
+    match url.scheme() {
+        "tauri" | "asset" | "ipc" => host == Some("localhost"),
+        "about" => true,
+        "http" | "https" => {
+            matches!(host, Some("tauri.localhost" | "asset.localhost" | "ipc.localhost"))
+                || (dev && host == Some("localhost") && url.port() == Some(1420))
+        }
+        _ => false,
+    }
+}
+
 /// Paths whose changes are not worth a refresh. Branch and HEAD moves inside `.git` are kept.
 fn is_noise(path: &str) -> bool {
     if path.contains("/.git/") {
@@ -209,6 +224,11 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
+                .on_navigation(|_, url| is_app_url(url, tauri::is_dev()))
+                .build(),
+        )
         .manage(WatchState::default())
         .setup(|app| {
             bridge::init(app.handle());
@@ -243,7 +263,24 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::is_noise;
+    use super::{is_app_url, is_noise};
+
+    #[test]
+    fn navigation_stays_inside_the_app() {
+        let ok = |u: &str, dev: bool| is_app_url(&tauri::Url::parse(u).unwrap(), dev);
+        assert!(ok("tauri://localhost/", false));
+        assert!(ok("tauri://localhost/index.html", false));
+        assert!(ok("asset://localhost/%2FUsers%2Fme%2Fa.pdf", false));
+        assert!(ok("http://asset.localhost/%2Fa.pdf", false));
+        assert!(ok("about:blank", false));
+        assert!(ok("http://localhost:1420/", true));
+        assert!(!ok("http://localhost:1420/", false));
+        assert!(!ok("http://localhost:3000/", true));
+        assert!(!ok("https://example.com/", false));
+        assert!(!ok("https://localhost.example.com/", false));
+        assert!(!ok("file:///etc/passwd", false));
+        assert!(!ok("tauri://evil.example/", false));
+    }
 
     #[test]
     fn is_noise_keeps_ref_moves_and_drops_git_internals_and_build_output() {

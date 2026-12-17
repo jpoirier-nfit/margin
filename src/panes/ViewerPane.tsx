@@ -1,13 +1,12 @@
 import hljs from 'highlight.js/lib/common'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { GitTabs } from './DiffView'
+import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
 
 const MAX_TEXT = 2 * 1024 * 1024
@@ -134,24 +133,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
           <Code text={file.content} path={path} />
         ) : (
           <div className="markdown">
-            <Markdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                a: ({ href, children }) => (
-                  <a
-                    href={href}
-                    onClick={(e) => {
-                      e.preventDefault()
-                      if (href && /^https?:/.test(href)) void openUrl(href)
-                    }}
-                  >
-                    {children}
-                  </a>
-                ),
-              }}
-            >
-              {file.content}
-            </Markdown>
+            <MarkdownView text={file.content} />
           </div>
         )}
       </>
