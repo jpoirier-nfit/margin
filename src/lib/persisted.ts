@@ -3,6 +3,7 @@ import { emptyHistory } from './history'
 import { isTreePane, TREE_PANE } from './panes'
 import type { PinsByRoot } from './pins'
 import type { RootView, ViewsByRoot } from './roots'
+import { MAX_TABS, type SavedTabs, type Tab } from './tabs'
 import type { PaneView, PaneViews } from './treePanes'
 
 /** Saved state comes from localStorage, which any older build may have written; check every field. */
@@ -90,6 +91,7 @@ export interface SavedApp {
   expanded: string[]
   pinsByRoot: PinsByRoot
   viewsByRoot: ViewsByRoot
+  tabsByRoot: Record<string, SavedTabs>
   cursor: string | null
   activePane: string
   panes: PaneViews
@@ -97,6 +99,19 @@ export interface SavedApp {
 
 function rootView(v: unknown): RootView | null {
   return isRecord(v) ? { selected: str(v.selected), expanded: strings(v.expanded) } : null
+}
+
+/** Open tabs of one root: valid paths only, no repeats, at most MAX_TABS, and an active tab that is open. */
+export function savedTabs(v: unknown): SavedTabs | null {
+  if (!isRecord(v) || !Array.isArray(v.tabs)) return null
+  const tabs: Tab[] = []
+  for (const x of v.tabs) {
+    if (!isRecord(x) || typeof x.path !== 'string' || x.path === '' || tabs.some((t) => t.path === x.path)) continue
+    tabs.push({ path: x.path, permanent: x.permanent === true })
+  }
+  const kept = tabs.slice(0, MAX_TABS)
+  const active = typeof v.active === 'string' && kept.some((t) => t.path === v.active) ? v.active : null
+  return { tabs: kept, active }
 }
 
 /** Back/forward history is per session, so a stored pane starts with an empty one. */
@@ -117,6 +132,7 @@ export function loadApp(v: Raw): SavedApp {
     expanded: strings(v.expanded),
     pinsByRoot: recordOf(v.pinsByRoot, (x) => (Array.isArray(x) ? strings(x) : null)),
     viewsByRoot: recordOf(v.viewsByRoot, rootView),
+    tabsByRoot: recordOf(v.tabsByRoot, savedTabs),
     cursor: str(v.cursor),
     activePane,
     panes,
