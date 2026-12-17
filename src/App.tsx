@@ -6,7 +6,7 @@ import { ChangesPane } from './panes/ChangesPane'
 import { GitPane } from './panes/GitPane'
 import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
-import { ConnectClaude } from './ConnectClaude'
+import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
 import { startBridge } from './lib/bridge'
 import { QuickLook } from './QuickLook'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
@@ -188,6 +188,7 @@ export default function App() {
       {app.error && (
         <div className="error" onClick={dismissError}>{app.error} (click to dismiss)</div>
       )}
+      <BridgeMovedBanner />
       <QuickLook />
       <DockviewReact
         className={`${theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} dock`}

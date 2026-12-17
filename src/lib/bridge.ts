@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { expand, getApp, select } from './store'
+import type { BridgeStatus } from './bridgeNotice'
 
 const DEBOUNCE_MS = 300
 
@@ -64,6 +65,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
 }
 
 export const bridgeConnectCommand = () => invoke<string>('bridge_connect_command')
+export const bridgeStatus = () => invoke<BridgeStatus | null>('bridge_status')
 
 /** Copies `text` without showing it. Falls back to a hidden textarea when the async API is refused. */
 export async function copyText(text: string): Promise<void> {

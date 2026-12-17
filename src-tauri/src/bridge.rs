@@ -4,7 +4,7 @@
 
 use crate::fs_ops;
 use crate::notes_ops::is_note_path;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -369,19 +369,15 @@ fn random_token() -> std::io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The token stored in `bridge.json` in `dir`, or a fresh one when there is none. `write_config`
-/// saves it, so the token stays the same across launches.
-pub fn load_or_create_token(dir: &Path) -> Result<String, String> {
-    let file = dir.join("bridge.json");
-    if let Some(token) = fs::read_to_string(&file)
+/// The token and port `bridge.json` in `dir` holds, each `None` when missing or malformed.
+fn saved_config(dir: &Path) -> (Option<String>, Option<u16>) {
+    let saved = fs::read_to_string(dir.join("bridge.json"))
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v.get("token").and_then(Value::as_str).map(str::to_string))
-        .filter(|t| t.len() == 64)
-    {
-        return Ok(token);
-    }
-    random_token().map_err(|e| format!("token: {e}"))
+        .unwrap_or(Value::Null);
+    let token = saved.get("token").and_then(Value::as_str).filter(|t| t.len() == 64).map(str::to_string);
+    let port = saved.get("port").and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).filter(|p| *p != 0);
+    (token, port)
 }
 
 pub fn write_config(dir: &Path, cfg: &Config) -> Result<(), String> {
@@ -408,6 +404,37 @@ pub fn bind(preferred: u16) -> Result<(tiny_http::Server, u16), String> {
         .map_err(|e| format!("bind: {e}"))?;
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or("bind: no ip address")?;
     Ok((server, port))
+}
+
+/// A running bridge's listener and config. `moved_from` is the port Claude Code was last told to
+/// use when the bridge is now on another one.
+pub struct Started {
+    pub server: tiny_http::Server,
+    pub cfg: Config,
+    pub moved_from: Option<u16>,
+}
+
+/// Binds the bridge and saves `bridge.json`. When the bridge lands on a port other than `preferred`
+/// or the one `bridge.json` named, the token is replaced: a token already given to Claude Code,
+/// and to whatever now holds that old port, stops working.
+pub fn start(dir: &Path, preferred: u16) -> Result<Started, String> {
+    let (saved_token, saved_port) = saved_config(dir);
+    let (server, port) = bind(preferred)?;
+    let previous = saved_port.unwrap_or(preferred);
+    let moved_from = if port != previous {
+        Some(previous)
+    } else if port != preferred {
+        Some(preferred)
+    } else {
+        None
+    };
+    let token = match saved_token {
+        Some(token) if moved_from.is_none() => token,
+        _ => random_token().map_err(|e| format!("token: {e}"))?,
+    };
+    let cfg = Config { token, port };
+    write_config(dir, &cfg)?;
+    Ok(Started { server, cfg, moved_from })
 }
 
 pub fn serve(
@@ -460,22 +487,30 @@ pub fn serve(
 pub struct BridgeState {
     ui: Arc<Mutex<UiState>>,
     config: Mutex<Option<Config>>,
+    status: Mutex<Status>,
+}
+
+/// What the UI shows about the bridge. `moves` counts port moves in this run, so the UI can tell
+/// a new move from one the owner already dismissed.
+#[derive(Serialize, Default, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub port: Option<u16>,
+    pub moved_from: Option<u16>,
+    pub moves: u32,
 }
 
 /// Starts the server. Any failure is logged and the app carries on without the bridge.
 pub fn init(app: &AppHandle) {
     let state = BridgeState::default();
     let ui = state.ui.clone();
-    let started = (|| {
-        let dir = crate::state_dir();
-        let token = load_or_create_token(&dir)?;
-        let (server, port) = bind(PREFERRED_PORT)?;
-        let cfg = Config { token, port };
-        write_config(&dir, &cfg)?;
-        Ok::<_, String>((server, cfg))
-    })();
-    match started {
-        Ok((server, cfg)) => {
+    match start(&crate::state_dir(), PREFERRED_PORT) {
+        Ok(Started { server, cfg, moved_from }) => {
+            if let Some(from) = moved_from {
+                eprintln!("bridge: port {from} unavailable, moved to {}; the token was replaced", cfg.port);
+            }
+            *state.status.lock().unwrap() =
+                Status { port: Some(cfg.port), moved_from, moves: u32::from(moved_from.is_some()) };
             *state.config.lock().unwrap() = Some(cfg.clone());
             let handle = app.clone();
             let open: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |p| {
@@ -496,6 +531,11 @@ pub fn bridge_report_state(state: State<BridgeState>, snapshot: UiState) {
 }
 
 #[tauri::command]
+pub fn bridge_status(state: State<BridgeState>) -> Result<Status, String> {
+    state.status.lock().map(|s| s.clone()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn bridge_connect_command(state: State<BridgeState>) -> Result<String, String> {
     let cfg = state.config.lock().map_err(|e| e.to_string())?;
     let cfg = cfg.as_ref().ok_or("The Claude bridge is not running")?;
@@ -504,7 +544,7 @@ pub fn bridge_connect_command(state: State<BridgeState>) -> Result<String, Strin
 
 pub fn connect_command(cfg: &Config) -> String {
     format!(
-        "claude mcp add --transport http margin http://127.0.0.1:{}/mcp --header \"Authorization: Bearer {}\"",
+        "claude mcp remove margin >/dev/null 2>&1; claude mcp add --transport http margin http://127.0.0.1:{}/mcp --header \"Authorization: Bearer {}\"",
         cfg.port, cfg.token
     )
 }
@@ -789,16 +829,73 @@ mod tests {
     }
 
     #[test]
-    fn token_is_created_once_with_0600_and_reused() {
+    fn config_is_saved_with_0600_and_read_back() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempdir().unwrap();
-        let token = load_or_create_token(d.path()).unwrap();
+        let token = random_token().unwrap();
         assert_eq!(token.len(), 64);
         write_config(d.path(), &Config { token: token.clone(), port: 1234 }).unwrap();
         let mode = fs::metadata(d.path().join("bridge.json")).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
-        assert_eq!(load_or_create_token(d.path()).unwrap(), token);
+        assert_eq!(saved_config(d.path()), (Some(token.clone()), Some(1234)));
         assert_ne!(random_token().unwrap(), token);
+    }
+
+    /// A port nothing listens on right now: bind an ephemeral one and let it go.
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port()
+    }
+
+    fn saved(dir: &Path) -> Value {
+        serde_json::from_str(&fs::read_to_string(dir.join("bridge.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn start_on_a_busy_port_moves_and_replaces_the_token() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempdir().unwrap();
+        let squatter = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let busy = squatter.local_addr().unwrap().port();
+        write_config(d.path(), &Config { token: TOKEN.into(), port: busy }).unwrap();
+
+        let started = start(d.path(), busy).unwrap();
+        assert_ne!(started.cfg.port, busy);
+        assert_ne!(started.cfg.token, TOKEN);
+        assert_eq!(started.cfg.token.len(), 64);
+        assert_eq!(started.moved_from, Some(busy));
+        let file = saved(d.path());
+        assert_eq!(file["port"], started.cfg.port);
+        assert_eq!(file["token"], started.cfg.token.as_str());
+        let mode = fs::metadata(d.path().join("bridge.json")).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn start_on_the_saved_free_port_keeps_the_token() {
+        let d = tempdir().unwrap();
+        let port = free_port();
+        write_config(d.path(), &Config { token: TOKEN.into(), port }).unwrap();
+        let started = start(d.path(), port).unwrap();
+        assert_eq!((started.cfg.port, started.cfg.token.as_str(), started.moved_from), (port, TOKEN, None));
+    }
+
+    #[test]
+    fn start_back_on_the_preferred_port_after_a_move_replaces_the_token() {
+        let d = tempdir().unwrap();
+        let (preferred, elsewhere) = (free_port(), free_port());
+        write_config(d.path(), &Config { token: TOKEN.into(), port: elsewhere }).unwrap();
+        let started = start(d.path(), preferred).unwrap();
+        assert_eq!((started.cfg.port, started.moved_from), (preferred, Some(elsewhere)));
+        assert_ne!(started.cfg.token, TOKEN);
+    }
+
+    #[test]
+    fn start_without_a_saved_config_creates_one_and_reports_no_move() {
+        let d = tempdir().unwrap();
+        let port = free_port();
+        let started = start(d.path(), port).unwrap();
+        assert_eq!((started.cfg.port, started.moved_from), (port, None));
+        assert_eq!(saved(d.path())["token"], started.cfg.token.as_str());
     }
 
     #[test]
@@ -838,7 +935,7 @@ mod tests {
         let c = connect_command(&Config { token: "tok".into(), port: 47821 });
         assert_eq!(
             c,
-            "claude mcp add --transport http margin http://127.0.0.1:47821/mcp --header \"Authorization: Bearer tok\""
+            "claude mcp remove margin >/dev/null 2>&1; claude mcp add --transport http margin http://127.0.0.1:47821/mcp --header \"Authorization: Bearer tok\""
         );
     }
 

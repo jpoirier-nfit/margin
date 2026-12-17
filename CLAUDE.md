@@ -86,6 +86,10 @@ Releases are built from `main` only.
 
 `bridge.rs` serves MCP over HTTP on 127.0.0.1 (port 47821, falling back to an OS-assigned port). Every request needs
 the bearer token in `~/Library/Application Support/Margin/bridge.json` (mode 0600); Host and Origin must be local.
+When the bridge starts on a port other than 47821 or the one `bridge.json` last named, `bridge::start` replaces the
+token, so a token Claude Code already has, and anything now listening on the old port, is useless. `bridge_status`
+reports the port and the move, and `BridgeMovedBanner` in `ConnectClaude.tsx` warns until dismissed. The copied
+Connect Claude command removes any existing `margin` server first, so it can be pasted again.
 Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `margin_focus_file`,
 `margin_list_notes`. `margin_read_file` reads any text file inside the root, `.env` files included, and
 refuses `.git/`. The frontend reports its state with

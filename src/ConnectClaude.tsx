@@ -1,5 +1,25 @@
-import { useState } from 'react'
-import { bridgeConnectCommand, copyText } from './lib/bridge'
+import { useEffect, useState } from 'react'
+import { bridgeConnectCommand, bridgeStatus, copyText } from './lib/bridge'
+import { bridgeMovedNotice, type BridgeStatus } from './lib/bridgeNotice'
+
+/** A warning that stays until dismissed when the bridge had to move port and replace its token. */
+export function BridgeMovedBanner() {
+  const [status, setStatus] = useState<BridgeStatus | null>(null)
+  const [dismissed, setDismissed] = useState(0)
+
+  useEffect(() => {
+    bridgeStatus().then(setStatus, () => setStatus(null))
+  }, [])
+
+  const text = bridgeMovedNotice(status, dismissed)
+  if (!text || !status) return null
+  return (
+    <div className="error notice">
+      <span>{text}</span>
+      <button onClick={() => setDismissed(status.moves)}>Dismiss</button>
+    </div>
+  )
+}
 
 /** Copies the `claude mcp add` command to the clipboard. The token is never rendered. */
 export function ConnectClaude() {

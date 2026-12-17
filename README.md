@@ -74,7 +74,8 @@ Works on macOS 12 or later, Apple silicon or Intel.
 
 Click **Connect Claude** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
 what you have open in Margin, read text files in the open folder, and ask it to show you a file. The connection stays on your Mac and needs the
-token stored in `~/Library/Application Support/Margin/`.
+token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect Claude**
+and paste again.
 
 ---
 

@@ -262,6 +262,7 @@ pub fn run() {
             update_status,
             check_for_update,
             bridge::bridge_report_state,
+            bridge::bridge_status,
             bridge::bridge_connect_command,
             search_names,
             search_contents,

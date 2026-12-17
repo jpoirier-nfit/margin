@@ -15,6 +15,7 @@ button:hover { border-color: var(--accent); }
 button.on { border-color: var(--accent); color: var(--accent); }
 label { color: var(--dim); white-space: nowrap; }
 .error { background: #3a1d20; color: #ffb4b8; padding: 6px 10px; cursor: pointer; }
+.error.notice { display: flex; gap: 10px; align-items: center; justify-content: space-between; cursor: default; }
 .empty { color: var(--dim); padding: 16px; }
 .dim { color: var(--dim); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
