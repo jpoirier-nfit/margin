@@ -5,7 +5,8 @@ import remarkGfm from 'remark-gfm'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { extOf, formatSize, isNote, kindOf, parseCsv } from '../lib/fileKind'
-import { setEditPath, useApp } from '../lib/store'
+import { setEditPath, togglePin, useApp } from '../lib/store'
+import { PinBar } from '../PinBar'
 import { NoteEditor } from './NoteEditor'
 
 const MAX_TEXT = 2 * 1024 * 1024
@@ -147,7 +148,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   )
 }
 
-function Body({ path, rev }: { path: string; rev: number }) {
+export function Body({ path, rev }: { path: string; rev: number }) {
   const kind = kindOf(path)
   const src = `${api.assetUrl(path)}?v=${rev}`
   switch (kind) {
@@ -192,9 +193,16 @@ export function ViewerPane() {
     if (path) api.stat(path).then(setMeta).catch(() => setMeta(null))
   }, [path, rev])
 
-  if (!path) return <div className="empty">Pick a file from the tree or the recent list.</div>
+  if (!path)
+    return (
+      <div className="viewer">
+        <PinBar />
+        <div className="empty">Pick a file from the tree or the recent list.</div>
+      </div>
+    )
   return (
     <div className="viewer">
+      <PinBar />
       <div className="viewer-head">
         <div className="viewer-title">
           <strong>{path.split('/').pop()}</strong>
@@ -206,6 +214,7 @@ export function ViewerPane() {
             {editing ? 'Done' : 'Edit note'}
           </button>
         )}
+        <button onClick={() => togglePin(path)}>{app.pinned.includes(path) ? 'Unpin' : 'Pin'}</button>
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>

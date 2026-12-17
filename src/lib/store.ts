@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
+import { emptyHistory, step, visit, type History } from './history'
+import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
 
 export interface AppState {
   root: string | null
@@ -19,10 +21,16 @@ export interface AppState {
   editPath: string | null
   /** A folder where the tree is asking for the name of a new note or folder. */
   creating: { parent: string; kind: 'note' | 'folder' } | null
+  /** Pinned files of the current root. */
+  pinned: string[]
+  /** Pinned files of every root, persisted. */
+  pinsByRoot: PinsByRoot
+  /** Visited files, back/forward. */
+  history: History
 }
 
 const KEY = 'margin.state.v1'
-const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded'] as const
+const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded', 'pinsByRoot', 'history'] as const
 
 function load(): Partial<AppState> {
   try {
@@ -45,12 +53,19 @@ let state: AppState = {
   error: null,
   editPath: null,
   creating: null,
+  pinned: [],
+  pinsByRoot: {},
+  history: emptyHistory,
   ...load(),
 }
+state.pinned = pinsFor(state.pinsByRoot, state.root)
 
 const listeners = new Set<() => void>()
 
 function set(patch: Partial<AppState>) {
+  if (patch.root !== undefined && patch.root !== state.root) {
+    patch = { pinned: pinsFor(state.pinsByRoot, patch.root), history: emptyHistory, ...patch }
+  }
   state = { ...state, ...patch }
   const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
   localStorage.setItem(KEY, JSON.stringify(persisted))
@@ -107,7 +122,23 @@ export async function resumeRoot() {
   }
 }
 
-export const select = (selected: string | null) => set({ selected })
+export const select = (selected: string | null) =>
+  set(selected ? { selected, history: visit(state.history, selected) } : { selected })
+
+function setPins(pinned: string[]) {
+  if (!state.root) return
+  set({ pinned, pinsByRoot: { ...state.pinsByRoot, [state.root]: pinned } })
+}
+export const pin = (path: string) => setPins(withPin(state.pinned, path))
+export const unpin = (path: string) => setPins(withoutPin(state.pinned, path))
+export const togglePin = (path: string) => setPins(toggled(state.pinned, path))
+
+/** Moves through visited files without recording a new visit. */
+export function navigateHistory(dir: -1 | 1) {
+  const history = step(state.history, dir)
+  if (history === state.history) return
+  set({ history, selected: history.entries[history.index] })
+}
 export const setRespectIgnore = (respectIgnore: boolean) => set({ respectIgnore })
 export const dismissError = () => set({ error: null })
 

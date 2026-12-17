@@ -90,3 +90,40 @@ label { color: var(--dim); white-space: nowrap; }
 .ctx { position: fixed; z-index: 50; background: #1c2027; border: 1px solid var(--line); border-radius: 6px; padding: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
 .ctx button { display: block; width: 100%; text-align: left; border: 0; background: none; }
 .ctx button:hover { background: #243049; }
+
+.pinbar { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0; }
+.pin-tab { display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 3px 6px 3px 8px; border: 1px solid var(--line); border-bottom: 0; border-radius: 5px 5px 0 0; color: var(--dim); cursor: pointer; white-space: nowrap; }
+.pin-tab:hover { color: var(--fg); }
+.pin-tab.on { color: var(--accent); border-color: var(--accent); background: var(--sel); }
+.pin-tab.missing { opacity: .45; }
+.pin-num { font-size: 10px; color: var(--dim); }
+.pin-name { overflow: hidden; text-overflow: ellipsis; }
+.pin-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; }
+.pin-close:hover { color: var(--del); }
+.toolbar button:disabled { opacity: .4; cursor: default; }
+.quicklook-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+.quicklook { display: flex; flex-direction: column; width: 88vw; height: 86vh; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 16px 48px rgba(0,0,0,.5); overflow: hidden; }
+.quicklook-head { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.quicklook-body { flex: 1; overflow: auto; min-height: 0; }
+.shortcuts-wrap { position: relative; }
+.shortcuts-backdrop { position: fixed; inset: 0; z-index: 59; }
+.shortcuts { position: absolute; right: 0; top: calc(100% + 6px); z-index: 60; margin: 0; padding: 8px 10px; list-style: none; width: 400px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.shortcuts li { display: flex; gap: 10px; padding: 3px 0; }
+.shortcuts kbd { flex: 0 0 120px; font: 12px ui-monospace, Menlo, monospace; color: var(--accent); }
+
+:root { --sel: #243049; --ctx-bg: #1c2027; }
+[data-theme="light"] {
+  color-scheme: light;
+  --bg:#f6f7f9; --panel:#ffffff; --line:#d5dae2; --fg:#1f2530; --dim:#5d6676; --accent:#0b62d6;
+  --new:#18794e; --mod:#9a6700; --del:#c4262c; --sel:#dbe8fb; --ctx-bg:#ffffff;
+}
+[data-theme="light"] input, [data-theme="light"] select, [data-theme="light"] button { background: #ffffff; }
+[data-theme="light"] .tree-row:hover, [data-theme="light"] .recent-row:hover { background: #eceff4; }
+[data-theme="light"] .tree-row.selected, [data-theme="light"] .recent-row.selected, [data-theme="light"] .ctx button:hover { background: var(--sel); }
+[data-theme="light"] .error, [data-theme="light"] .note-conflict { background: #fde8e9; color: #8f1d22; }
+[data-theme="light"] .ctx { background: var(--ctx-bg); box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+[data-theme="light"] .gutter { color: #8a93a2; }
+[data-theme="light"] .media { background: repeating-conic-gradient(#eceff4 0% 25%, #f6f7f9 0% 50%) 50% / 20px 20px; }
+[data-theme="light"] .markdown pre, [data-theme="light"] .csv th { background: #eef1f5; }
+[data-theme="light"] .pinbar button { background: none; }
+.dockview-theme-light { --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: #eceff4; }
