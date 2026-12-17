@@ -882,7 +882,8 @@ mod tests {
     #[test]
     fn start_back_on_the_preferred_port_after_a_move_replaces_the_token() {
         let d = tempdir().unwrap();
-        let (preferred, elsewhere) = (free_port(), free_port());
+        let preferred = free_port();
+        let elsewhere = std::iter::repeat_with(free_port).find(|p| *p != preferred).unwrap();
         write_config(d.path(), &Config { token: TOKEN.into(), port: elsewhere }).unwrap();
         let started = start(d.path(), preferred).unwrap();
         assert_eq!((started.cfg.port, started.moved_from), (preferred, Some(elsewhere)));
