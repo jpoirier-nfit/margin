@@ -29,6 +29,11 @@ regex = "1"
 tauri-plugin-dialog = "2"
 tiny_http = "0.12"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# NSFileManager trashItemAtURL:resultingItemURL:error: reports where a trashed item went.
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

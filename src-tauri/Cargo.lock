@@ -1942,6 +1942,8 @@ version = "0.2.0"
 dependencies = [
  "ignore",
  "notify",
+ "objc2",
+ "objc2-foundation",
  "regex",
  "serde",
  "serde_json",

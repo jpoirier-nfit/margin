@@ -1,9 +1,11 @@
 mod bridge;
+mod file_ops;
 mod fs_ops;
 mod git_ops;
 mod notes_ops;
 mod search_ops;
 
+use file_ops::{Conflict, OpRecord};
 use fs_ops::{Entry, TextFile};
 use git_ops::{Compare, GitInfo};
 use search_ops::{ContentHit, NameHit};
@@ -99,6 +101,110 @@ async fn save_note(
     force: bool,
 ) -> Result<f64, String> {
     notes_ops::save_note(&root, &path, &content, expected_mtime, force)
+}
+
+/// The File operations settings, sent by the UI with every call. A switch that is off refuses.
+#[derive(serde::Deserialize, Clone, Copy, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct FileOpsFlags {
+    master: bool,
+    r#move: bool,
+    copy: bool,
+    rename: bool,
+    new_folder: bool,
+    trash: bool,
+    new_file_any_type: bool,
+}
+
+impl FileOpsFlags {
+    fn require(&self, feature: bool, label: &str) -> Result<(), String> {
+        if !self.master {
+            Err("File operations are disabled in Settings.".into())
+        } else if !feature {
+            Err(format!("{label} is disabled in Settings."))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+async fn off_main<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| format!("file operation: {e}"))?
+}
+
+#[tauri::command]
+async fn file_ops_move(
+    root: String,
+    sources: Vec<String>,
+    dest_dir: String,
+    conflict: Conflict,
+    flags: FileOpsFlags,
+) -> Result<OpRecord, String> {
+    flags.require(flags.r#move, "Moving")?;
+    off_main(move || file_ops::move_items(&root, &sources, &dest_dir, conflict)).await
+}
+
+#[tauri::command]
+async fn file_ops_copy(
+    root: String,
+    sources: Vec<String>,
+    dest_dir: String,
+    conflict: Conflict,
+    flags: FileOpsFlags,
+) -> Result<OpRecord, String> {
+    flags.require(flags.copy, "Copying")?;
+    off_main(move || file_ops::copy_items(&root, &sources, &dest_dir, conflict)).await
+}
+
+#[tauri::command]
+async fn file_ops_duplicate(root: String, path: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
+    flags.require(flags.copy, "Copying")?;
+    off_main(move || file_ops::duplicate(&root, &path)).await
+}
+
+#[tauri::command]
+async fn file_ops_rename(root: String, path: String, new_name: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
+    flags.require(flags.rename, "Renaming")?;
+    off_main(move || file_ops::rename(&root, &path, &new_name)).await
+}
+
+#[tauri::command]
+async fn file_ops_create_folder(root: String, parent: String, name: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
+    flags.require(flags.new_folder, "New folder")?;
+    off_main(move || file_ops::create_folder(&root, &parent, &name)).await
+}
+
+/// Notes only unless "any file type" is on in Settings.
+#[tauri::command]
+async fn file_ops_create_file(root: String, parent: String, name: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
+    flags.require(true, "")?;
+    off_main(move || file_ops::create_file(&root, &parent, &name, flags.new_file_any_type)).await
+}
+
+#[tauri::command]
+async fn file_ops_trash(root: String, paths: Vec<String>, flags: FileOpsFlags) -> Result<OpRecord, String> {
+    flags.require(flags.trash, "Move to Trash")?;
+    off_main(move || file_ops::trash_items(&root, &paths)).await
+}
+
+/// Undo: puts a trashed item back. Needs only the master switch.
+#[tauri::command]
+async fn file_ops_restore(
+    root: String,
+    trashed: String,
+    original: String,
+    conflict: Option<Conflict>,
+    flags: FileOpsFlags,
+) -> Result<OpRecord, String> {
+    flags.require(true, "")?;
+    off_main(move || file_ops::restore_from_trash(&root, &trashed, &original, conflict)).await
+}
+
+/// Undo: moves an item back to the exact path it came from. Needs only the master switch.
+#[tauri::command]
+async fn file_ops_move_exact(root: String, from: String, to: String, flags: FileOpsFlags) -> Result<OpRecord, String> {
+    flags.require(true, "")?;
+    off_main(move || file_ops::move_exact(&root, &from, &to)).await
 }
 
 #[tauri::command]
@@ -255,6 +361,15 @@ pub fn run() {
             create_folder,
             create_note,
             save_note,
+            file_ops_move,
+            file_ops_copy,
+            file_ops_duplicate,
+            file_ops_rename,
+            file_ops_create_folder,
+            file_ops_create_file,
+            file_ops_trash,
+            file_ops_restore,
+            file_ops_move_exact,
             git_info,
             git_compare,
             git_file_diff,
@@ -273,7 +388,23 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_app_url, is_noise, start_update_check};
+    use super::{FileOpsFlags, is_app_url, is_noise, start_update_check};
+
+    #[test]
+    fn file_ops_flags_refuse_when_the_master_or_the_feature_switch_is_off() {
+        let flags: FileOpsFlags = serde_json::from_value(serde_json::json!({
+            "master": true, "move": true, "copy": false, "rename": true,
+            "newFolder": true, "trash": true, "newFileAnyType": false
+        }))
+        .unwrap();
+        assert!(flags.require(flags.r#move, "Moving").is_ok());
+        assert_eq!(flags.require(flags.copy, "Copying").unwrap_err(), "Copying is disabled in Settings.");
+        assert!(!flags.new_file_any_type);
+        let off = FileOpsFlags { master: false, ..flags };
+        assert_eq!(off.require(true, "").unwrap_err(), "File operations are disabled in Settings.");
+        let missing: FileOpsFlags = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(missing.require(true, "").is_err(), "missing flags count as off");
+    }
 
     #[test]
     fn update_check_explains_a_build_without_a_checkout() {
