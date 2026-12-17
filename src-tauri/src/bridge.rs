@@ -10,7 +10,6 @@ use std::{
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -305,9 +304,9 @@ fn epoch_secs() -> f64 {
 }
 
 fn git_branch(root: &Path) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--abbrev-ref", "HEAD"]).output().ok()?;
-    let branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !branch.is_empty()).then_some(branch)
+    let out = crate::git_ops::Git::new(&root.to_string_lossy()).run(&["rev-parse", "--abbrev-ref", "HEAD"]).ok()?;
+    let branch = out.trim().to_string();
+    (!branch.is_empty()).then_some(branch)
 }
 
 fn get_state(ui: &UiState) -> Result<Value, String> {

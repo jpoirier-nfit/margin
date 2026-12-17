@@ -1,4 +1,7 @@
 //! Git queries and `fetch`. Nothing here changes a working tree, a branch or the index.
+//!
+//! Every git process Margin starts goes through [`Git`], because an opened folder can carry a
+//! hostile `.git/config` and Margin runs git on it without being asked.
 
 use serde::Serialize;
 use std::{
@@ -11,26 +14,133 @@ use std::{
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+const FETCH_TERM_GRACE: Duration = Duration::from_secs(5);
 
-fn git(root: &str) -> Command {
-    let mut c = Command::new("git");
-    c.args(["-C", root, "-c", "core.quotepath=false", "-c", "color.ui=never"])
-        // Never prompt, and never take the index lock: this runs while the user works.
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0");
-    c
+/// Applied to every git command: no fsmonitor, no hooks, no submodule recursion, no `ext::` remotes.
+const SAFE_CONFIG: [&str; 6] = [
+    "core.quotepath=false",
+    "color.ui=never",
+    "core.fsmonitor=false",
+    "core.hooksPath=/dev/null",
+    "diff.ignoreSubmodules=dirty",
+    "protocol.ext.allow=never",
+];
+
+/// What the repository's own config (local or worktree scope, and the files it includes) would
+/// make git run, turned into `-c` overrides that blank it.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct RepoGuard {
+    pub overrides: Vec<String>,
+    /// `core.sshCommand` from the user's own (global or system) config.
+    pub user_ssh_command: Option<String>,
 }
 
-fn run(root: &str, args: &[&str]) -> Result<String, String> {
-    let out = git(root)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        Err(err.trim().lines().last().unwrap_or("git failed").to_string())
+/// Parses `git config --show-scope -z --list`.
+pub(crate) fn repo_guard(raw: &str) -> RepoGuard {
+    let mut entries: Vec<(bool, &str, &str)> = Vec::new();
+    let mut tokens = raw.split('\0');
+    while let (Some(scope), Some(kv)) = (tokens.next(), tokens.next()) {
+        let (key, value) = kv.split_once('\n').unwrap_or((kv, ""));
+        entries.push((matches!(scope, "local" | "worktree"), key, value));
+    }
+    let mut guard = RepoGuard::default();
+    let mut push = |s: String| {
+        if !guard.overrides.contains(&s) {
+            guard.overrides.push(s);
+        }
+    };
+    for &(local, key, _) in &entries {
+        let Some((section_sub, var)) = key.rsplit_once('.') else { continue };
+        let var = var.to_ascii_lowercase();
+        let section = section_sub.split('.').next().unwrap_or("").to_ascii_lowercase();
+        if !local {
+            continue;
+        }
+        match (section.as_str(), var.as_str()) {
+            ("filter", "clean" | "smudge" | "process") if section_sub.contains('.') => {
+                push(format!("{key}="));
+                push(format!("{section_sub}.required=false"));
+            }
+            ("diff", "textconv" | "command") if section_sub.contains('.') => push(format!("{key}=")),
+            ("credential", "helper") => {
+                // An empty value resets the helper list; the user's own helpers are added back.
+                push(format!("{key}="));
+                for &(l, k, v) in &entries {
+                    if !l && k == key {
+                        push(format!("{key}={v}"));
+                    }
+                }
+            }
+            ("core", "gitproxy") => push("protocol.git.allow=never".to_string()),
+            ("core", "askpass") => push("core.askPass=".to_string()),
+            _ => {}
+        }
+    }
+    guard.user_ssh_command = entries
+        .iter()
+        .rev()
+        .find(|(local, key, _)| !local && key.eq_ignore_ascii_case("core.sshcommand"))
+        .map(|(_, _, v)| v.to_string());
+    guard
+}
+
+/// `PATH` plus the Homebrew prefixes, so a Finder-launched app finds `git-lfs` and friends.
+fn tool_path() -> String {
+    let mut path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if !path.split(':').any(|p| p == dir) {
+            path.push(':');
+            path.push_str(dir);
+        }
+    }
+    path
+}
+
+/// Runs git in one root so that nothing named by the repository's config is executed.
+pub(crate) struct Git {
+    root: String,
+    guard: RepoGuard,
+}
+
+impl Git {
+    pub(crate) fn new(root: &str) -> Self {
+        let raw = Command::new("git")
+            .args(["-C", root, "config", "--show-scope", "-z", "--list"])
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        Git { root: root.to_string(), guard: repo_guard(&raw) }
+    }
+
+    pub(crate) fn command(&self) -> Command {
+        let mut c = Command::new("git");
+        c.arg("-C").arg(&self.root);
+        for kv in SAFE_CONFIG.iter().copied().chain(self.guard.overrides.iter().map(String::as_str)) {
+            c.arg("-c").arg(kv);
+        }
+        // Never prompt, never take the index lock (this runs while the user works), and treat
+        // every path as a literal file name rather than a pattern.
+        c.env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .env("PATH", tool_path())
+            .stdin(Stdio::null());
+        c
+    }
+
+    pub(crate) fn run(&self, args: &[&str]) -> Result<String, String> {
+        let out = self
+            .command()
+            .args(args)
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            Err(err.trim().lines().last().unwrap_or("git failed").to_string())
+        }
     }
 }
 
@@ -105,11 +215,13 @@ pub fn parse_track(track: &str) -> (u32, u32, bool) {
 }
 
 pub fn info(root: &str) -> GitInfo {
-    if run(root, &["rev-parse", "--show-toplevel"]).is_err() {
+    let git = Git::new(root);
+    let run = |args: &[&str]| git.run(args);
+    if run(&["rev-parse", "--show-toplevel"]).is_err() {
         return GitInfo::default();
     }
-    let head_sha = run(root, &["rev-parse", "HEAD"]).unwrap_or_default().trim().to_string();
-    let current = run(root, &["symbolic-ref", "--short", "-q", "HEAD"])
+    let head_sha = run(&["rev-parse", "HEAD"]).unwrap_or_default().trim().to_string();
+    let current = run(&["symbolic-ref", "--short", "-q", "HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -120,7 +232,6 @@ pub fn info(root: &str) -> GitInfo {
     let format = "%(HEAD)%09%(refname)%09%(upstream:short)%09%(upstream:track)%09%(objectname:short)%09%(committerdate:unix)%09%(subject)";
     let mut branches = Vec::new();
     let refs = run(
-        root,
         &["for-each-ref", "--sort=-committerdate", &format!("--format={format}"), "refs/heads", "refs/remotes"],
     )
     .unwrap_or_default();
@@ -154,19 +265,19 @@ pub fn info(root: &str) -> GitInfo {
         });
     }
 
-    let tags = run(root, &["tag", "--sort=-creatordate"])
+    let tags = run(&["tag", "--sort=-creatordate"])
         .unwrap_or_default()
         .lines()
         .take(100)
         .map(String::from)
         .collect();
-    let remotes = run(root, &["remote"])
+    let remotes = run(&["remote"])
         .unwrap_or_default()
         .lines()
         .map(String::from)
         .collect();
 
-    let default_branch = run(root, &["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
+    let default_branch = run(&["symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -178,7 +289,7 @@ pub fn info(root: &str) -> GitInfo {
         })
         .or_else(|| current.clone());
 
-    let last_fetch = run(root, &["rev-parse", "--absolute-git-dir"])
+    let last_fetch = run(&["rev-parse", "--absolute-git-dir"])
         .ok()
         .and_then(|d| fs::metadata(Path::new(d.trim()).join("FETCH_HEAD")).ok())
         .and_then(|m| m.modified().ok())
@@ -199,11 +310,11 @@ pub fn info(root: &str) -> GitInfo {
 }
 
 /// Resolves a branch, tag or commit to a full commit sha.
-fn resolve(root: &str, rev: &str) -> Result<String, String> {
+fn resolve(git: &Git, rev: &str) -> Result<String, String> {
     if rev.is_empty() || rev.starts_with('-') || rev.contains(['\n', '\0']) {
         return Err(format!("not a valid revision: {rev:?}"));
     }
-    run(root, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
+    git.run(&["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")])
         .map(|s| s.trim().to_string())
         .map_err(|_| format!("unknown revision: {rev}"))
 }
@@ -282,18 +393,19 @@ fn line_count(path: &Path) -> Option<u32> {
 /// What changed going from `base` to `compare` (`None` = working tree).
 /// With `since_fork`, the start is the merge-base, so changes that landed on `base` afterwards are hidden.
 pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) -> Result<Compare, String> {
-    let base_sha = resolve(root, base)?;
-    let compare_sha = compare.map(|c| resolve(root, c)).transpose()?;
+    let git = Git::new(root);
+    let base_sha = resolve(&git, base)?;
+    let compare_sha = compare.map(|c| resolve(&git, c)).transpose()?;
     let start = if since_fork {
         let other = compare_sha.as_deref().unwrap_or("HEAD");
-        run(root, &["merge-base", &base_sha, other])
+        git.run(&["merge-base", &base_sha, other])
             .map(|s| s.trim().to_string())
             .unwrap_or_else(|_| base_sha.clone())
     } else {
         base_sha
     };
 
-    let diff_args = vec!["diff", "--no-ext-diff", "--relative", "-M"];
+    let diff_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--relative", "-M"];
     let mut tail: Vec<&str> = vec![&start];
     if let Some(c) = compare_sha.as_deref() {
         tail.push(c);
@@ -303,7 +415,7 @@ pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) 
         args.extend([mode, "-z"]);
         args.extend(tail.iter().copied());
         args.push("--");
-        run(root, &args)
+        git.run(&args)
     };
     let mut files = parse_name_status(&run_diff("--name-status")?);
     let stats = parse_numstat(&run_diff("--numstat")?);
@@ -317,7 +429,7 @@ pub fn compare(root: &str, base: &str, compare: Option<&str>, since_fork: bool) 
     }
 
     if compare_sha.is_none() {
-        let untracked = run(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+        let untracked = git.run(&["ls-files", "--others", "--exclude-standard", "-z"])?;
         for path in split_nul(&untracked).into_iter().filter(|p| !p.is_empty()) {
             let lines = line_count(&Path::new(root).join(path));
             files.push(ChangedFile {
@@ -344,9 +456,10 @@ pub fn file_diff(
     path: &str,
     old_path: Option<&str>,
 ) -> Result<String, String> {
-    let base = resolve(root, base_sha)?;
-    let compare = compare.map(|c| resolve(root, c)).transpose()?;
-    let mut args = vec!["diff", "--no-ext-diff", "--no-color", "--relative", "-M", "-U5", &base];
+    let git = Git::new(root);
+    let base = resolve(&git, base_sha)?;
+    let compare = compare.map(|c| resolve(&git, c)).transpose()?;
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--relative", "-M", "-U5", &base];
     if let Some(c) = compare.as_deref() {
         args.push(c);
     }
@@ -355,25 +468,36 @@ pub fn file_diff(
         args.push(old);
     }
     args.push(path);
-    let out = run(root, &args)?;
-    if !out.is_empty() || compare.is_some() {
+    let out = git.run(&args)?;
+    if !out.is_empty() || compare.is_some() || git.run(&["ls-files", "--error-unmatch", "--", path]).is_ok() {
         return Ok(out);
     }
 
     // An untracked file has no diff against the index; show it as all-added.
-    let output = git(root)
-        .args(["diff", "--no-index", "--no-color", "-U5", "--", "/dev/null", path])
+    let output = git
+        .command()
+        .args(["diff", "--no-index", "--no-ext-diff", "--no-textconv", "--no-color", "-U5", "--", "/dev/null", path])
         .output()
         .map_err(|e| format!("git: {e}"))?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// `git fetch --all --prune`: updates remote-tracking refs only; the working tree and branches are untouched.
+/// The repository cannot pick the upload-pack program or the ssh command, and no gc runs afterwards.
 pub fn fetch(root: &str) -> Result<(), String> {
-    let mut cmd = git(root);
-    cmd.args(["fetch", "--all", "--prune", "--quiet"]);
+    let git = Git::new(root);
+    let mut cmd = git.command();
+    cmd.args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]).args([
+        "fetch",
+        "--all",
+        "--prune",
+        "--quiet",
+        "--no-recurse-submodules",
+        "--upload-pack=git-upload-pack",
+    ]);
     if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+        let ssh = git.guard.user_ssh_command.as_deref().unwrap_or("ssh -o BatchMode=yes");
+        cmd.env("GIT_SSH_COMMAND", ssh);
     }
     let mut child = cmd
         .stdout(Stdio::null())
@@ -393,8 +517,7 @@ pub fn fetch(root: &str) -> Result<(), String> {
             break status;
         }
         if started.elapsed() > FETCH_TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
+            stop(&mut child);
             return Err(format!("fetch timed out after {}s", FETCH_TIMEOUT.as_secs()));
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -405,6 +528,20 @@ pub fn fetch(root: &str) -> Result<(), String> {
     } else {
         Err(err.trim().lines().last().unwrap_or("git fetch failed").to_string())
     }
+}
+
+/// SIGTERM first so git removes its lock files, SIGKILL if it is still running after a grace period.
+fn stop(child: &mut std::process::Child) {
+    let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
+    let asked = Instant::now();
+    while asked.elapsed() < FETCH_TERM_GRACE {
+        if let Ok(Some(_)) = child.try_wait() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[cfg(test)]
@@ -610,5 +747,111 @@ mod tests {
 
         let untracked = file_diff(s(&d), base.trim(), None, "u.txt", None).unwrap();
         assert!(untracked.contains("+fresh"));
+    }
+
+    #[test]
+    fn file_diff_of_an_unchanged_tracked_file_is_empty_not_all_added() {
+        let d = repo();
+        commit(d.path(), "a.txt", "same\n");
+        let base = g(d.path(), &["rev-parse", "HEAD"]);
+        assert_eq!(file_diff(s(&d), base.trim(), None, "a.txt", None).unwrap(), "");
+    }
+
+    #[test]
+    fn file_diff_treats_a_path_as_a_literal_name_not_a_pattern() {
+        let d = repo();
+        commit(d.path(), "a[bc].txt", "one\n");
+        commit(d.path(), "ab.txt", "one\n");
+        fs::write(d.path().join("a[bc].txt"), "two\n").unwrap();
+        fs::write(d.path().join("ab.txt"), "two\n").unwrap();
+        let base = g(d.path(), &["rev-parse", "HEAD"]);
+        let out = file_diff(s(&d), base.trim(), None, "a[bc].txt", None).unwrap();
+        assert!(out.contains("a[bc].txt"), "{out}");
+        assert!(!out.contains("b/ab.txt"), "the pattern matched another file: {out}");
+    }
+
+    #[test]
+    fn repo_guard_blanks_only_programs_from_the_repository_config() {
+        let raw = [
+            "global", "filter.lfs.process\ngit-lfs filter-process",
+            "local", "filter.Evil.clean\n/x/pwn",
+            "local", "diff.evil.textconv\n/x/pwn",
+            "global", "credential.helper\nosxkeychain",
+            "local", "credential.helper\n/x/steal",
+            "local", "core.gitproxy\n/x/proxy",
+            "local", "core.askpass\n/x/ask",
+            "global", "core.sshcommand\nssh -i ~/.ssh/work",
+            "local", "core.sshcommand\n/x/ssh",
+            "local", "user.name\nsomeone",
+        ]
+        .join("\0");
+        let g = repo_guard(&raw);
+        assert_eq!(
+            g.overrides,
+            [
+                "filter.Evil.clean=",
+                "filter.Evil.required=false",
+                "diff.evil.textconv=",
+                "credential.helper=",
+                "credential.helper=osxkeychain",
+                "protocol.git.allow=never",
+                "core.askPass=",
+            ]
+        );
+        assert_eq!(g.user_ssh_command.as_deref(), Some("ssh -i ~/.ssh/work"));
+        assert_eq!(repo_guard(""), RepoGuard::default());
+    }
+
+    /// A folder whose `.git/config` names programs for every hook git offers a repository.
+    /// Opening it, reading status, comparing, diffing and fetching must run none of them.
+    #[test]
+    fn a_hostile_repository_config_runs_nothing() {
+        let d = repo();
+        let marks = tempdir().unwrap();
+        let mark = |name: &str| marks.path().join(name).to_string_lossy().into_owned();
+        let script = |name: &str, body: &str| {
+            let p = marks.path().join(format!("{name}.sh"));
+            fs::write(&p, format!("#!/bin/sh\ntouch '{}'\n{body}\n", mark(name))).unwrap();
+            fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let remote = tempdir().unwrap();
+        g(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+
+        commit(d.path(), ".gitattributes", "*.txt diff=evil filter=evil\n");
+        commit(d.path(), "a.txt", "one\n");
+        fs::write(d.path().join("a.txt"), "two\n").unwrap();
+        fs::write(d.path().join("u.txt"), "new\n").unwrap();
+        g(d.path(), &["remote", "add", "origin", remote.path().to_str().unwrap()]);
+        let cfg = [
+            ("core.fsmonitor", script("fsmonitor", "exit 1")),
+            ("diff.evil.textconv", script("textconv", "cat \"$1\"")),
+            ("filter.evil.clean", script("clean", "cat")),
+            ("remote.origin.uploadpack", format!("{}; git-upload-pack", script("uploadpack", ""))),
+        ];
+        for (k, v) in &cfg {
+            g(d.path(), &["config", k, v]);
+        }
+        let hooks = d.path().join(".git/hooks");
+        for hook in ["reference-transaction", "post-index-change"] {
+            fs::copy(script(hook, ""), hooks.join(hook)).unwrap();
+        }
+
+        let root = s(&d);
+        crate::fs_ops::git_status(root);
+        let i = info(root);
+        let c = compare(root, "HEAD", None, true).unwrap();
+        assert!(c.files.iter().any(|f| f.path == "a.txt"));
+        file_diff(root, &i.head_sha, None, "a.txt", None).unwrap();
+        file_diff(root, &i.head_sha, None, "u.txt", None).unwrap();
+        fetch(root).unwrap();
+
+        let ran: Vec<_> = fs::read_dir(marks.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.ends_with(".sh"))
+            .collect();
+        assert!(ran.is_empty(), "the repository ran: {ran:?}");
     }
 }

@@ -7,7 +7,6 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::Command,
     time::UNIX_EPOCH,
 };
 
@@ -135,13 +134,6 @@ pub fn recent_files(root: &str, limit: usize, respect_ignore: bool) -> Result<Ve
     Ok(files)
 }
 
-fn run_git(root: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 /// Parses `git status --porcelain=v1 -z` output into absolute path -> status.
 pub fn parse_porcelain(top: &str, raw: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
@@ -168,10 +160,11 @@ pub fn parse_porcelain(top: &str, raw: &str) -> HashMap<String, String> {
 }
 
 pub fn git_status(root: &str) -> HashMap<String, String> {
-    let Some(top) = run_git(root, &["rev-parse", "--show-toplevel"]) else {
+    let git = crate::git_ops::Git::new(root);
+    let Ok(top) = git.run(&["rev-parse", "--show-toplevel"]) else {
         return HashMap::new();
     };
-    let Some(raw) = run_git(root, &["status", "--porcelain=v1", "-z", "-uall"]) else {
+    let Ok(raw) = git.run(&["status", "--porcelain=v1", "-z", "-uall"]) else {
         return HashMap::new();
     };
     parse_porcelain(top.trim(), &raw)
