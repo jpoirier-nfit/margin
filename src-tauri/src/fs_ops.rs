@@ -7,7 +7,6 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::Command,
     time::UNIX_EPOCH,
 };
 
@@ -135,10 +134,7 @@ pub fn recent_files(root: &str, limit: usize, respect_ignore: bool, since: f64) 
 }
 
 fn run_git(root: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(root).args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    crate::git_ops::run(root, args).ok()
 }
 
 /// Parses `git status --porcelain=v1 -z` output into absolute path -> status.

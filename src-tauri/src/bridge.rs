@@ -3,6 +3,7 @@
 //! no tool writes, creates, renames or deletes anything.
 
 use crate::fs_ops;
+use crate::git_ops;
 use crate::notes_ops::is_note_path;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,7 +11,6 @@ use std::{
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -304,10 +304,12 @@ fn epoch_secs() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
-fn git_branch(root: &Path) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(root).args(["rev-parse", "--abbrev-ref", "HEAD"]).output().ok()?;
-    let branch = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !branch.is_empty()).then_some(branch)
+/// The repository holding the selected file, else the one holding the open folder, with its branch.
+fn git_repo_state(ui: &UiState, root: &str) -> Option<Value> {
+    let anchor = ui.selected.as_deref().filter(|s| Path::new(s).starts_with(root)).unwrap_or(root);
+    let repo = git_ops::find_repo_root(anchor)?;
+    let branch = git_ops::current_branch(&repo)?;
+    Some(json!({"branch": branch, "repo": repo}))
 }
 
 fn get_state(ui: &UiState) -> Result<Value, String> {
@@ -326,8 +328,8 @@ fn get_state(ui: &UiState) -> Result<Value, String> {
             .iter()
             .map(|e| json!({"path": e.path, "modified": e.mtime, "age_seconds": (now - e.mtime).max(0.0).round()}))
             .collect();
-        if let Some(branch) = git_branch(Path::new(root)) {
-            state["git"] = json!({"branch": branch});
+        if let Some(git) = git_repo_state(ui, root) {
+            state["git"] = git;
         }
     }
     Ok(state)

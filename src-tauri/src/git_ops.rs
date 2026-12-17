@@ -15,14 +15,15 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn git(root: &str) -> Command {
     let mut c = Command::new("git");
-    c.args(["-C", root, "-c", "core.quotepath=false", "-c", "color.ui=never"])
+    // A repository found by walking up from a selection is not trusted: its own config must not run programs.
+    c.args(["-C", root, "-c", "core.quotepath=false", "-c", "color.ui=never", "-c", "core.fsmonitor=false"])
         // Never prompt, and never take the index lock: this runs while the user works.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0");
     c
 }
 
-fn run(root: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) fn run(root: &str, args: &[&str]) -> Result<String, String> {
     let out = git(root)
         .args(args)
         .output()
@@ -440,6 +441,154 @@ pub fn fetch(root: &str) -> Result<(), String> {
     }
 }
 
+/// How far below a folder the repository listing looks.
+const SCAN_MAX_DEPTH: usize = 4;
+/// The listing stops after this many repositories.
+const SCAN_MAX_REPOS: usize = 200;
+/// The listing stops after looking inside this many folders, so a huge tree costs a bounded walk.
+const SCAN_MAX_DIRS: usize = 20_000;
+/// Folders the listing never enters. Hidden folders are skipped as well.
+const SCAN_SKIP: [&str; 7] = ["node_modules", "target", "dist", "build", ".venv", "venv", "Library"];
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct RepoRef {
+    pub path: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct RepoScan {
+    pub repos: Vec<RepoRef>,
+    /// The walk stopped at a limit before it had seen everything.
+    pub truncated: bool,
+}
+
+fn has_git_entry(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join(".git")).is_ok()
+}
+
+/// The nearest directory at or above `start` that holds a `.git` directory or file (a worktree or
+/// submodule has a file). `start` may be a file. Only the filesystem is read, no git process runs.
+pub fn find_repo_root(start: &str) -> Option<String> {
+    let start = Path::new(start);
+    let first = if start.is_dir() { start } else { start.parent()? };
+    first.ancestors().find(|d| has_git_entry(d)).map(|d| d.to_string_lossy().into_owned())
+}
+
+/// Repositories below `root`, found breadth first. A repository is not entered, so nested ones are
+/// not listed. Stops early when `cancelled` turns true.
+pub fn repos_under(root: &str, cancelled: &dyn Fn() -> bool) -> Result<RepoScan, String> {
+    let mut scan = scan_repos(root, cancelled)?;
+    scan.repos.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(scan)
+}
+
+fn scan_repos(root: &str, cancelled: &dyn Fn() -> bool) -> Result<RepoScan, String> {
+    let mut scan = RepoScan::default();
+    let mut level = vec![PathBuf::from(root)];
+    let mut visited = 0;
+    for depth in 0..=SCAN_MAX_DEPTH {
+        let mut next = Vec::new();
+        for dir in level {
+            if cancelled() {
+                return Err("cancelled".to_string());
+            }
+            visited += 1;
+            if visited > SCAN_MAX_DIRS {
+                scan.truncated = true;
+                return Ok(scan);
+            }
+            if has_git_entry(&dir) {
+                if scan.repos.len() >= SCAN_MAX_REPOS {
+                    scan.truncated = true;
+                    return Ok(scan);
+                }
+                let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                scan.repos.push(RepoRef { path: dir.to_string_lossy().into_owned(), name });
+                continue;
+            }
+            if depth == SCAN_MAX_DEPTH {
+                continue;
+            }
+            let Ok(read) = fs::read_dir(&dir) else { continue };
+            for e in read.filter_map(Result::ok) {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with('.') || SCAN_SKIP.contains(&name.as_ref()) {
+                    continue;
+                }
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    next.push(e.path());
+                }
+            }
+        }
+        level = next;
+    }
+    Ok(scan)
+}
+
+/// Where a repository keeps its own files (`gitdir`) and its shared refs (`commondir`). Both are the
+/// `.git` directory for an ordinary repository; a worktree or submodule points elsewhere.
+fn git_dirs(repo: &Path) -> Option<(PathBuf, PathBuf)> {
+    let dot = repo.join(".git");
+    if dot.is_dir() {
+        return Some((dot.clone(), dot));
+    }
+    let text = fs::read_to_string(&dot).ok()?;
+    let target = text.trim().strip_prefix("gitdir:")?.trim();
+    let gitdir = repo.join(target);
+    let common = fs::read_to_string(gitdir.join("commondir"))
+        .map(|c| gitdir.join(c.trim()))
+        .unwrap_or_else(|_| gitdir.clone());
+    Some((gitdir, common))
+}
+
+fn stamp(path: &Path, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    path.hash(hasher);
+    if let Ok(md) = fs::metadata(path) {
+        md.len().hash(hasher);
+        md.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).hash(hasher);
+    }
+}
+
+/// A cheap token that changes when HEAD, any ref, the index or the last fetch changes. It reads a
+/// few files and stat()s the refs; it starts no process.
+pub fn fingerprint(repo: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    if let Some((gitdir, common)) = git_dirs(Path::new(repo)) {
+        fs::read(gitdir.join("HEAD")).unwrap_or_default().hash(&mut h);
+        stamp(&gitdir.join("index"), &mut h);
+        stamp(&common.join("packed-refs"), &mut h);
+        stamp(&common.join("FETCH_HEAD"), &mut h);
+        let mut pending = vec![common.join("refs")];
+        let mut seen = 0;
+        while let Some(dir) = pending.pop() {
+            let Ok(read) = fs::read_dir(&dir) else { continue };
+            let mut entries: Vec<_> = read.filter_map(Result::ok).collect();
+            entries.sort_by_key(|e| e.file_name());
+            for e in entries {
+                seen += 1;
+                if seen > 5_000 {
+                    return format!("{:016x}", h.finish());
+                }
+                if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    pending.push(e.path());
+                } else {
+                    stamp(&e.path(), &mut h);
+                }
+            }
+        }
+    }
+    format!("{:016x}", h.finish())
+}
+
+/// The checked-out branch name or `HEAD`, for the Claude bridge.
+pub fn current_branch(repo: &str) -> Option<String> {
+    run(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).ok().map(|b| b.trim().to_string()).filter(|b| !b.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,6 +631,133 @@ mod tests {
 
     fn names(c: &Compare) -> Vec<(&str, &str)> {
         c.files.iter().map(|f| (f.path.as_str(), f.status.as_str())).collect()
+    }
+
+    fn never() -> bool {
+        false
+    }
+
+    fn init_at(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        g(dir, &["init", "-q", "-b", "main"]);
+    }
+
+    fn names_of(scan: &RepoScan) -> Vec<&str> {
+        scan.repos.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[test]
+    fn find_repo_root_walks_up_from_a_folder_or_a_file_to_the_nearest_repo() {
+        let d = tempdir().unwrap();
+        let plain = d.path().join("plain");
+        init_at(&plain.join("one/repo-a"));
+        init_at(&plain.join("one/two/three/repo-b"));
+        fs::create_dir_all(plain.join("one/repo-a/src/deep")).unwrap();
+        fs::write(plain.join("one/repo-a/src/deep/f.rs"), "x").unwrap();
+        let top = |p: &Path| find_repo_root(p.to_str().unwrap());
+
+        let a = plain.join("one/repo-a").to_string_lossy().into_owned();
+        assert_eq!(top(&plain.join("one/repo-a/src/deep")), Some(a.clone()));
+        assert_eq!(top(&plain.join("one/repo-a/src/deep/f.rs")), Some(a.clone()));
+        assert_eq!(top(&plain.join("one/repo-a")), Some(a));
+        let b = plain.join("one/two/three/repo-b").to_string_lossy().into_owned();
+        assert_eq!(top(&plain.join("one/two/three/repo-b")), Some(b));
+        assert_eq!(top(&plain.join("one/two")), None);
+        assert_eq!(top(&plain), None);
+    }
+
+    #[test]
+    fn find_repo_root_treats_a_worktree_and_a_submodule_git_file_as_a_repo() {
+        let d = tempdir().unwrap();
+        let main = d.path().join("main");
+        init_at(&main);
+        commit(&main, "a.txt", "1");
+        let wt = d.path().join("wt");
+        g(&main, &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()]);
+        assert!(wt.join(".git").is_file());
+        fs::create_dir_all(wt.join("inner")).unwrap();
+        assert_eq!(find_repo_root(wt.join("inner").to_str().unwrap()), Some(wt.to_string_lossy().into_owned()));
+
+        let lib = d.path().join("lib");
+        init_at(&lib);
+        commit(&lib, "l.txt", "1");
+        g(&main, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "sub"]);
+        let sub = main.join("sub");
+        assert!(sub.join(".git").is_file());
+        assert_eq!(find_repo_root(sub.to_str().unwrap()), Some(sub.to_string_lossy().into_owned()));
+        assert_eq!(find_repo_root(main.join("a.txt").to_str().unwrap()), Some(main.to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn repos_under_finds_repos_at_depth_and_does_not_enter_them_or_skipped_folders() {
+        let d = tempdir().unwrap();
+        let r = d.path();
+        init_at(&r.join("one/repo-a"));
+        init_at(&r.join("one/two/three/repo-b"));
+        init_at(&r.join("one/repo-a/nested"));
+        init_at(&r.join("node_modules/pkg"));
+        init_at(&r.join(".hidden/repo-h"));
+        fs::create_dir_all(r.join("plain/files")).unwrap();
+        let scan = repos_under(r.to_str().unwrap(), &never).unwrap();
+        assert_eq!(names_of(&scan), ["repo-a", "repo-b"]);
+        assert!(!scan.truncated);
+    }
+
+    #[test]
+    fn repos_under_stops_at_the_depth_limit() {
+        let d = tempdir().unwrap();
+        let r = d.path();
+        init_at(&r.join("a/b/c/at-depth-4"));
+        init_at(&r.join("a/b/c/d/at-depth-5"));
+        let scan = repos_under(r.to_str().unwrap(), &never).unwrap();
+        assert_eq!(names_of(&scan), ["at-depth-4"]);
+    }
+
+    #[test]
+    fn repos_under_stops_at_the_repo_cap_and_says_so() {
+        let d = tempdir().unwrap();
+        for i in 0..SCAN_MAX_REPOS + 5 {
+            fs::create_dir_all(d.path().join(format!("r{i:03}/.git"))).unwrap();
+        }
+        let scan = repos_under(d.path().to_str().unwrap(), &never).unwrap();
+        assert_eq!(scan.repos.len(), SCAN_MAX_REPOS);
+        assert!(scan.truncated);
+    }
+
+    #[test]
+    fn repos_under_returns_an_error_when_cancelled() {
+        let d = tempdir().unwrap();
+        init_at(&d.path().join("a"));
+        assert!(repos_under(d.path().to_str().unwrap(), &|| true).is_err());
+    }
+
+    #[test]
+    fn fingerprint_changes_with_head_refs_and_the_index_and_not_without_them() {
+        let d = repo();
+        commit(d.path(), "a.txt", "1");
+        let first = fingerprint(s(&d));
+        assert_eq!(first, fingerprint(s(&d)));
+        g(d.path(), &["branch", "feat/x"]);
+        let after_branch = fingerprint(s(&d));
+        assert_ne!(first, after_branch);
+        commit(d.path(), "b.txt", "2");
+        let after_commit = fingerprint(s(&d));
+        assert_ne!(after_branch, after_commit);
+        g(d.path(), &["checkout", "-q", "feat/x"]);
+        assert_ne!(after_commit, fingerprint(s(&d)));
+    }
+
+    #[test]
+    fn fingerprint_follows_a_worktree_to_the_shared_refs() {
+        let d = tempdir().unwrap();
+        let main = d.path().join("main");
+        init_at(&main);
+        commit(&main, "a.txt", "1");
+        let wt = d.path().join("wt");
+        g(&main, &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()]);
+        let before = fingerprint(wt.to_str().unwrap());
+        g(&main, &["branch", "other"]);
+        assert_ne!(before, fingerprint(wt.to_str().unwrap()));
     }
 
     #[test]
