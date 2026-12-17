@@ -1,7 +1,7 @@
 import { DockviewDefaultTab, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps } from 'dockview-react'
 import { useEffect, useState } from 'react'
 import { dockGroup, floatPane } from './lib/dock'
-import { isTreePane } from './lib/panes'
+import { isCloseablePane, isTreePane } from './lib/panes'
 import { paneView, useApp } from './lib/store'
 import { treePaneTitle } from './lib/treePanes'
 
@@ -53,5 +53,5 @@ export function PaneTab(props: IDockviewPanelHeaderProps) {
     if (api.isMaximized()) api.exitMaximized()
     else api.maximize()
   }
-  return <DockviewDefaultTab {...props} onDoubleClick={onDoubleClick} title={root || undefined} />
+  return <DockviewDefaultTab {...props} onDoubleClick={onDoubleClick} title={root || undefined} hideClose={!isCloseablePane(api.id)} />
 }

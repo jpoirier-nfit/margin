@@ -1,6 +1,6 @@
 import type { DockviewApi, DockviewGroupPanel, DockviewOptions, IDockviewPanel } from 'dockview-react'
 import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox, type Box } from './dockLayout'
-import { type Direction, homePosition, isTreePane, PANE_TITLES, PANE_WIDTHS } from './panes'
+import { type Direction, homePosition, isLockedPane, isTreePane, missingLockedPanes, PANE_TITLES, PANE_WIDTHS } from './panes'
 import { addTreePane } from './store'
 
 const DEFAULT_ORDER = ['tree', 'viewer', 'recent', 'git', 'changes'] as const
@@ -31,8 +31,21 @@ export function defaultLayout(api: DockviewApi) {
   api.getPanel('recent')?.api.setActive()
 }
 
-/** Closes a pane, or reopens it in its own place. */
+/** Puts back any locked pane a saved layout lacks, at its home position. */
+export function ensureLockedPanes(api: DockviewApi) {
+  missingLockedPanes(api.panels.map((p) => p.id)).forEach((id) => addPane(api, id))
+}
+
+/** Re-adds a locked pane that is removed by any route; a layout swap that restores it in the same tick is left alone. */
+export function guardLockedPanes(api: DockviewApi) {
+  return api.onDidRemovePanel((p) => {
+    if (isLockedPane(p.id)) queueMicrotask(() => ensureLockedPanes(api))
+  })
+}
+
+/** Closes a pane, or reopens it in its own place. Locked panes stay open. */
 export function togglePane(id: string) {
+  if (isLockedPane(id)) return
   const existing = dock?.getPanel(id)
   if (existing) dock?.removePanel(existing)
   else if (dock) addPane(dock, id)

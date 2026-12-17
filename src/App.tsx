@@ -15,9 +15,9 @@ import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
-import { addPane, addFilesPane, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
+import { addPane, addFilesPane, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
-import { isBrokenLayout, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
+import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
@@ -93,6 +93,8 @@ export default function App() {
     } catch {
       defaultLayout(e.api)
     }
+    ensureLockedPanes(e.api)
+    guardLockedPanes(e.api)
     applyMinimums(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
@@ -175,8 +177,8 @@ export default function App() {
               <div className="shortcuts-backdrop" onClick={() => setViewOpen(false)} />
               <div className="menu-list">
                 {paneStatuses(PANE_IDS, openPaneIds).map(({ id, open }) => (
-                  <button key={id} onClick={() => togglePane(id)}>
-                    <span className="menu-check">{open ? '✓' : ''}</span>
+                  <button key={id} disabled={isLockedPane(id)} title={isLockedPane(id) ? 'Always open' : undefined} onClick={() => togglePane(id)}>
+                    <span className="menu-check">{open || isLockedPane(id) ? '✓' : ''}</span>
                     {PANE_TITLES[id]}
                   </button>
                 ))}
@@ -192,11 +194,19 @@ export default function App() {
                   <span className="menu-check" />
                   Dock all floating panes
                 </button>
+                <button
+                  onClick={() => {
+                    setViewOpen(false)
+                    if (dock.current) defaultLayout(dock.current)
+                  }}
+                >
+                  <span className="menu-check" />
+                  Reset layout
+                </button>
               </div>
             </>
           )}
         </span>
-        <button onClick={() => dock.current && defaultLayout(dock.current)}>Reset layout</button>
         <ConnectClaude />
         <ThemeToggle />
         <ShortcutsHelp />
