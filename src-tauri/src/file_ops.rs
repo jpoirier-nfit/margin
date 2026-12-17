@@ -148,10 +148,18 @@ pub fn create_folder(root: &str, parent: &str, name: &str) -> Result<OpRecord, S
 }
 
 /// Creates an empty file and never overwrites. Without `allow_any_type` this is a note
-/// (`.md`, `.markdown`, `.txt`; a bare name gets `.md`), exactly as `notes_ops::create_note`.
+/// (`.md`, `.markdown`, `.txt`; a bare name gets `.md`), exactly as `notes_ops::create_note`, and a
+/// name with any other extension is refused.
 pub fn create_file(root: &str, parent: &str, name: &str, allow_any_type: bool) -> Result<OpRecord, String> {
     let canon = canonical_root(root)?;
     let dir = folder_in_root(&canon, parent)?;
+    if !allow_any_type {
+        let name = notes_ops::validate_name(name)?;
+        let p = Path::new(name);
+        if p.extension().is_some() && !notes_ops::is_note_path(p) {
+            return Err(format!("\"{name}\": only .md and .txt unless you enable any file type in Settings."));
+        }
+    }
     let made = if allow_any_type {
         let name = notes_ops::validate_name(name)?;
         let target = dir.join(name);
@@ -1059,13 +1067,17 @@ mod tests {
     }
 
     #[test]
-    fn create_file_is_notes_only_unless_any_type_is_allowed() {
+    fn create_file_refuses_a_non_note_name_unless_any_type_is_allowed() {
         let t = Tree::new();
         let bare = create_file(&t.r(), &t.r(), "todo", false).unwrap();
         assert_eq!(bare.items[0].to.as_deref(), Some(t.s("todo.md").as_str()));
         create_file(&t.r(), &t.r(), "log.txt", false).unwrap();
-        create_file(&t.r(), &t.r(), "main.rs", false).unwrap();
-        assert!(!t.has("main.rs") && t.has("main.rs.md"), "a code name becomes a note without the setting");
+        create_file(&t.r(), &t.r(), "notes.markdown", false).unwrap();
+        for code in ["main.rs", "config.json", "Makefile.in"] {
+            let err = create_file(&t.r(), &t.r(), code, false).unwrap_err();
+            assert!(err.contains("only .md and .txt unless you enable any file type in Settings"), "{err}");
+            assert!(!t.has(code) && !t.has(&format!("{code}.md")), "{code} must not be created in any form");
+        }
 
         let any = create_file(&t.r(), &t.r(), "main.rs", true).unwrap();
         assert_eq!(any.kind, OpKind::CreateFile);

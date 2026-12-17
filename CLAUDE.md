@@ -50,8 +50,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
     `.markdown` and `.txt` only; saves are atomic, never overwrite on create, refuse a file that changed on
     disk, and stay inside the root (symlinks included). Editing the contents of any other file type stays off.
   - `src-tauri/src/file_ops.rs` runs file-tree operations the owner starts: move, copy, duplicate, rename,
-    new folder, new file (notes only unless "any file type" is on in Settings), move to Trash and put back.
-    It never deletes permanently (a replaced item goes to the Trash), stays inside the root without
+    new folder, new file (a note, any other extension refused, unless "any file type" is on in Settings),
+    move to Trash and put back. It never deletes permanently (a replaced item goes to the Trash), stays inside the root without
     following a symlink item, refuses the root, home, `/` and `.git` in any case, and puts earlier items back
     when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
     switch is off. Undo (`move_exact`, `restore`, `trash_for_undo`) needs only the master switch.
