@@ -19,7 +19,7 @@ export function ConnectClaude() {
     <>
       <button
         onClick={() => void connect()}
-        title="After you paste the copied command in a terminal, Claude Code can read the notes and files you have open here and open a file for you. It cannot change anything."
+        title="After you paste the copied command in a terminal, Claude Code can see what you have open here, read any text file in the open folder (including files such as .env), and open a file for you. It cannot change anything."
       >
         Connect Claude
       </button>

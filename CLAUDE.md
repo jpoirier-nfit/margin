@@ -1,7 +1,8 @@
 # Margin
 
-A read-only review app for macOS: look at files and at what AI workflows changed. It never edits
-the trees it shows. Tauri 2 (Rust backend) + React/TypeScript frontend. Solo project.
+A read-only review app for macOS: look at files and at what AI workflows changed. It never changes code or other
+files in the trees it shows; it writes only the notes the owner edits, and a fetch the owner asks for
+updates remote-tracking refs under `.git`. Tauri 2 (Rust backend) + React/TypeScript frontend. Solo project.
 
 The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature.
 
@@ -16,31 +17,40 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
-| `src/lib/store.ts` | the one app store (root, selection, git map, fs-change tick), persisted to localStorage |
+| `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; `gitStore.ts` and `theme.ts` are the other two stores |
+| `src/lib/persisted.ts` | validates everything read back from localStorage (unit tested) |
+| `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
+| `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview; links open in the browser |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |
 | `src/UpdateBar.tsx` | shows self-update progress; hidden in dev mode |
 | `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
-| `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only) |
+| `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
 | `src-tauri/src/notes_ops.rs` | the only writes: create folder, create note, save note |
 | `src-tauri/src/lib.rs` | Tauri commands, the fs watcher, updater status commands |
-| `scripts/` | self-update pipeline (see below) |
+| `scripts/` | self-update pipeline (see below) and `screenshot.sh` |
+| `.github/workflows/release.yml` | builds the universal .dmg into a draft Release for a version tag on `main` |
+| `docs/` | `PLAN.md` and the README screenshots (`screenshot*.png`) |
 
 ## Rules
 
-- **Reviewing is read-only.** The only code that writes to disk is `src-tauri/src/notes_ops.rs`: create a
+- **Reviewing is read-only.** The only code that writes into a reviewed tree is `src-tauri/src/notes_ops.rs`
+  and `git_ops::fetch` (remote-tracking refs, when the owner fetches or turns on auto-sync, which is off by
+  default). `bridge.rs` writes `bridge.json` in the state dir. `notes_ops.rs` can: create a
   folder, create a note, save a note. Notes are `.md`, `.markdown` and `.txt` only; saves are atomic, never
   overwrite on create, refuse a file that changed on disk, and stay inside the root (symlinks included).
   Code and every other file type stay read-only. Margin is not a code editor: do not add syntax-highlighted
   editing, rename or delete without the owner asking.
-- A new filesystem or git query goes in `fs_ops.rs` with a test, then a thin command in `lib.rs`,
+- A new filesystem query goes in `fs_ops.rs`, a git query in `git_ops.rs` run through `git_ops::Git`, each
+  with a test, then a thin command in `lib.rs`,
   then a wrapper in `api.ts`. Tauri commands that do I/O are `async` so they stay off the main thread.
-- Panes read shared state through `useApp()`; they do not talk to each other directly.
+- Panes share state through the stores (`useApp()`, `useGit()`, the theme hook); they do not talk to each other directly.
 - `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
-- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot` and `history`), plus `margin.git.v1` (compare selections, reviewed commits, auto-sync) and `margin.theme.v1`. Renaming or reshaping one needs a new
+- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot` and `history`), plus `margin.git.v1` (compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout) and `margin.theme.v1`.
+  `persisted.ts` checks every field on load, so add a new field there too. Renaming or reshaping one needs a new
   storage key version, or old saved state breaks the app on launch.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
 
@@ -64,7 +74,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 `bridge.rs` serves MCP over HTTP on 127.0.0.1 (port 47821, falling back to an OS-assigned port). Every request needs
 the bearer token in `~/Library/Application Support/Margin/bridge.json` (mode 0600); Host and Origin must be local.
 Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `margin_focus_file`,
-`margin_list_notes`. File reads stay inside the root and refuse `.git/`. The frontend reports its state with
+`margin_list_notes`. `margin_read_file` reads any text file inside the root, `.env` files included, and
+refuses `.git/`. The frontend reports its state with
 `bridge_report_state` and reacts to the `bridge-open` event.
 
 ## Screenshots
@@ -78,6 +89,10 @@ other states. Sample data is fictional by design; never put real paths or file n
 - `tauri dev` and the installed app have different WebView storage, so dev layout and root do
   not carry over to the installed app.
 - The asset protocol serves images, video, audio and PDF straight from disk
-  (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths.
-- The watcher ignores `.git`, `node_modules` and `target` paths.
+  (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths. The asset
+  protocol picks a MIME type from a file's bytes, so the viewer frames a `.pdf` only after checking it starts
+  with `%PDF-`. `tauri.conf.json` sets a CSP for the app window (none in dev); a navigation guard in `lib.rs`
+  keeps the window on the app.
+- The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/` and
+  `.git/packed-refs`, so branch moves refresh the git panes.
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.

@@ -14,7 +14,8 @@ Code editors are built for *writing*. A lot of work now looks different: you ask
 step away, and come back to a pile of changes. You don't need a cursor. You need a clear view of what happened.
 
 **Margin is a calm place to look.** Point it at any folder and it shows you what's in there and, more
-importantly, what just changed. It never edits your files while you review, so looking can't break anything.
+importantly, what just changed. It never changes your code or any other file you're reviewing; the only files it writes are the notes you
+edit, so looking can't break anything.
 
 ## What you get
 
@@ -25,8 +26,8 @@ A live list of the files touched most recently. Sort it by time, name, size or t
 **See exactly what changed, and what you're comparing.**
 Pick any two versions (two branches, a release, last week, or your unsaved work) and Margin shows every file that
 differs, with a plain-English line at the top that says what is being compared with what. Open any file for a
-side-by-side or inline view and jump from change to change. Margin also checks GitHub for you, so you can see what's
-new there before you download it.
+side-by-side or inline view and jump from change to change. One click on
+*Update from remote* fetches what's new on GitHub (or turn on auto-sync), so you can see it before you pull.
 
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
@@ -52,8 +53,8 @@ Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd
 through what you've looked at, or press Space for a quick look at anything.
 
 **Works with Claude.**
-One click on *Connect Claude* gives Claude Code a way to see which file and note you have open and to bring up
-a file for you. It can read, never change.
+One click on *Connect Claude* gives Claude Code a way to see which file and note you have open, read any text
+file in the open folder (files like `.env` included), and bring up a file for you. It cannot change anything.
 
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, close what you don't need. Dark and light themes.
@@ -63,15 +64,16 @@ Margin remembers your layout.
 
 1. Download the latest **Margin.dmg** from the [Releases page](https://github.com/jpoirier-nfit/margin/releases).
 2. Open it and drag **Margin** into your Applications folder.
-3. The first time, right-click Margin and choose **Open**. (Margin isn't signed with a paid Apple
-   certificate yet, so macOS asks you to confirm once.)
+3. The first time, open Margin; macOS blocks it because Margin isn't signed with a paid Apple certificate
+   yet. Go to **System Settings > Privacy & Security**, click **Open Anyway** next to Margin, and confirm
+   with your password. You only do this once.
 
-Works on any Mac, Apple silicon or Intel.
+Works on macOS 12 or later, Apple silicon or Intel.
 
 ### Connect Claude (optional)
 
 Click **Connect Claude** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
-what you have open in Margin and ask it to show you a file. The connection stays on your Mac and needs the
+what you have open in Margin, read text files in the open folder, and ask it to show you a file. The connection stays on your Mac and needs the
 token stored in `~/Library/Application Support/Margin/`.
 
 ---
@@ -79,4 +81,4 @@ token stored in `~/Library/Application Support/Margin/`.
 <sub>Built with Tauri, React and Rust. Curious how it works or want to help? See
 [CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: to cut a release, set the same
 version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, merge, then
-`git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow builds a draft you publish from GitHub.</sub>
+tag the merged commit on `main`: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow builds a draft you publish from GitHub.</sub>

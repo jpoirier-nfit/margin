@@ -1,6 +1,6 @@
 # Margin plan
 
-Status as of 2026-12-18. Phases ship in order; each leaves the app runnable.
+Status as of 2026-12-17. Phases ship in order; each leaves the app runnable.
 
 | phase | scope | status |
 |---|---|---|

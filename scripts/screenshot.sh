@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# SCENE=notes renders the note editor instead. Renders docs/screenshot.png from the real UI and a fake project (src/screenshot/fake.ts).
+# Renders docs/screenshot.png (or the path given) from the real UI and a fake project (src/screenshot/fake.ts).
+# SCENE=notes|search|diff|pins|light|create renders that state instead.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,7 +10,7 @@ PORT="${PORT:-4173}"
 
 cd "$ROOT"
 npx vite build --config vite.screenshot.config.ts >/dev/null
-python3 -m http.server "$PORT" --directory dist-screenshot >/dev/null 2>&1 &
+python3 -m http.server "$PORT" --bind 127.0.0.1 --directory dist-screenshot >/dev/null 2>&1 &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 sleep 1
@@ -18,5 +19,5 @@ mkdir -p "$(dirname "$OUT")"
 "$CHROME" --headless=new --disable-gpu --hide-scrollbars \
   --window-size=1560,940 --force-device-scale-factor=2 \
   --default-background-color=00000000 --virtual-time-budget=6000 \
-  --screenshot="$OUT" "http://localhost:$PORT/screenshot.html?scene=${SCENE:-main}" >/dev/null 2>&1
+  --screenshot="$OUT" "http://127.0.0.1:$PORT/screenshot.html?scene=${SCENE:-main}" >/dev/null 2>&1
 echo "wrote $OUT"
