@@ -4,10 +4,12 @@ import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
 import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
+import { ConnectClaude } from './ConnectClaude'
+import { startBridge } from './lib/bridge'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import {
-  dismissError, onFsChanged, resumeRoot, setRespectIgnore, setRoot, useApp,
+  dismissError, onFsChanged, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -49,6 +51,8 @@ export default function App() {
     const off = listen<string[]>('fs-changed', (e) => onFsChanged(e.payload))
     return () => void off.then((f) => f())
   }, [])
+
+  useEffect(() => startBridge(subscribe), [])
 
   const onReady = (e: DockviewReadyEvent) => {
     dock.current = e.api
@@ -125,6 +129,7 @@ export default function App() {
           </button>
         ))}
         <button onClick={() => dock.current && defaultLayout(dock.current)}>Reset layout</button>
+        <ConnectClaude />
         <UpdateBar />
       </div>
       {app.error && (
