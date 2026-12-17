@@ -4,6 +4,7 @@ import { emptyHistory, step, visit, type History } from './history'
 import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
 import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
 import type { SearchMode } from './search'
+import { singleFlight } from './singleFlight'
 
 export interface AppState {
   root: string | null
@@ -110,11 +111,14 @@ function dirsOf(paths: string[]): Set<string> {
   return dirs
 }
 
-export async function refreshGit() {
-  if (!state.root) return
-  const git = await api.gitStatus(state.root)
+/** One `git status` at a time: a burst of fs batches costs one run in flight and one follow-up. */
+export const refreshGit = singleFlight(async () => {
+  const root = state.root
+  if (!root) return
+  const git = await api.gitStatus(root)
+  if (state.root !== root) return
   set({ git, dirtyDirs: dirsOf(Object.keys(git)) })
-}
+})
 
 export async function setRoot(path: string) {
   try {

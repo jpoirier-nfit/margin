@@ -3,6 +3,8 @@ import { api, type Compare, type GitInfo } from './api'
 import {
   defaultSelection, resolveSelection, type Mode, type RefSel, type Selection,
 } from './compare'
+import { touchesGitDir } from './gitPaths'
+import { singleFlight } from './singleFlight'
 import { getApp, select, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
@@ -186,6 +188,17 @@ export function openDiff(absPath: string) {
   set({ viewMode: 'diff', viewPath: absPath })
 }
 
+let infoStale = false
+
+/** Branch info only changes when something under `.git` does; the change list changes with every edit. */
+const refreshAll = singleFlight(async () => {
+  if (infoStale || state.info === null || state.loadedRoot !== rootNow()) {
+    infoStale = false
+    await refreshInfo()
+  }
+  await refreshChanges()
+})
+
 /** Refreshes git info and the change list, debounced, whenever the root or the fs tick moves. */
 export function useGitRefresh(root: string | null, tick: number) {
   useEffect(() => {
@@ -193,10 +206,8 @@ export function useGitRefresh(root: string | null, tick: number) {
   }, [root])
 
   useEffect(() => {
-    const id = setTimeout(async () => {
-      await refreshInfo()
-      await refreshChanges()
-    }, 300)
+    if (touchesGitDir(getApp().changed)) infoStale = true
+    const id = setTimeout(() => void refreshAll(), 300)
     return () => clearTimeout(id)
   }, [root, tick])
 }
