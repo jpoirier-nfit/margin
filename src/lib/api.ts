@@ -1,6 +1,7 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core'
 import type { Conflict, FileAction, OpRecord } from './fileOps'
 import type { FileOpsSettings } from './settings'
+import type { GitAuthWire, RouteId } from './gitAuthModel'
 
 export interface Entry {
   name: string
@@ -89,7 +90,11 @@ export const api = {
     invoke<Compare>('git_compare', { root, base, compare, sinceFork }),
   gitFileDiff: (root: string, baseSha: string, compare: string | null, path: string, oldPath: string | null) =>
     invoke<string>('git_file_diff', { root, baseSha, compare, path, oldPath }),
-  gitFetch: (root: string) => invoke<void>('git_fetch', { root }),
+  /** `signIn` is sent when a login retry is wanted. Rejects with a `SyncFailure` (see `syncFailure.ts`). */
+  gitFetch: (root: string, signIn: GitAuthWire | null = null) => invoke<void>('git_fetch', { root, signIn }),
+  /** Runs one sign-in route against the repository's host without fetching; never returns a token. */
+  gitAuthTest: (root: string, route: RouteId, config: GitAuthWire) =>
+    invoke<{ ok: boolean; detail: string }>('git_auth_test', { root, route, config }),
   searchNames: (root: string, query: string, limit: number, respectIgnore: boolean) =>
     invoke<NameHit[]>('search_names', { root, query, limit, respectIgnore }),
   searchContents: (

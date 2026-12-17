@@ -5,9 +5,12 @@ import {
 } from './compare'
 import { repoCache } from './gitCache'
 import { touchesGitDirOf } from './gitPaths'
+import { getGitAuth } from './gitAuth'
+import { toWire } from './gitAuthModel'
 import { loadGit, readJson, saveGit } from './persisted'
 import { isWatched } from './repoSelect'
 import { singleFlight } from './singleFlight'
+import { backoffMs, toSyncFailure, type SyncFailure } from './syncFailure'
 import { getApp, openFile, refreshGit, touchesRepo, useApp } from './store'
 
 export type ViewMode = 'file' | 'diff'
@@ -21,6 +24,8 @@ export interface GitState {
   loadingChanges: boolean
   syncing: boolean
   syncError: string | null
+  /** The last fetch's failure, explained. Cleared by the next attempt. */
+  syncFailure: SyncFailure | null
   /** Epoch ms of the last fetch this app ran. */
   lastSync: number
   /** The preview shows the diff tab only for `viewPath`. */
@@ -53,6 +58,7 @@ let state: GitState = {
   loadingChanges: false,
   syncing: false,
   syncError: null,
+  syncFailure: null,
   lastSync: 0,
   viewMode: 'file',
   viewPath: null,
@@ -174,20 +180,50 @@ export function markReviewed() {
 /** Epoch ms of the last fetch attempt, failed or not, so a failing remote is not retried on every focus. */
 let lastAttempt = 0
 
-export async function syncNow() {
+/** After a failure, automatic syncs for the same repository and remotes stay quiet until `until`. */
+let backoff: { repo: string; remotes: string; until: number } | null = null
+
+const remotesKey = () => (state.info?.remotes ?? []).join('\n')
+
+function inBackoff(): boolean {
+  const repo = repoNow()
+  if (!backoff || backoff.repo !== repo || backoff.remotes !== remotesKey()) return false
+  return Date.now() < backoff.until
+}
+
+/** The timer and focus entry point: skipped while a failed remote is being left alone. */
+function syncAutomatically() {
+  if (!inBackoff()) void syncNow({ background: true })
+}
+
+/** Repositories where the automatic sign-in try has already run this session. */
+const signInTried = new Set<string>()
+
+/**
+ * `background` is a timer, focus or launch sync: it never signs in. A manual update signs in once per
+ * repository per session (first failed login) when the owner turned that on; `signIn` is the Sign in button.
+ */
+export async function syncNow(opts: { background?: boolean; signIn?: boolean } = {}) {
   const repo = repoNow()
   if (!repo || state.syncing) return
   if (!state.info?.remotes.length) return set({ syncError: 'This repository has no remotes to update from.' })
   lastAttempt = Date.now()
-  set({ syncing: true, syncError: null })
+  backoff = null
+  const auth = getGitAuth()
+  const signIn = !!opts.signIn || (!opts.background && auth.enabled && !signInTried.has(repo))
+  set({ syncing: true, syncError: null, syncFailure: null })
   try {
-    await api.gitFetch(repo)
+    await api.gitFetch(repo, signIn ? toWire(auth) : null)
     if (repoNow() !== repo) return set({ syncing: false })
     set({ syncing: false, lastSync: Date.now() })
     await refreshInfo()
     await refreshChanges()
   } catch (e) {
-    set({ syncing: false, syncError: String(e) })
+    if (repoNow() !== repo) return set({ syncing: false })
+    const failure = toSyncFailure(e)
+    if (signIn && failure.kind === 'auth_required') signInTried.add(repo)
+    backoff = { repo, remotes: remotesKey(), until: Date.now() + backoffMs(failure.kind) }
+    set({ syncing: false, syncFailure: failure })
   }
 }
 
@@ -211,7 +247,7 @@ let verifyFingerprint = false
 /** Shows what is cached for `repo` at once, or clears the panes when nothing is. The re-read follows. */
 function activate(repo: string | null) {
   const e = repo ? repoCache.get(repo) : undefined
-  const reset = { syncError: null, changesError: null }
+  const reset = { syncError: null, syncFailure: null, changesError: null }
   if (!repo || !e?.info) return set({ ...reset, info: null, loadedRepo: null, changes: null })
   const key = compareKey({ ...state, info: e.info, loadedRepo: repo }, repo)
   set({ ...reset, info: e.info, loadedRepo: repo, changes: key !== null && key === e.changesKey ? e.changes : null })
@@ -279,13 +315,13 @@ export function useGitAutoSync() {
 
   useEffect(() => {
     if (!repo || !autoSync || !hasRemotes) return
-    const stale = () => Date.now() - Math.max(lastSyncMs(state), lastAttempt) > STALE_MS
+    const stale = () => Date.now() - Math.max(lastSyncMs(state), lastAttempt) > STALE_MS && !inBackoff()
     if (armed.current) {
       armed.current = false
-      if (stale()) void syncNow()
+      if (stale()) void syncNow({ background: true })
     }
-    const id = setInterval(() => void syncNow(), syncMinutes * 60_000)
-    const onFocus = () => stale() && void syncNow()
+    const id = setInterval(syncAutomatically, syncMinutes * 60_000)
+    const onFocus = () => stale() && void syncNow({ background: true })
     window.addEventListener('focus', onFocus)
     return () => {
       clearInterval(id)

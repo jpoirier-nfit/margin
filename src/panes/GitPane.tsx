@@ -8,6 +8,7 @@ import { timeAgo } from '../lib/fileKind'
 import { SYNC_INTERVALS } from '../lib/persisted'
 import { useApp } from '../lib/store'
 import { NoRepo, RepoHeader } from './RepoView'
+import { SyncFailureView } from './SyncFailureView'
 
 function BranchRow({ b }: { b: BranchInfo }) {
   return (
@@ -72,6 +73,7 @@ export function GitPane() {
         </select>
       </div>
       {g.syncError && <div className="error-text">{g.syncError}</div>}
+      {g.syncFailure && <SyncFailureView failure={g.syncFailure} retrying={g.syncing} onRetry={() => void syncNow()} onSignIn={() => void syncNow({ signIn: true })} />}
       <div className="branch-list">
         <div className="branch-group">Local branches</div>
         {local.map((b) => <BranchRow key={b.name} b={b} />)}

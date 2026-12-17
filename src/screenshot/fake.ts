@@ -1,6 +1,7 @@
 // Sample project for README screenshots. Every name and number here is made up.
 export const ROOT = '/Users/demo/harbor-app'
 /** The repos scene opens a folder that is not a repository but holds some. */
+const FETCH_ERROR = new URLSearchParams(location.search).get('scene') === 'fetcherror'
 const NO_REPO = new URLSearchParams(location.search).get('scene') === 'repos'
 const NESTED_REPOS = [
   { path: `${ROOT}/services/billing`, name: 'billing' },
@@ -292,7 +293,17 @@ export function handler(cmd: string, payload?: unknown): unknown {
     case 'git_file_diff':
       return String(args.path) === 'src/components/Header.tsx' ? HEADER_DIFF : ''
     case 'git_fetch':
+      if (FETCH_ERROR) {
+        return Promise.reject({
+          kind: 'auth_required',
+          message: "Can't sync: this remote needs a login that Margin can't ask for.",
+          hint: 'Run `git fetch` once in a terminal to store the login, or switch the remote to SSH: `git remote set-url origin git@github.com:example/demo.git`.',
+          raw: "fatal: could not read Password for 'https://***@example.com': terminal prompts disabled",
+        })
+      }
       return null
+    case 'git_auth_test':
+      return { ok: true, detail: 'token present' }
     case 'update_status':
       return null
     default:
