@@ -61,7 +61,7 @@ label { color: var(--dim); white-space: nowrap; }
 .media { display: flex; justify-content: center; align-items: center; padding: 16px; min-height: 100%; background: repeating-conic-gradient(#171b21 0% 25%, #12151a 0% 50%) 50% / 20px 20px; }
 .media img, .media video { max-width: 100%; max-height: calc(100vh - 140px); }
 .pdf { width: 100%; height: 100%; border: 0; background: #fff; }
-.markdown { padding: 16px 24px; max-width: 900px; }
+.markdown { padding: 16px 24px 32px; }
 .markdown pre { background: #0f1217; padding: 10px; border-radius: 6px; overflow: auto; }
 .markdown code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .markdown table { border-collapse: collapse; } .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
@@ -254,3 +254,14 @@ label { color: var(--dim); white-space: nowrap; }
 .pane-actions { display: flex; gap: 4px; align-items: center; height: 100%; padding: 0 6px; }
 .pane-actions button { padding: 0 6px; font-size: 14px; line-height: 18px; color: var(--dim); background: none; }
 .pane-actions button:hover { color: var(--fg); }
+
+/* Markdown reading layout: prose keeps a readable measure and is centered; code blocks, tables and images
+   grow with their content up to the full pane width, so a wide pane is used instead of left empty. */
+.markdown { --prose: 860px; font-size: 14.5px; line-height: 1.65; }
+.markdown > * { max-width: var(--prose); margin-inline: auto; }
+.markdown > pre, .markdown > table, .markdown > img { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
+.markdown > pre { overflow: auto; }
+.markdown > img { display: block; height: auto; }
+.markdown pre code { font-size: 12.5px; line-height: 1.55; }
+.markdown th { text-align: left; }
+.markdown > blockquote { margin-inline: auto; }
