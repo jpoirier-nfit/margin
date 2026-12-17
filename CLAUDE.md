@@ -16,6 +16,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
+| `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
 | `src/lib/store.ts` | the one app store (root, selection, git map, fs-change tick), persisted to localStorage |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |

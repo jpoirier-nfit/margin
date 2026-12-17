@@ -14,7 +14,8 @@ import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
-import { addPane, addFilesPane, defaultLayout, setDock, togglePane } from './lib/dock'
+import { addPane, addFilesPane, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
+import { PaneActions, PaneTab } from './PaneActions'
 import { isCollapsed, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
@@ -38,6 +39,7 @@ const components = PANES as unknown as Record<PaneId, React.FunctionComponent<ID
 export default function App() {
   const app = useApp()
   const dock = useRef<DockviewApi | null>(null)
+  const dockEl = useRef<HTMLDivElement>(null)
   const [input, setInput] = useState(app.root ?? '')
   const [, force] = useState(0)
   const [viewOpen, setViewOpen] = useState(false)
@@ -68,6 +70,13 @@ export default function App() {
 
   useEffect(() => startBridge(subscribe), [])
 
+  useEffect(() => {
+    const el = dockEl.current
+    const onDoubleClick = (e: MouseEvent) => dock.current && balanceAtSash(dock.current, e.target)
+    el?.addEventListener('dblclick', onDoubleClick)
+    return () => el?.removeEventListener('dblclick', onDoubleClick)
+  }, [])
+
   const onReady = (e: DockviewReadyEvent) => {
     dock.current = e.api
     setDock(e.api)
@@ -82,6 +91,7 @@ export default function App() {
     } catch {
       defaultLayout(e.api)
     }
+    applyMinimums(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     e.api.onDidLayoutChange(() => {
@@ -172,6 +182,14 @@ export default function App() {
                   <span className="menu-check" />
                   Add files pane
                 </button>
+                <button onClick={() => dock.current && balanceLayout(dock.current)}>
+                  <span className="menu-check" />
+                  Balance panes
+                </button>
+                <button onClick={() => dock.current && dockAllFloating(dock.current)}>
+                  <span className="menu-check" />
+                  Dock all floating panes
+                </button>
               </div>
             </>
           )}
@@ -190,6 +208,12 @@ export default function App() {
         className={`${theme === 'light' ? 'dockview-theme-light' : 'dockview-theme-abyss'} dock`}
         onReady={onReady}
         components={components}
+        defaultTabComponent={PaneTab}
+        rightHeaderActionsComponent={PaneActions}
+        floatingGroupBounds="boundedWithinViewport"
+        transformFloatingGroupDrag={snapFloatingDrag}
+        dndEdges={{ activationSize: { value: 28, type: 'pixels' }, size: { value: 30, type: 'percentage' } }}
+        ref={dockEl}
       />
     </div>
   )

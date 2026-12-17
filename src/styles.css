@@ -222,3 +222,19 @@ label { color: var(--dim); white-space: nowrap; }
 .menu-row > button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .menu-row .menu-x { width: auto; color: var(--dim); }
 .menu-row .menu-x:hover { color: var(--del); }
+/* drag to dock, floating panes, sashes */
+.shell .dock {
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  --dv-drag-over-border: 2px solid var(--accent);
+  --dv-drag-over-border-color: var(--accent);
+  --dv-edge-dock-indicator-color: var(--accent);
+  --dv-sash-color: var(--line);
+  --dv-active-sash-color: var(--accent);
+  --dv-active-sash-transition-delay: 0s;
+  --dv-floating-border: 1px solid var(--accent);
+  --dv-floating-box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+  --dv-floating-titlebar-height: 14px;
+}
+.pane-actions { display: flex; gap: 4px; align-items: center; height: 100%; padding: 0 6px; }
+.pane-actions button { padding: 0 6px; font-size: 14px; line-height: 18px; color: var(--dim); background: none; }
+.pane-actions button:hover { color: var(--fg); }

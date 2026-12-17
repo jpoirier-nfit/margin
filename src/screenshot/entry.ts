@@ -2,9 +2,82 @@ import { mockConvertFileSrc, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { EXPANDED, handler, NOTE, PINNED, ROOT, SELECTED } from './fake'
 
 const scene = new URLSearchParams(location.search).get('scene')
+const DOCK_SCENES = ['float', 'dragover', 'balance', 'maximize', 'minimums', 'ops', 'dragover-light']
+
+/** Drives the real dockview through the layout operations; `ops` records what happened in data-proof. */
+async function dockScene(name: string) {
+  const dock = await import('../lib/dock')
+  const api = dock.getDock()!
+  const group = (id: string) => api.getPanel(id)!.group
+  const widths = () => Object.fromEntries(api.groups.map((g) => [g.panels[0]?.id, Math.round(g.width)]))
+  if (name === 'float') {
+    api.addFloatingGroup(api.getPanel('recent')!, { x: 420, y: 60, width: 560, height: 330 })
+    api.addFloatingGroup(api.getPanel('changes')!, { x: 760, y: 360, width: 420, height: 260 })
+  }
+  if (name === 'balance') {
+    group('tree').api.setSize({ width: 520 })
+    group('recent').api.setSize({ width: 300 })
+    setTimeout(() => dock.balanceLayout(api), 300)
+  }
+  if (name === 'maximize') api.maximizeGroup(api.getPanel('viewer')!)
+  if (name === 'minimums') {
+    group('tree').api.setSize({ width: 40 })
+    group('recent').api.setSize({ width: 40 })
+  }
+  if (name.startsWith('dragover')) {
+    const tab = document.querySelector('.dv-tab') as HTMLElement
+    const target = group('viewer').element.querySelector('.dv-content-container, .dv-groupview') as HTMLElement
+    const r = target.getBoundingClientRect()
+    const fire = (el: Element, type: string, x: number, y: number) =>
+      el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: new DataTransfer(), clientX: x, clientY: y }))
+    fire(tab, 'dragstart', 0, 0)
+    for (const type of ['dragenter', 'dragover']) fire(target, type, r.left + 40, r.top + r.height / 2)
+  }
+  if (name === 'ops') {
+    const proof: Record<string, unknown> = {}
+    const ids = () => api.panels.map((p) => p.id)
+    proof.minimums = Object.fromEntries(api.groups.map((g) => [g.panels[0]?.id, [g.minimumWidth, g.minimumHeight]]))
+    api.addPanel({ id: 'tree:9', component: 'tree', title: 'Files', position: { referencePanel: 'viewer', direction: 'below' } })
+    proof.addBelow = api.getPanel('tree:9')!.group !== group('viewer')
+    api.getPanel('tree:9')!.api.moveTo({ group: group('viewer'), position: 'center' })
+    proof.moveToTab = api.getPanel('tree:9')!.group === group('viewer')
+    dock.floatPane(api, api.getPanel('recent')!)
+    const floating = () => api.groups.filter((g) => g.api.location.type === 'floating').length
+    proof.floating = floating()
+    const saved = JSON.parse(JSON.stringify(api.toJSON()))
+    proof.savedFloating = saved.floatingGroups
+    saved.floatingGroups[0].position = { left: 5000, top: 5000, width: 400, height: 300 }
+    api.fromJSON(saved)
+    dock.applyMinimums(api)
+    await new Promise((r) => setTimeout(r, 300))
+    proof.afterReload = { floating: floating(), panels: ids().length }
+    const host = document.querySelector('.dock') as HTMLElement
+    const fg = api.groups.find((g) => g.api.location.type === 'floating')!
+    const box = fg.element.closest('.dv-resize-container')!.getBoundingClientRect()
+    const h = host.getBoundingClientRect()
+    proof.restoredInside = box.right <= h.right + 1 && box.bottom <= h.bottom + 1
+    proof.floatBox = { left: box.left - h.left, top: box.top - h.top, host: [h.width, h.height] }
+    const dockBefore = api.groups.length
+    dock.dockAllFloating(api)
+    proof.docked = { floating: floating(), groupsBefore: dockBefore, groupsAfter: api.groups.length, recentNextTo: group('recent') === group('viewer') ? 'viewer(tab!)' : 'own group' }
+    dock.balanceLayout(api)
+    proof.widthsBalanced = widths()
+    proof.hasMax = (api.maximizeGroup(api.getPanel('viewer')!), api.hasMaximizedGroup())
+    api.exitMaximizedGroup()
+    document.querySelector('.dv-default-tab .dv-default-tab-content')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    proof.tabDoubleClickMaximizes = api.hasMaximizedGroup()
+    api.exitMaximizedGroup()
+    const sash = document.querySelector('.dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash') as HTMLElement
+    group('tree').api.setSize({ width: 600 })
+    const before = group('tree').width
+    sash.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    proof.sashDoubleClick = { before, after: group('tree').width, viewer: group('viewer').width }
+    document.body.dataset.proof = JSON.stringify(proof)
+  }
+}
 
 localStorage.clear()
-localStorage.setItem('margin.theme.v1', scene === 'light' ? 'light' : 'dark')
+localStorage.setItem('margin.theme.v1', scene === 'light' || scene === 'dragover-light' ? 'light' : 'dark')
 localStorage.setItem(
   'margin.state.v1',
   JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : SELECTED, respectIgnore: true, expanded: EXPANDED,
@@ -27,6 +100,7 @@ void import('../main').then(async () => {
     }, 800)
     return
   }
+  if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search') return
   const store = await import('../lib/store')
   if (scene === 'notes') store.setEditPath(NOTE)
