@@ -67,6 +67,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - Shipping to the installed app = merging to local `main`. Do that only when the owner says to ship.
   Work happens on a branch; `main` is what the installed app follows. Use the `ship-change` skill.
 - `task rollback` restores the previous installed build. `task agent:status` shows updater state.
+- The window position, size, maximized and fullscreen state come from `tauri-plugin-window-state`, saved on a normal quit to
+  `~/Library/Application Support/com.jpoirier.margin/.window-state.json` (a killed app loses the last change).
 - State files live in `~/Library/Application Support/Margin/`; the build cache is
   `~/Library/Caches/margin-build/`.
 
