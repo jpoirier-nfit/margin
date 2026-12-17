@@ -1,4 +1,6 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core'
+import type { Conflict, FileAction, OpRecord } from './fileOps'
+import type { FileOpsSettings } from './settings'
 
 export interface Entry {
   name: string
@@ -76,6 +78,40 @@ export const api = {
     root: string, query: string, regex: boolean, caseSensitive: boolean, limit: number, respectIgnore: boolean,
   ) => invoke<ContentHit[]>('search_contents', { root, query, regex, caseSensitive, limit, respectIgnore }),
   assetUrl: (path: string) => convertFileSrc(path),
+  fileMove: (root: string, sources: string[], destDir: string, conflict: Conflict, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_move', { root, sources, destDir, conflict, flags }),
+  fileCopy: (root: string, sources: string[], destDir: string, conflict: Conflict, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_copy', { root, sources, destDir, conflict, flags }),
+  fileDuplicate: (root: string, path: string, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_duplicate', { root, path, flags }),
+  fileRename: (root: string, path: string, newName: string, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_rename', { root, path, newName, flags }),
+  fileCreateFolder: (root: string, parent: string, name: string, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_create_folder', { root, parent, name, flags }),
+  fileCreateFile: (root: string, parent: string, name: string, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_create_file', { root, parent, name, flags }),
+  fileTrash: (root: string, paths: string[], flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_trash', { root, paths, flags }),
+  /** Rejects with `DESTINATION_EXISTS` when the spot is taken and `conflict` is null. */
+  fileRestore: (root: string, trashed: string, original: string, conflict: Conflict | null, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_restore', { root, trashed, original, conflict, flags }),
+  fileMoveExact: (root: string, from: string, to: string, flags: FileOpsSettings) =>
+    invoke<OpRecord>('file_ops_move_exact', { root, from, to, flags }),
+}
+
+/** Runs one file action; `UndoStack` takes `(a) => runFileAction(root, a, flags)`. */
+export function runFileAction(root: string, a: FileAction, flags: FileOpsSettings): Promise<OpRecord> {
+  switch (a.op) {
+    case 'move': return api.fileMove(root, a.sources, a.destDir, a.conflict, flags)
+    case 'copy': return api.fileCopy(root, a.sources, a.destDir, a.conflict, flags)
+    case 'duplicate': return api.fileDuplicate(root, a.path, flags)
+    case 'rename': return api.fileRename(root, a.path, a.newName, flags)
+    case 'createFolder': return api.fileCreateFolder(root, a.parent, a.name, flags)
+    case 'createFile': return api.fileCreateFile(root, a.parent, a.name, flags)
+    case 'trash': return api.fileTrash(root, a.paths, flags)
+    case 'restore': return api.fileRestore(root, a.trashed, a.original, null, flags)
+    case 'moveExact': return api.fileMoveExact(root, a.from, a.to, flags)
+  }
 }
 
 export interface BranchInfo {
