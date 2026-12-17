@@ -58,6 +58,7 @@ test_highest_tag() {
   equal "highest of ls-remote output" \
     "$(printf 'aaa\trefs/tags/v0.2.0\naaa\trefs/tags/v0.2.0^{}\nbbb\trefs/tags/v0.12.1\nccc\trefs/tags/other\n' | release_highest_tag)" 0.12.1
   equal "no tags" "$(printf '' | release_highest_tag)" ''
+  equal "highest is not the last in git tag --list order" "$(printf '%s\n' v0.10.0 v0.2.0 v0.9.0 | release_highest_tag)" 0.10.0
 }
 
 test_tag_exists() {
@@ -109,6 +110,88 @@ test_files_agree_and_disagree() {
   expect_fail "a missing file fails" release_check_versions "$dir" "$current"
 }
 
+# set_json_field <file> <jq path> <value>: sets one JSON field in place.
+set_json_field() {
+  jq "$2 = \"$3\"" "$1" >"$1.new"
+  mv "$1.new" "$1"
+}
+
+test_each_json_field_is_checked() {
+  local dir current
+  dir="${tmp}/tauri-only"
+  copy_version_files "$dir"
+  current="$(release_field_version "$dir" package.json json:.version)"
+  set_json_field "${dir}/src-tauri/tauri.conf.json" .version 99.0.0
+  equal "only tauri.conf.json disagreeing is named" \
+    "$(release_check_versions "$dir" "$current" 2>&1 || true)" "src-tauri/tauri.conf.json says 99.0.0, not ${current}"
+
+  dir="${tmp}/lock-packages-only"
+  copy_version_files "$dir"
+  set_json_field "${dir}/package-lock.json" '.packages[""].version' 99.0.0
+  equal "only package-lock.json packages[\"\"] disagreeing is named" \
+    "$(release_check_versions "$dir" "$current" 2>&1 || true)" "package-lock.json packages[\"\"] says 99.0.0, not ${current}"
+}
+
+# add_cargo_decoys <dir>: puts version lines the checks must skip ahead of the real ones: a dependency table
+# before [package] in Cargo.toml, and in Cargo.lock a margin-foo entry and a registry margin entry before
+# the local margin entry.
+add_cargo_decoys() {
+  { printf '[dependencies.foo]\nversion = "7.7.7"\n\n'; cat "$1/src-tauri/Cargo.toml"; } >"$1/Cargo.toml.new"
+  mv "$1/Cargo.toml.new" "$1/src-tauri/Cargo.toml"
+  awk '!done && /^\[\[package\]\]$/ {
+         print "[[package]]"; print "name = \"margin-foo\""; print "version = \"8.8.8\""; print ""
+         print "[[package]]"; print "name = \"margin\""; print "version = \"9.9.9\""
+         print "source = \"registry+https://github.com/rust-lang/crates.io-index\""; print ""
+         done = 1
+       }
+       { print }' "$1/src-tauri/Cargo.lock" >"$1/Cargo.lock.new"
+  mv "$1/Cargo.lock.new" "$1/src-tauri/Cargo.lock"
+}
+
+test_cargo_decoys() {
+  local dir="${tmp}/decoys" current major minor next
+  copy_version_files "$dir"
+  current="$(release_field_version "$dir" package.json json:.version)"
+  add_cargo_decoys "$dir"
+  equal "Cargo.toml version comes from [package], not a dependency table before it" \
+    "$(release_field_version "$dir" src-tauri/Cargo.toml cargo-toml)" "$current"
+  equal "Cargo.lock version comes from the local margin entry, not margin-foo or a registry margin" \
+    "$(release_field_version "$dir" src-tauri/Cargo.lock cargo-lock)" "$current"
+
+  IFS=. read -r major minor _ <<<"$current"
+  next="${major}.$((minor + 1)).0"
+  expect_ok "bump with decoys to ${next}" env BUMP_SKIP_CARGO_CHECK=1 bash "${dir}/scripts/bump-version.sh" "$next"
+  expect_ok "all fields match after the bump with decoys" release_check_versions "$dir" "$next"
+  expect_ok "the bump leaves the dependency version alone" grep -qx 'version = "7.7.7"' "${dir}/src-tauri/Cargo.toml"
+  expect_ok "the bump leaves margin-foo alone" grep -qx 'version = "8.8.8"' "${dir}/src-tauri/Cargo.lock"
+  expect_ok "the bump leaves the registry margin alone" grep -qx 'version = "9.9.9"' "${dir}/src-tauri/Cargo.lock"
+}
+
+test_failed_bump_restores() {
+  local dir="${tmp}/restore-nested" before="${tmp}/restore-before" current major minor next
+  copy_version_files "$dir"
+  current="$(release_field_version "$dir" package.json json:.version)"
+  IFS=. read -r major minor _ <<<"$current"
+  next="${major}.$((minor + 1)).0"
+
+  jq '{plugins: {example: {version: "1.0.0"}}} + .' "${dir}/src-tauri/tauri.conf.json" >"${dir}/tauri.new"
+  mv "${dir}/tauri.new" "${dir}/src-tauri/tauri.conf.json"
+  rm -rf "$before"; cp -R "$dir" "$before"
+  expect_fail "bump fails on a nested version before tauri.conf.json's own" \
+    env BUMP_SKIP_CARGO_CHECK=1 bash "${dir}/scripts/bump-version.sh" "$next"
+  expect_ok "a bump failing in tauri.conf.json leaves every file as it was" diff -r "$before" "$dir"
+
+  dir="${tmp}/restore-lock"
+  copy_version_files "$dir"
+  awk '{ if ($0 == "name = \"margin\"") print "name = \"margin-renamed\""; else print }' \
+    "${dir}/src-tauri/Cargo.lock" >"${dir}/Cargo.lock.new"
+  mv "${dir}/Cargo.lock.new" "${dir}/src-tauri/Cargo.lock"
+  rm -rf "$before"; cp -R "$dir" "$before"
+  expect_fail "bump fails with no margin entry in Cargo.lock" \
+    env BUMP_SKIP_CARGO_CHECK=1 bash "${dir}/scripts/bump-version.sh" "$next"
+  expect_ok "a bump failing in Cargo.lock leaves every file as it was" diff -r "$before" "$dir"
+}
+
 test_bump_version() {
   local dir="${tmp}/bump" before="${tmp}/before" current major minor next changed
   copy_version_files "$dir"
@@ -138,6 +221,9 @@ test_version_compare
 test_highest_tag
 test_tag_exists
 test_files_agree_and_disagree
+test_each_json_field_is_checked
+test_cargo_decoys
+test_failed_bump_restores
 test_bump_version
 
 echo "release script tests: ${passed} passed, ${failed} failed"

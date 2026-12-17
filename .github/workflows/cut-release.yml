@@ -121,7 +121,7 @@ jobs:
             -f 'tagger[name]=github-actions[bot]' \
             -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' --jq .sha)"
           if ! gh api "${api}/refs" -f ref="refs/tags/${tag}" -f sha="$object" >/dev/null; then
-            fail "could not create tag ${tag}; if it exists now, another run made it. Nothing was overwritten."
+            fail "could not create tag ${tag}; if it exists now, it was created after the check job (by hand or by another run). Nothing was overwritten."
           fi
           [[ "$(gh api "${api}/ref/tags/${tag}" --jq '.object.type + " " + .object.sha')" == "tag ${object}" ]] \
             || fail "refs/tags/${tag} is not the annotated tag object ${object}"
@@ -166,7 +166,7 @@ jobs:
             else
               echo "- Draft release: none (release.yml ${RESULT})"
               echo
-              echo "The tag exists but no draft was made. For a flaky failure, use Re-run failed jobs on this run."
+              echo "The tag exists but no draft was made. For a flaky failure, delete any partial draft, then use Re-run failed jobs on this run."
               echo "Otherwise delete the tag (and any partial draft) on GitHub, fix main, and run Cut release again."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

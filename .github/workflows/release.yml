@@ -112,6 +112,10 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a release (draft or published) already exists for ${TAG}; delete it on GitHub first, then re-run" >&2
+            exit 1
+          fi
           url="$(gh release create "$TAG" dmg/*.dmg --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "margin ${TAG}" \
             --notes "Download the .dmg, open it, and drag Margin to Applications. See the README for first-launch steps.")"

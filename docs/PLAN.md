@@ -30,7 +30,8 @@ the `integration/NO-JIRA-next-build` branch; `main`, which the installed app fol
 - P7: whether to pay for an Apple Developer ID ($99/yr). Without it the app is ad-hoc signed and each new
   user has to right-click, Open once; with it, installs and updates are silent. Which GitHub account or org hosts the repo.
 - P7: whether Cut release needs a second approval: a `release` environment with required reviewers on the
-  `tag` job (owner action in the repository settings; not used today).
+  `tag` job, which only holds together with a tag ruleset restricting who can create `v*` tags and branch
+  protection on `main` (owner actions in the repository settings; none used today).
 - P7: the local LaunchAgent updater (follows `main`, for the author's machine) and the public updater
   (follows Releases) are separate paths; the public one ships in the app only once P7 starts.
 

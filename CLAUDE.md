@@ -122,11 +122,14 @@ Releases are built from `main` only, and a release is never published automatica
 2. Bump the version with a PR: `task bump-version -- X.Y.Z` sets it in `package.json`, `package-lock.json`
    (root and `packages[""]`), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the `margin` entry) and
    `src-tauri/tauri.conf.json`, and refuses a version that is not greater than the current one. It does not
-   commit. Merge that PR to `main`.
+   commit, and on any failure or Ctrl-C it puts every version file back. It ends with
+   `cargo metadata --offline --locked`; if the bump fails resolving crates, run
+   `cargo fetch --manifest-path src-tauri/Cargo.toml` first. Merge that PR to `main`.
 3. In the Actions tab, run **cut release** on `main` with the version (`X.Y.Z`, no `v`). Its `check` job
    refuses a run that is not on `main`, a version that is not `X.Y.Z` or not greater than the highest `v*` tag,
    a tag that already exists, a commit that is not `main`'s tip, or a version file that does not say the
-   version; then it runs the typecheck, the frontend tests, clippy, the Rust tests and `task test:scripts`.
+   version; then it runs `bash scripts/test-release-lib.sh` (the same as `task test:scripts`), the typecheck,
+   the frontend tests, clippy and the Rust tests.
    The `tag` job creates the annotated tag `vX.Y.Z` on that commit through the GitHub API, only if `main`
    has not moved, and never replaces an existing tag. Then `release.yml` builds the .dmg into a draft Release.
 4. The run's summary links the draft. Review it, then publish it in GitHub.
@@ -138,12 +141,14 @@ Pushing a tag by hand (`git tag vX.Y.Z && git push origin vX.Y.Z`) also runs `re
 checks on the tag: `vX.Y.Z`, a commit in `main`'s first-parent history, and every version file.
 
 If the build or the draft fails after the tag exists: for a flaky failure, use **Re-run failed jobs** on that
-run (the checks and the tag are not repeated). Otherwise delete the tag and any partial draft on GitHub, fix
-`main`, and run cut release again.
+run (the checks and the tag are not repeated). If a draft for the tag was already created, delete it on
+GitHub before re-running: `release.yml` refuses to make a draft for a tag that already has a release (draft
+or published). Otherwise delete the tag and any partial draft on GitHub, fix `main`, and run cut release again.
 
-Anyone with write access to the repository can run cut release. For a second approval, an owner can create a
-`release` environment with required reviewers in the repository settings and add `environment: release` to
-the `tag` job; the workflow does not use one.
+Anyone with write access to the repository can run cut release. A `release` environment with required reviewers on the
+`tag` job (`environment: release`) adds a second approval only together with a tag ruleset that restricts
+who can create `v*` tags and branch protection on `main`; without those, a writer can push a tag by hand or
+dispatch from a branch whose workflow copy omits the environment. The workflow does not use one.
 
 ## Claude bridge
 

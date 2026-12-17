@@ -59,18 +59,31 @@ release_tag_exists() {
   esac
 }
 
+# Prints "<line number> <version>" for the first version line in the [package] section of Cargo.toml $1.
+release_cargo_toml_version() {
+  awk '/^\[/ { section = $0 }
+       section == "[package]" && /^version = "/ { v = $0; sub(/^version = "/, "", v); sub(/"$/, "", v); print NR, v; exit }' "$1"
+}
+
+# Prints "<line number> <version>" for the version line of the local `margin` package in Cargo.lock $1:
+# the [[package]] entry named exactly margin that has no `source =` line (registry and git crates have one).
+release_cargo_lock_version() {
+  awk 'function check() { if (name == "margin" && !source && line) { print line, version; found = 1; exit } }
+       /^\[\[package\]\]$/ { check(); name = ""; source = 0; line = 0; version = ""; next }
+       /^name = "/ { name = $0; sub(/^name = "/, "", name); sub(/"$/, "", name) }
+       /^version = "/ { version = $0; sub(/^version = "/, "", version); sub(/"$/, "", version); line = NR }
+       /^source = / { source = 1 }
+       END { if (!found) check() }' "$1"
+}
+
 # Prints the version one field holds: release_field_version <root> <file> <how>.
 release_field_version() {
-  local path="$1/$2" how="$3"
+  local path="$1/$2" how="$3" found
   [[ -f "$path" ]] || return 0
   case "$how" in
     json:*) jq -r "${how#json:} // empty" "$path" ;;
-    cargo-toml)
-      awk '/^\[/ { section = $0 }
-           section == "[package]" && /^version = "/ { sub(/^version = "/, ""); sub(/"$/, ""); print; exit }' "$path" ;;
-    cargo-lock)
-      awk 'prev == "name = \"margin\"" && /^version = "/ { sub(/^version = "/, ""); sub(/"$/, ""); print; exit }
-           { prev = $0 }' "$path" ;;
+    cargo-toml) found="$(release_cargo_toml_version "$path")"; [[ -z "$found" ]] || printf '%s\n' "${found#* }" ;;
+    cargo-lock) found="$(release_cargo_lock_version "$path")"; [[ -z "$found" ]] || printf '%s\n' "${found#* }" ;;
   esac
 }
 

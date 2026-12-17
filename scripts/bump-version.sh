@@ -2,7 +2,7 @@
 # Sets the app version in every version file: bash scripts/bump-version.sh X.Y.Z (task bump-version -- X.Y.Z).
 # Edits files only; it never commits or pushes. BUMP_SKIP_CARGO_CHECK=1 skips the Cargo.lock check, for the
 # script tests, which run on a copy of the version files without the crate.
-set -euo pipefail
+set -Eeuo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=scripts/release-lib.sh
@@ -19,15 +19,22 @@ release_version_gt "$new" "$current" || die "${new} is not greater than the curr
 
 files=(package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json)
 backup="$(mktemp -d)"
-restore() {
+done=0
+# Puts every version file back unless the bump finished, then removes the backup. Runs on every exit,
+# including a failure inside a function and Ctrl-C.
+finish() {
   local f
-  for f in "${files[@]}"; do cp "${backup}/${f//\//_}" "${root}/${f}"; done
-  echo "bump-version: put the version files back as they were" >&2
+  if [[ "$done" != 1 ]]; then
+    for f in "${files[@]}"; do cp "${backup}/${f//\//_}" "${root}/${f}"; done
+    rm -f "${root}"/{package.json,package-lock.json}.bump "${root}"/src-tauri/*.bump
+    echo "bump-version: put the version files back as they were" >&2
+  fi
+  rm -rf "$backup"
 }
-cleanup() { rm -rf "$backup"; }
-trap cleanup EXIT
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 for f in "${files[@]}"; do cp "${root}/${f}" "${backup}/${f//\//_}"; done
-trap 'restore' ERR
 
 # Replaces the first $3 `"version": "..."` values in JSON file $1 with $2, then refuses unless the
 # result parses to the original with exactly .version (and, for the lock, packages[""].version) set.
@@ -50,18 +57,13 @@ set_json() {
   ' "$1" "$2" "$3"
 }
 
-# Rewrites one TOML version line: the first in [package] (mode package) or the one right after
-# name = "margin" (mode lock).
+# Rewrites the TOML version line that release-lib.sh reads: the first in [package] of Cargo.toml (mode
+# package) or the local margin entry of Cargo.lock (mode lock).
 set_toml() {
-  local file="$1" v="$2" mode="$3"
-  awk -v v="$v" -v mode="$mode" '
-    /^\[/ { section = $0 }
-    !done && /^version = "/ && ((mode == "package" && section == "[package]") || (mode == "lock" && prev == "name = \"margin\"")) {
-      print "version = \"" v "\""; done = 1; prev = $0; next
-    }
-    { print; prev = $0 }
-    END { exit done ? 0 : 1 }
-  ' "$file" >"${file}.bump" || { rm -f "${file}.bump"; echo "bump-version: no version line in ${file}" >&2; return 1; }
+  local file="$1" v="$2" found
+  if [[ "$3" == lock ]]; then found="$(release_cargo_lock_version "$file")"; else found="$(release_cargo_toml_version "$file")"; fi
+  [[ -n "$found" ]] || { echo "bump-version: no version line in ${file}" >&2; return 1; }
+  awk -v n="${found%% *}" -v v="$v" 'NR == n { print "version = \"" v "\""; next } { print }' "$file" >"${file}.bump"
   mv "${file}.bump" "$file"
 }
 
@@ -73,9 +75,10 @@ set_toml "${root}/src-tauri/Cargo.lock" "$new" lock
 
 release_check_versions "$root" "$new"
 if [[ "${BUMP_SKIP_CARGO_CHECK:-0}" != 1 ]]; then
-  cargo metadata --offline --locked --format-version 1 --manifest-path "${root}/src-tauri/Cargo.toml" >/dev/null
+  cargo metadata --offline --locked --format-version 1 --manifest-path "${root}/src-tauri/Cargo.toml" >/dev/null \
+    || die "cargo metadata --offline --locked failed; if it could not resolve crates, run \`cargo fetch --manifest-path src-tauri/Cargo.toml\` and bump again"
 fi
-trap - ERR
+done=1
 
 echo "Set version ${current} -> ${new} in:"
 printf '  %s\n' "${files[@]}"
