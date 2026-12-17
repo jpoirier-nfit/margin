@@ -1,6 +1,7 @@
 //! Read-only search: fuzzy file names and file contents under a root.
 
 use crate::fs_ops::walker;
+use crate::hidden::Matcher;
 use regex::RegexBuilder;
 use serde::Serialize;
 use std::{fs, io::Read, path::Path};
@@ -88,6 +89,7 @@ pub fn search_names(
     query: &str,
     limit: usize,
     respect_ignore: bool,
+    hide: &Matcher,
 ) -> Result<Vec<NameHit>, String> {
     let root_path = Path::new(root);
     if !root_path.is_dir() {
@@ -103,6 +105,9 @@ pub fn search_names(
         .filter(|e| e.depth() > 0)
         .filter_map(|e| {
             let rel = e.path().strip_prefix(root_path).ok()?.to_string_lossy().into_owned();
+            if hide.is_hidden_rel(&rel, e.file_type().is_some_and(|t| t.is_dir())) {
+                return None;
+            }
             let score = score_path(query, &rel)?;
             Some(NameHit {
                 path: e.path().to_string_lossy().into_owned(),
@@ -166,6 +171,7 @@ fn read_searchable(path: &Path) -> Option<String> {
     Some(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn search_contents(
     root: &str,
     query: &str,
@@ -173,6 +179,7 @@ pub fn search_contents(
     case_sensitive: bool,
     limit: usize,
     respect_ignore: bool,
+    hide: &Matcher,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<ContentHit>, String> {
     let root_path = Path::new(root);
@@ -199,6 +206,11 @@ pub fn search_contents(
     for entry in files {
         if cancelled() {
             return Ok(hits);
+        }
+        if !hide.is_empty()
+            && entry.path().strip_prefix(root_path).is_ok_and(|p| hide.is_hidden_rel(&p.to_string_lossy(), false))
+        {
+            continue;
         }
         let Some(text) = read_searchable(entry.path()) else { continue };
         // A literal has no anchors, so a file without it has no matching line: one scan rules it out.
@@ -283,7 +295,7 @@ mod tests {
         write(&d, "src/components/Header.tsx", b"x");
         write(&d, "a/h/e/a/d/e/r/notes.txt", b"x");
         write(&d, "header/readme.md", b"x");
-        let hits = search_names(&root(&d), "header", 10, true).unwrap();
+        let hits = search_names(&root(&d), "header", 10, true, &Matcher::none()).unwrap();
         let top: Vec<&str> = hits.iter().take(2).map(|h| h.name.as_str()).collect();
         assert!(top.contains(&"Header.tsx") && top.contains(&"header"), "{top:?}");
         assert!(hits.iter().any(|h| h.is_dir && h.name == "header"));
@@ -296,7 +308,7 @@ mod tests {
         for i in 0..5 {
             write(&d, &format!("f{i}.txt"), b"x");
         }
-        assert_eq!(search_names(&root(&d), "f", 3, true).unwrap().len(), 3);
+        assert_eq!(search_names(&root(&d), "f", 3, true, &Matcher::none()).unwrap().len(), 3);
     }
 
     #[test]
@@ -307,9 +319,9 @@ mod tests {
         write(&d, ".gitignore", b"ignored.txt\n");
         write(&d, "ignored.txt", b"x");
         write(&d, "target.txt", b"x");
-        let on = search_names(&root(&d), "target", 50, true).unwrap();
+        let on = search_names(&root(&d), "target", 50, true, &Matcher::none()).unwrap();
         assert_eq!(rels(&on), vec!["target.txt"]);
-        let off = search_names(&root(&d), "ignored", 50, false).unwrap();
+        let off = search_names(&root(&d), "ignored", 50, false, &Matcher::none()).unwrap();
         assert_eq!(rels(&off), vec!["ignored.txt"]);
     }
 
@@ -317,7 +329,7 @@ mod tests {
     fn search_names_returns_nothing_for_blank_query() {
         let d = TempDir::new().unwrap();
         write(&d, "a.txt", b"x");
-        assert!(search_names(&root(&d), "  ", 10, true).unwrap().is_empty());
+        assert!(search_names(&root(&d), "  ", 10, true, &Matcher::none()).unwrap().is_empty());
     }
 
     #[test]
@@ -325,7 +337,7 @@ mod tests {
         let d = TempDir::new().unwrap();
         write(&d, "bin.dat", b"needle\0needle");
         write(&d, "text.txt", b"a needle here\n");
-        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap();
+        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rel_path, "text.txt");
         assert_eq!(hits[0].line, 1);
@@ -338,7 +350,7 @@ mod tests {
         big.extend_from_slice(b"\nneedle\n");
         write(&d, "big.txt", &big);
         write(&d, "small.txt", b"needle\n");
-        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap();
+        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(hits.iter().map(|h| h.rel_path.as_str()).collect::<Vec<_>>(), vec!["small.txt"]);
     }
 
@@ -349,9 +361,9 @@ mod tests {
         write(&d, ".gitignore", b"out.txt\n");
         write(&d, "out.txt", b"needle\n");
         write(&d, "keep.txt", b"needle\n");
-        let on = search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap();
+        let on = search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(on.len(), 1);
-        let off = search_contents(&root(&d), "needle", false, false, 0, false, &|| false).unwrap();
+        let off = search_contents(&root(&d), "needle", false, false, 0, false, &Matcher::none(), &|| false).unwrap();
         assert_eq!(off.len(), 2);
     }
 
@@ -359,10 +371,10 @@ mod tests {
     fn search_contents_treats_query_literally_unless_regex() {
         let d = TempDir::new().unwrap();
         write(&d, "a.txt", b"foo.bar\nfooXbar\n");
-        let literal = search_contents(&root(&d), "foo.bar", false, false, 0, true, &|| false).unwrap();
+        let literal = search_contents(&root(&d), "foo.bar", false, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(literal.len(), 1);
         assert_eq!(literal[0].line, 1);
-        let re = search_contents(&root(&d), "foo.bar", true, false, 0, true, &|| false).unwrap();
+        let re = search_contents(&root(&d), "foo.bar", true, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(re.len(), 2);
     }
 
@@ -370,9 +382,9 @@ mod tests {
     fn search_contents_honours_case_sensitivity() {
         let d = TempDir::new().unwrap();
         write(&d, "a.txt", b"Needle\nneedle\n");
-        let insensitive = search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap();
+        let insensitive = search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(insensitive.len(), 2);
-        let sensitive = search_contents(&root(&d), "needle", false, true, 0, true, &|| false).unwrap();
+        let sensitive = search_contents(&root(&d), "needle", false, true, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(sensitive.len(), 1);
         assert_eq!(sensitive[0].line, 2);
     }
@@ -382,7 +394,7 @@ mod tests {
         let d = TempDir::new().unwrap();
         write(&d, "a.txt", "needle\n".repeat(50).as_bytes());
         write(&d, "b.txt", b"needle\n");
-        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap();
+        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(hits.iter().filter(|h| h.rel_path == "a.txt").count(), MAX_HITS_PER_FILE);
         assert_eq!(hits.iter().filter(|h| h.rel_path == "b.txt").count(), 1);
     }
@@ -393,7 +405,7 @@ mod tests {
         for i in 0..5 {
             write(&d, &format!("f{i}.txt"), b"needle\nneedle\n");
         }
-        assert_eq!(search_contents(&root(&d), "needle", false, false, 4, true, &|| false).unwrap().len(), 4);
+        assert_eq!(search_contents(&root(&d), "needle", false, false, 4, true, &Matcher::none(), &|| false).unwrap().len(), 4);
     }
 
     #[test]
@@ -407,7 +419,7 @@ mod tests {
             seen.set(seen.get() + 1);
             seen.get() > 2
         };
-        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &cancel_after_two).unwrap();
+        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &cancel_after_two).unwrap();
         assert_eq!(hits.len(), 2);
     }
 
@@ -416,7 +428,7 @@ mod tests {
         let d = TempDir::new().unwrap();
         write(&d, "a.txt", b"first\nNeedle here\nlast\n");
         write(&d, "b.txt", b"nothing\n");
-        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap();
+        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!((hits[0].rel_path.as_str(), hits[0].line), ("a.txt", 2));
     }
@@ -424,7 +436,7 @@ mod tests {
     #[test]
     fn search_contents_returns_clear_error_for_invalid_regex() {
         let d = TempDir::new().unwrap();
-        let err = search_contents(&root(&d), "(unclosed", true, false, 0, true, &|| false).unwrap_err();
+        let err = search_contents(&root(&d), "(unclosed", true, false, 0, true, &Matcher::none(), &|| false).unwrap_err();
         assert!(err.starts_with("invalid regex"), "{err}");
     }
 
@@ -432,7 +444,7 @@ mod tests {
     fn search_contents_reports_offsets_within_trimmed_snippet() {
         let d = TempDir::new().unwrap();
         write(&d, "a.txt", b"    let needle = 1;\n");
-        let hit = &search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap()[0];
+        let hit = &search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap()[0];
         assert_eq!(hit.snippet, "let needle = 1;");
         assert_eq!(&hit.snippet[hit.col_start..hit.col_end], "needle");
     }
@@ -442,7 +454,7 @@ mod tests {
         let d = TempDir::new().unwrap();
         let line = format!("{}needle{}\n", "a".repeat(500), "b".repeat(500));
         write(&d, "a.txt", line.as_bytes());
-        let hit = &search_contents(&root(&d), "needle", false, false, 0, true, &|| false).unwrap()[0];
+        let hit = &search_contents(&root(&d), "needle", false, false, 0, true, &Matcher::none(), &|| false).unwrap()[0];
         assert!(hit.snippet.len() <= SNIPPET_CHARS);
         assert_eq!(&hit.snippet[hit.col_start..hit.col_end], "needle");
     }
@@ -453,5 +465,18 @@ mod tests {
         let start = line.find("needle").unwrap();
         let (s, a, b) = snippet(&line, start, start + 6);
         assert_eq!(&s[a..b], "needle");
+    }
+
+    #[test]
+    fn search_omits_hidden_files_but_keeps_look_alikes() {
+        let d = TempDir::new().unwrap();
+        write(&d, ".DS_Store", b"needle");
+        write(&d, "ds_store.md", b"needle");
+        write(&d, "pkg/__pycache__/needle.pyc", b"needle");
+        let hide = Matcher::from_spec(&crate::hidden::Spec::defaults());
+        let names = search_names(&root(&d), "s_store", 10, true, &hide).unwrap();
+        assert_eq!(rels(&names), vec!["ds_store.md"]);
+        let hits = search_contents(&root(&d), "needle", false, false, 0, true, &hide, &|| false).unwrap();
+        assert_eq!(hits.iter().map(|h| h.rel_path.as_str()).collect::<Vec<_>>(), vec!["ds_store.md"]);
     }
 }

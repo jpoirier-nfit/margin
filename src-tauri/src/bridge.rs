@@ -329,7 +329,9 @@ fn get_state(ui: &UiState) -> Result<Value, String> {
         "recent_changed": [],
     });
     if let Some(root) = ui.root.as_deref() {
-        let recent = fs_ops::recent_files(root, 10, true, 0.0).unwrap_or_default();
+        let recent = fs_ops::recent_files(root, 10, true, 0.0, &crate::hidden::current(), false)
+            .map(|r| r.files)
+            .unwrap_or_default();
         state["recent_changed"] = recent
             .iter()
             .map(|e| json!({"path": e.path, "modified": e.mtime, "age_seconds": (now - e.mtime).max(0.0).round()}))
@@ -349,7 +351,8 @@ fn list_notes(root: &Path, dir: Option<&str>) -> Result<Value, String> {
     if !base.is_dir() {
         return Err(format!("{}: not a folder", base.display()));
     }
-    let mut notes: Vec<(f64, u64, PathBuf)> = fs_ops::recent_files(&base.to_string_lossy(), 0, true, 0.0)?
+    let mut notes: Vec<(f64, u64, PathBuf)> = fs_ops::recent_files(&base.to_string_lossy(), 0, true, 0.0, &crate::hidden::current(), false)?
+        .files
         .into_iter()
         .filter(|e| is_note_path(Path::new(&e.path)))
         .map(|e| (e.mtime, e.size, PathBuf::from(e.path)))
@@ -804,6 +807,23 @@ mod tests {
         let sub = call(&ui, "margin_list_notes", json!({"dir": "sub"}));
         assert_eq!(sub["result"]["structuredContent"]["notes"].as_array().unwrap().len(), 1);
         assert!(is_tool_error(&call(&ui, "margin_list_notes", json!({"dir": ".."}))));
+    }
+
+    #[test]
+    fn list_notes_and_recent_changed_omit_system_junk_but_read_file_still_works() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::write(root.join("real.md"), "r").unwrap();
+        fs::write(root.join("._real.md"), "fork").unwrap();
+        fs::write(root.join(".DS_Store"), "junk").unwrap();
+        let ui = ui_for(&root);
+
+        let notes = call(&ui, "margin_list_notes", json!({}));
+        assert_eq!(notes["result"]["structuredContent"]["notes"].as_array().unwrap().len(), 1);
+        let state = call(&ui, "margin_get_state", json!({}));
+        assert_eq!(state["result"]["structuredContent"]["recent_changed"].as_array().unwrap().len(), 1);
+        let read = call(&ui, "margin_read_file", json!({"path": ".DS_Store"}));
+        assert!(!is_tool_error(&read), "an explicit read of a hidden file still works");
     }
 
     #[test]

@@ -120,6 +120,9 @@ void import('../main').then(async () => {
       }
     }, 800)
   }
+  if (scene === 'hidden') {
+    setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'View')?.click(), 800)
+  }
   if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search' && scene !== 'doctabs') return
   const store = await import('../lib/store')

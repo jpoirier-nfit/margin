@@ -64,7 +64,13 @@ function NewRow({ parent, depth }: { parent: string; depth: number }) {
   )
 }
 
-function Node({ entry, depth, view, onMenu }: { entry: Entry; depth: number; view: PaneView; onMenu: (m: MenuState) => void }) {
+function Node({ entry, depth, view, onMenu, parentHidden = false }: {
+  entry: Entry
+  depth: number
+  view: PaneView
+  onMenu: (m: MenuState) => void
+  parentHidden?: boolean
+}) {
   const app = useApp()
   const open = entry.is_dir && view.expanded.includes(entry.path)
   const [children, setChildren] = useState<Entry[]>([])
@@ -84,11 +90,12 @@ function Node({ entry, depth, view, onMenu }: { entry: Entry; depth: number; vie
   const git = app.git[entry.path]
   const dirty = entry.is_dir && app.dirtyDirs.has(entry.path)
   const selected = app.selected === entry.path || view.cursor === entry.path
+  const dim = entry.hidden || parentHidden
 
   return (
     <>
       <div
-        className={`tree-row${selected ? ' selected' : ''}`}
+        className={`tree-row${selected ? ' selected' : ''}${dim ? ' hidden-file' : ''}`}
         style={{ paddingLeft: 8 + depth * 14 }}
         onClick={() => (entry.is_dir ? openDir(entry.path) : select(entry.path))}
         onDoubleClick={() => !entry.is_dir && openFile(entry.path, true)}
@@ -105,7 +112,7 @@ function Node({ entry, depth, view, onMenu }: { entry: Entry; depth: number; vie
         {dirty && <span className="dot" />}
       </div>
       {open && app.creating?.parent === entry.path && <NewRow parent={entry.path} depth={depth + 1} />}
-      {open && children.map((c) => <Node key={c.path} entry={c} depth={depth + 1} view={view} onMenu={onMenu} />)}
+      {open && children.map((c) => <Node key={c.path} entry={c} depth={depth + 1} view={view} onMenu={onMenu} parentHidden={dim} />)}
     </>
   )
 }

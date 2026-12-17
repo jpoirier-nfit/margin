@@ -7,6 +7,7 @@ import {
 import { useApp } from '../lib/store'
 import { NoRepo, RepoHeader } from './RepoView'
 import { visibleRange } from '../lib/windowing'
+import { HiddenNote } from './HiddenNote'
 
 const STATUS: Record<ChangedFile['status'], { letter: string; cls: string }> = {
   added: { letter: 'A', cls: 'st-a' },
@@ -91,13 +92,13 @@ function RefPicker({ role, value, info, reviewedSha, onChange }: {
   )
 }
 
-function FileRow({ f, selected, onOpen, onKeep }: { f: ChangedFile; selected: boolean; onOpen: () => void; onKeep: () => void }) {
+function FileRow({ f, selected, dim, onOpen, onKeep }: { f: ChangedFile; selected: boolean; dim: boolean; onOpen: () => void; onKeep: () => void }) {
   const st = STATUS[f.status]
   const cut = f.path.lastIndexOf('/')
   const dir = cut >= 0 ? f.path.slice(0, cut + 1) : ''
   const name = f.path.slice(cut + 1)
   return (
-    <div className={`change-row${selected ? ' selected' : ''}`} onClick={onOpen} onDoubleClick={onKeep} title={f.old_path ? `${f.old_path} -> ${f.path}` : f.path}>
+    <div className={`change-row${selected ? ' selected' : ''}${dim ? ' hidden-file' : ''}`} onClick={onOpen} onDoubleClick={onKeep} title={f.old_path ? `${f.old_path} -> ${f.path}` : f.path}>
       <span className={`st ${st.cls}`}>{st.letter}</span>
       <span className="change-path ellipsis">
         <span className="dim">{dir}</span>
@@ -117,8 +118,9 @@ function FileRow({ f, selected, onOpen, onKeep }: { f: ChangedFile; selected: bo
 const ROW_HEIGHT = 24
 
 /** Only the rows in view are in the DOM; the list can hold thousands of files. */
-function ChangeList({ files, repo, selected, onOpen, onKeep }: {
+function ChangeList({ files, dimmed, repo, selected, onOpen, onKeep }: {
   files: ChangedFile[]
+  dimmed: Set<string>
   repo: string
   selected: string | null
   onOpen: (abs: string) => void
@@ -145,7 +147,7 @@ function ChangeList({ files, repo, selected, onOpen, onKeep }: {
       <div style={{ height: start * ROW_HEIGHT }} />
       {files.slice(start, end).map((f) => {
         const abs = `${repo}/${f.path}`
-        return <FileRow key={f.path} f={f} selected={selected === abs} onOpen={() => onOpen(abs)} onKeep={() => onKeep(abs)} />
+        return <FileRow key={f.path} f={f} selected={selected === abs} dim={dimmed.has(f.path)} onOpen={() => onOpen(abs)} onKeep={() => onKeep(abs)} />
       })}
       <div style={{ height: (files.length - end) * ROW_HEIGHT }} />
     </div>
@@ -155,6 +157,7 @@ function ChangeList({ files, repo, selected, onOpen, onKeep }: {
 export function ChangesPane() {
   const app = useApp()
   const g = useGit()
+  const [reveal, setReveal] = useState(false)
   const repo = app.repo
   if (!app.root) return <div className="empty">Pick a root folder to see its changes.</div>
   if (!repo) return app.repoAnchor === null ? <div className="empty">Looking for the repository…</div> : <NoRepo />
@@ -165,6 +168,11 @@ export function ChangesPane() {
   const sel = selectionFor(g, repo)
   if (!sel) return <div className="empty">Reading the repository…</div>
   const reviewedSha = reviewedFor(g, repo)
+  const hiddenFiles = g.changes?.hidden_files ?? []
+  const hiddenPaths = new Set(hiddenFiles.map((f) => f.path))
+  const shown = reveal && hiddenFiles.length
+    ? [...(g.changes?.files ?? []), ...hiddenFiles].sort((a, b) => a.path.localeCompare(b.path))
+    : (g.changes?.files ?? [])
 
   return (
     <div className="changes">
@@ -195,10 +203,15 @@ export function ChangesPane() {
         <div className="error-text">{g.changesError}</div>
       ) : !g.changes ? (
         <div className="empty">Comparing…</div>
-      ) : g.changes.files.length === 0 ? (
+      ) : shown.length === 0 ? (
         <div className="empty">No changes between these two points.</div>
       ) : (
-        <ChangeList files={g.changes.files} repo={repo} selected={app.selected} onOpen={openDiff} onKeep={(abs) => openDiff(abs, true)} />
+        <ChangeList files={shown} dimmed={hiddenPaths} repo={repo} onKeep={(abs) => openDiff(abs, true)} selected={app.selected} onOpen={openDiff} />
+      )}
+      {g.changes && !g.changesError && hiddenFiles.length > 0 && (
+        <div className="recent-foot">
+          <HiddenNote count={hiddenFiles.length} revealed={reveal} onToggle={() => setReveal(!reveal)} />
+        </div>
       )}
     </div>
   )

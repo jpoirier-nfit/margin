@@ -63,7 +63,14 @@ const FILES: Record<string, FakeFile> = {
   'tests/home.test.ts': { size: 1_120, ageMin: 330 },
   'package.json': { size: 780, ageMin: 520 },
   'README.md': { size: 2_050, ageMin: 1_600 },
+  '.DS_Store': { size: 6_148, ageMin: 2 },
+  'docs/.DS_Store': { size: 6_148, ageMin: 4 },
+  'assets/Thumbs.db': { size: 18_432, ageMin: 20 },
+  'src/__pycache__/build.cpython-312.pyc': { size: 3_212, ageMin: 35 },
 }
+
+/** Stand-in for the backend's default hide filter: the junk files in FILES. */
+const isJunk = (rel: string) => /(^|\/)(\.DS_Store|Thumbs\.db|__pycache__)(\/|$)/.test(rel)
 
 const now = () => Date.now() / 1000
 const abs = (rel: string) => `${ROOT}/${rel}`
@@ -87,6 +94,7 @@ function entry(rel: string, isDir: boolean) {
     size: isDir ? 0 : f.size,
     mtime: isDir ? now() - 3_600 : now() - f.ageMin * 60,
     git: isDir ? null : (f.git ?? null),
+    hidden: isJunk(rel),
   }
 }
 
@@ -128,6 +136,10 @@ const GIT_INFO = {
 const COMPARE = {
   base_sha: '9d1b7e3a5c2f4086b1a7e93d5c0f2a41b8e6d7c3',
   compare_sha: null,
+  hidden_files: [
+    { path: '.DS_Store', old_path: null, status: 'added', added: null, deleted: null, binary: true },
+    { path: 'assets/Thumbs.db', old_path: null, status: 'added', added: null, deleted: null, binary: true },
+  ],
   files: [
     { path: 'src/components/Header.tsx', old_path: null, status: 'modified', added: 18, deleted: 6, binary: false },
     { path: 'src/pages/Home.tsx', old_path: null, status: 'modified', added: 9, deleted: 3, binary: false },
@@ -222,10 +234,15 @@ export function handler(cmd: string, payload?: unknown): unknown {
     case 'list_dir':
       return listDir(String(args.path))
     case 'recent_files':
-      return Object.keys(FILES).map((f) => entry(f, false)).sort((a, b) => b.mtime - a.mtime)
+    {
+      const all = Object.keys(FILES).map((f) => entry(f, false)).sort((a, b) => b.mtime - a.mtime)
+      return { files: args.revealHidden ? all : all.filter((e) => !e.hidden), hidden: all.filter((e) => e.hidden).length }
+    }
+    case 'set_hidden_patterns':
+      return null
     case 'git_status':
       return Object.fromEntries(
-        Object.entries(FILES).filter(([, f]) => f.git).map(([rel, f]) => [abs(rel), f.git]),
+        Object.entries(FILES).filter(([rel, f]) => f.git && !isJunk(rel)).map(([rel, f]) => [abs(rel), f.git]),
       )
     case 'stat_path': {
       const rel = String(args.path).slice(ROOT.length + 1)

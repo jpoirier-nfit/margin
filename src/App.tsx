@@ -7,6 +7,7 @@ import { GitPane } from './panes/GitPane'
 import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
+import { HiddenMenu } from './HiddenMenu'
 import { startBridge } from './lib/bridge'
 import { bindCloseTabToMenu } from './lib/closeTab'
 import { QuickLook } from './QuickLook'
@@ -192,6 +193,7 @@ export default function App() {
                   <span className="menu-check" />
                   Dock all floating panes
                 </button>
+                <HiddenMenu />
               </div>
             </>
           )}
