@@ -6,6 +6,7 @@ import {
   type OpRecord,
   paste,
   rangeSelected,
+  runBatch,
   toggleSelected,
   UndoStack,
 } from './fileOps'
@@ -188,5 +189,45 @@ describe('selection', () => {
     expect(rangeSelected(rows, null, '/c')).toEqual(['/c'])
     expect(rangeSelected(rows, '/gone', '/c')).toEqual(['/c'])
     expect(rangeSelected(rows, '/a', '/gone')).toEqual([])
+  })
+})
+
+describe('runBatch', () => {
+  const moveRec = (from: string, to: string): OpRecord => rec('move', [it_(from, to)])
+  const a: FileAction = { op: 'move', sources: ['/r/a'], destDir: '/r/d', conflict: 'keep_both' }
+  const b: FileAction = { op: 'move', sources: ['/r/b'], destDir: '/r/d', conflict: 'replace' }
+
+  it('merges the records of every step into one', async () => {
+    const run = async (x: FileAction) => (x === a ? moveRec('/r/a', '/r/d/a') : moveRec('/r/b', '/r/d/b'))
+    expect(await runBatch(run, [a, b])).toEqual(rec('move', [it_('/r/a', '/r/d/a'), it_('/r/b', '/r/d/b')]))
+  })
+
+  it('undoes the earlier steps when a later one fails, then rethrows', async () => {
+    const ran: FileAction[] = []
+    const run = async (x: FileAction) => {
+      ran.push(x)
+      if (x === b) throw new Error('disk full')
+      return moveRec('/r/a', '/r/d/a')
+    }
+    await expect(runBatch(run, [a, b])).rejects.toThrow('disk full')
+    expect(ran).toEqual([a, b, { op: 'moveExact', from: '/r/d/a', to: '/r/a' }])
+  })
+})
+
+describe('UndoStack roots', () => {
+  it('runs undo and redo in the root the action ran in, and names the next entries', async () => {
+    const s = new UndoStack()
+    const a: FileAction = { op: 'trash', paths: ['/p/x'] }
+    s.push(a, rec('trash', [it_('/p/x', '/T/x')]), '/p')
+    expect(s.nextUndo?.action).toBe(a)
+    const roots: string[] = []
+    const run = async (_: FileAction, root: string) => {
+      roots.push(root)
+      return rec('trash', [it_('/p/x', '/T/x')])
+    }
+    await s.undo(run)
+    expect(s.nextRedo?.root).toBe('/p')
+    await s.redo(run)
+    expect(roots).toEqual(['/p', '/p'])
   })
 })

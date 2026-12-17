@@ -38,8 +38,26 @@ export type FileAction =
   | { op: 'moveExact'; from: string; to: string }
   /** Undo of a copy, a create or a put-back: trashes what that action made. Gated by the master switch only. */
   | { op: 'trashForUndo'; paths: string[] }
+  /** One owner action made of several backend calls (a move whose items got different conflict answers). */
+  | { op: 'batch'; actions: FileAction[] }
 
-export type RunAction = (action: FileAction) => Promise<OpRecord>
+/** Runs `action` in the open folder `root`. */
+export type RunAction = (action: FileAction, root: string) => Promise<OpRecord>
+
+/** Runs each action in turn and returns one record holding every item. When a step fails, the steps
+ *  before it are undone, so the batch is all or nothing, and the error is rethrown. */
+export async function runBatch(run: (a: FileAction) => Promise<OpRecord>, actions: FileAction[]): Promise<OpRecord> {
+  const done: OpRecord[] = []
+  for (const a of actions) {
+    try {
+      done.push(await run(a))
+    } catch (e) {
+      for (const r of done.reverse()) for (const step of inverse(r)) await run(step).catch(() => undefined)
+      throw e
+    }
+  }
+  return { kind: done[0]?.kind ?? 'move', items: done.flatMap((r) => r.items) }
+}
 
 /** The actions that undo `record`, in the order to run them. They are `moveExact`, `restore` and
  *  `trashForUndo`, which need only the master switch, so Undo works with any feature switch off. */
@@ -73,21 +91,22 @@ export function inverse(record: OpRecord): FileAction[] {
 
 export const UNDO_CAP = 100
 
-interface Entry {
+export interface UndoEntry {
   action: FileAction
   record: OpRecord
+  root: string
 }
 
 /** Everything done in Margin this session. A step that fails drops its entry, because the files no
  *  longer match the record, and the error is rethrown for the UI to show. */
 export class UndoStack {
-  private done: Entry[] = []
-  private undone: Entry[] = []
+  private done: UndoEntry[] = []
+  private undone: UndoEntry[] = []
 
   constructor(private readonly cap = UNDO_CAP) {}
 
-  push(action: FileAction, record: OpRecord) {
-    this.done.push({ action, record })
+  push(action: FileAction, record: OpRecord, root = '') {
+    this.done.push({ action, record, root })
     if (this.done.length > this.cap) this.done.shift()
     this.undone = []
   }
@@ -100,6 +119,16 @@ export class UndoStack {
     return this.undone.length > 0
   }
 
+  /** The entry Undo would reverse. */
+  get nextUndo(): UndoEntry | undefined {
+    return this.done[this.done.length - 1]
+  }
+
+  /** The entry Redo would run again. */
+  get nextRedo(): UndoEntry | undefined {
+    return this.undone[this.undone.length - 1]
+  }
+
   clear() {
     this.done = []
     this.undone = []
@@ -109,7 +138,7 @@ export class UndoStack {
   async undo(run: RunAction): Promise<boolean> {
     const entry = this.done.pop()
     if (!entry) return false
-    for (const step of inverse(entry.record)) await run(step)
+    for (const step of inverse(entry.record)) await run(step, entry.root)
     this.undone.push(entry)
     return true
   }
@@ -118,8 +147,8 @@ export class UndoStack {
   async redo(run: RunAction): Promise<boolean> {
     const entry = this.undone.pop()
     if (!entry) return false
-    const record = await run(entry.action)
-    this.done.push({ action: entry.action, record })
+    const record = await run(entry.action, entry.root)
+    this.done.push({ action: entry.action, record, root: entry.root })
     return true
   }
 }
