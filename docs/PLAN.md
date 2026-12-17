@@ -12,6 +12,7 @@ Status as of 2026-12-17. Phases ship in order; each leaves the app runnable.
 | P4 git and diffs | compare bar with labelled base/compare pickers, since-fork or exact mode, plain-English summary, changed-files list, inline and side-by-side diffs, mark reviewed, branches pane, fetch and auto-sync | built |
 | P5 global search | fuzzy file names and file contents, regex and case options, jump to the matching line | built |
 | P6 extras | pinned files, back/forward, quick look, light theme, shortcuts list, notes (create folders and .md/.txt notes, edit with autosave), Claude MCP bridge | built; multi-root, per-file edit timeline and a review notes pad are not started |
+| file operations | move (drag and drop, cut and paste), copy and duplicate, rename, new folder, new file (any type is an opt-in setting), move to Trash, session undo/redo, a Settings popup with a master switch; the bridge gets none of it | backend, undo model and settings model built; tree UI and Settings popup not started |
 | P7 releases | GitHub Actions builds a universal .dmg on a version tag into a draft Release | built; in-app updates from Releases, a Homebrew cask and Developer ID signing are not started |
 
 ## Open decisions

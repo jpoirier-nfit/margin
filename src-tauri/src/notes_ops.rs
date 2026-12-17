@@ -1,5 +1,5 @@
-//! The only code in Margin that writes to disk. It creates folders and note files (`.md`, `.txt`)
-//! and saves edits to those same file types. Everything stays inside the chosen root.
+//! Note writes: creates folders and note files (`.md`, `.txt`) and saves edits to those same file
+//! types. Everything stays inside the chosen root. File-tree operations are in `file_ops.rs`.
 
 use std::{
     fs::{self, OpenOptions},
@@ -20,7 +20,7 @@ pub fn is_note_path(path: &Path) -> bool {
 }
 
 /// A single path component: no separators, no dot-names, nothing hidden.
-fn validate_name(name: &str) -> Result<&str, String> {
+pub(crate) fn validate_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Give it a name.".into());
@@ -38,7 +38,7 @@ fn validate_name(name: &str) -> Result<&str, String> {
 }
 
 /// Canonical `dir`, required to be an existing directory inside canonical `root`.
-fn dir_inside_root(root: &str, dir: &str) -> Result<PathBuf, String> {
+pub(crate) fn dir_inside_root(root: &str, dir: &str) -> Result<PathBuf, String> {
     let root = fs::canonicalize(root).map_err(|e| format!("{root}: {e}"))?;
     let dir = fs::canonicalize(dir).map_err(|e| format!("{dir}: {e}"))?;
     if !dir.starts_with(&root) {
