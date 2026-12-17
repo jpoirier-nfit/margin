@@ -1,3 +1,4 @@
+mod bridge;
 mod fs_ops;
 mod git_ops;
 mod notes_ops;
@@ -177,6 +178,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(WatchState::default())
+        .setup(|app| {
+            bridge::init(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             canonicalize_path,
             stat_path,
@@ -195,6 +200,8 @@ pub fn run() {
             git_fetch,
             update_status,
             check_for_update,
+            bridge::bridge_report_state,
+            bridge::bridge_connect_command,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
