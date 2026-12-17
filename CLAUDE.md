@@ -12,7 +12,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | path | what |
 |---|---|
 | `src/App.tsx` | toolbar, root picker, dockview pane layout (saved to localStorage) |
-| `src/panes/` | one dockview panel each: `TreePane`, `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/panes/` | one dockview panel each: `TreePane` (the files tree, with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
 | `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
@@ -23,8 +23,11 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
 | `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
 | `src/lib/persisted.ts` | validates everything read back from localStorage (unit tested) |
-| `src/lib/fileOps.ts` | file operation records and actions, the session undo/redo stack, cut/copy clipboard, multi-select helpers (unit tested, no I/O) |
-| `src/lib/settings.ts` | program settings (`fileOps` switches), validated on load (unit tested) |
+| `src/lib/fileOps.ts` | file operation records and actions (a `batch` is one undoable action made of several calls), the session undo/redo stack (each entry keeps its root), cut/copy clipboard, multi-select helpers (unit tested, no I/O) |
+| `src/lib/fileOpsStore.ts` | runs tree operations: the one session `UndoStack` (cap 100, in memory, gone on quit), clipboard, each files pane's selection, inline rename, the conflict question, the toast; after an operation it refreshes the tree, points tabs and pins at moved paths (`followMoves` in `store.ts`) and selects the results (unit tested end to end against a fake `invoke`) |
+| `src/lib/treeSelection.ts`, `treeMenu.ts`, `conflicts.ts`, `opText.ts`, `names.ts` | pure tree logic: click/Cmd/Shift/Cmd-A selection, drop target and refusals, the context menu items with disabled reasons, key routing, the Replace/Keep both/Skip flow with apply to all, toast and Undo label text, the backend's name rules (unit tested) |
+| `src/FileOpsUI.tsx`, `src/SettingsMenu.tsx` | the Undo toast, the conflict dialog, Cmd-Z handling and the Edit menu swap; the toolbar Settings popup |
+| `src/lib/settings.ts`, `settingsStore.ts` | program settings (`fileOps` switches), validated on load (unit tested), and the live store the tree reads |
 | `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
 | `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview; links open in the browser |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
@@ -57,6 +60,10 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
     inside the root without following a symlink item, refuses the root, home, `/` and `.git` in any case,
     and puts earlier items back when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
     switch is off. Undo (`move_exact`, `restore`, `trash_for_undo`) needs only the master switch.
+  - In the tree, a switch that is off disables its menu items with the reason and drops its key and drag; the master switch off
+    leaves the read-only tree (notes, Reveal in Finder, Copy path, panes). New note goes through `file_ops` (undoable) when the master
+    switch is on; New folder when New folder is also on; otherwise both use `notes_ops` as before. The New note and New folder
+    buttons stay in every mode.
   Margin is not a code editor: do not add syntax-highlighted editing or a third write path without the owner
   asking.
 - A new filesystem query goes in `fs_ops.rs`, a git query in `git_ops.rs` run through `git_ops::Git`, each
@@ -118,7 +125,7 @@ refuses `.git/`. The frontend reports its state with
 ## Screenshots
 
 `task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
-(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|repos|float|balance|maximize|minimums|dragover|dragover-light|ops bash scripts/screenshot.sh <out.png>` renders
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|repos|float|balance|maximize|minimums|dragover|dragover-light|ops|hidden|files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast bash scripts/screenshot.sh <out.png>` renders
 other states. Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas
@@ -137,4 +144,11 @@ other states. Sample data is fictional by design; never put real paths or file n
   other src (relative, asset, data) is passed through unchanged.
 - The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/`,
   `.git/packed-refs` and `.git/FETCH_HEAD`, so branch moves and fetches refresh the git panes.
+- Tree shortcuts work only while the tree has focus and no text field does: Cmd-A, F2 or Enter (rename), Delete or
+  Cmd-Backspace (Trash), Esc; Cmd-X/C/V arrive as DOM `cut`/`copy`/`paste` events (the tree also accepts `beforecopy` and friends so
+  WebKit enables the Edit menu items). Cmd-Z and Cmd-Shift-Z undo file operations anywhere outside a text field. The Edit menu's
+  Undo, Redo and Select All are swapped at launch (with Close Tab, in `closeTab.ts`) for items that send a focused text field
+  `execCommand` and everything else to the tree; a key press that reaches both handlers runs once.
+- The dock is its own stacking context (`isolation: isolate`), so toolbar popups, the toast and the conflict dialog sit above
+  dockview's sashes and floating groups. The tree's context menu is portalled to `body` so a pane edge does not clip it.
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.
