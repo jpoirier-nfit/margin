@@ -1,26 +1,82 @@
-# Margin
+<h1 align="center">Margin</h1>
 
-Read-only review app for macOS: browse a file tree, preview any file type, and see what changed.
-Built with Tauri 2, React and TypeScript. See `CLAUDE.md` for how it works and `docs/PLAN.md` for status.
+<p align="center"><strong>See exactly what changed. Skip the editor.</strong></p>
 
-    task dev     # run with hot reload
-    task check   # lint + tests
+<p align="center">
+  <img src="docs/screenshot.png" alt="Margin showing a project's files, a side-by-side look at what changed in one file, the most recently edited files, and a list of every change since the last release" width="900">
+</p>
 
-## Install
+---
 
-Download the latest `.dmg` from [Releases](https://github.com/jpoirier-nfit/margin/releases), open it and
-drag Margin to Applications. Builds are universal (Apple silicon and Intel).
+## Your AI just touched 40 files. Now what?
 
-Builds are signed ad hoc, not with an Apple Developer ID, so macOS blocks the first launch of a browser
-download. Do either of these once:
+Code editors are built for *writing*. A lot of work now looks different: you ask an AI to do something,
+step away, and come back to a pile of changes. You don't need a cursor. You need a clear view of what happened.
 
-- Right-click Margin in Applications, choose Open, then Open again; or
-- `xattr -dr com.apple.quarantine /Applications/Margin.app`
+**Margin is a calm place to look.** Point it at any folder and it shows you what's in there and, more
+importantly, what just changed. It never edits your files while you review, so looking can't break anything.
 
-Downloading with `gh release download -R jpoirier-nfit/margin -p '*.dmg'` avoids the block.
+## What you get
 
-## Releasing
+**Everything that just changed, newest first.**
+A live list of the files touched most recently. Sort it by time, name, size or type. Narrow it to the last
+15 minutes or the last week. It updates the moment a file changes.
 
-Set the same version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, merge,
-then push a tag: `git tag v0.1.0 && git push origin v0.1.0`. The `release` workflow builds the app and
-creates a draft Release; publish it from GitHub when it looks right.
+**See exactly what changed, and what you're comparing.**
+Pick any two versions (two branches, a release, last week, or your unsaved work) and Margin shows every file that
+differs, with a plain-English line at the top that says what is being compared with what. Open any file for a
+side-by-side or inline view and jump from change to change. Margin also checks GitHub for you, so you can see what's
+new there before you download it.
+
+**A preview for nearly anything.**
+Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
+Spreadsheets as real tables. Even files that aren't text.
+
+**Search everything.**
+One search box finds a file by name or by what's written inside it. Click a result and you land on the exact line.
+
+<p align="center">
+  <img src="docs/screenshot-search.png" alt="Margin searching for the word header across file names and file contents" width="780">
+</p>
+
+**Keep your notes next to the work.**
+Make folders and notes right where you're looking, with a live preview as you type. Notes are plain text and
+Markdown only, and Margin saves as you go. It is deliberately not a code editor.
+
+<p align="center">
+  <img src="docs/screenshot-notes.png" alt="Margin's note editor with the writing on the left and the formatted preview on the right" width="780">
+</p>
+
+**Pin the files you keep coming back to.**
+Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd-2 and so on. Go back and forward
+through what you've looked at, or press Space for a quick look at anything.
+
+**Works with Claude.**
+One click on *Connect Claude* gives Claude Code a way to see which file and note you have open and to bring up
+a file for you. It can read, never change.
+
+**Yours to arrange.**
+Drag the panels wherever you like, split them, resize them, close what you don't need. Dark and light themes.
+Margin remembers your layout.
+
+## Get it
+
+1. Download the latest **Margin.dmg** from the [Releases page](https://github.com/jpoirier-nfit/margin/releases).
+2. Open it and drag **Margin** into your Applications folder.
+3. The first time, right-click Margin and choose **Open**. (Margin isn't signed with a paid Apple
+   certificate yet, so macOS asks you to confirm once.)
+
+Works on any Mac, Apple silicon or Intel.
+
+### Connect Claude (optional)
+
+Click **Connect Claude** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
+what you have open in Margin and ask it to show you a file. The connection stays on your Mac and needs the
+token stored in `~/Library/Application Support/Margin/`.
+
+---
+
+<sub>Built with Tauri, React and Rust. Curious how it works or want to help? See
+[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: to cut a release, set the same
+version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, merge, then
+`git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow builds a draft you publish from GitHub.</sub>

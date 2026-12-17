@@ -1,6 +1,6 @@
 # Margin plan
 
-Status as of 2026-12-17. Phases ship in order; each leaves the app runnable.
+Status as of 2026-12-18. Phases ship in order; each leaves the app runnable.
 
 | phase | scope | status |
 |---|---|---|
@@ -9,10 +9,10 @@ Status as of 2026-12-17. Phases ship in order; each leaves the app runnable.
 | P2 viewer | code (highlight + line numbers), markdown (rendered/source), image, video, audio, PDF, CSV/TSV table, JSON, hex for binary | built |
 | P3 recent edits | live list from the fs watcher; sort by name, folder, type, size, modified; windows 15 min to all time; path filter; git-changes filter | built |
 | self-update | LaunchAgent follows local `main`, builds, runs `task check`, swaps the app, restarts, restores state; rollback | built, agent not loaded |
-| P4 diffs | inline and side-by-side against HEAD, against last viewed, against a snapshot; reviewed marks; next/previous change | not started |
-| P5 global search | fuzzy filenames plus ripgrep contents, snippets, filters, jump to match | not started |
-| P6 extras | multi-root, tabs and pinned files, back/forward, quick look on space, per-file edit timeline, review notes pad, light theme, a Claude hook that feeds touched files into the recent pane | not started |
-| P7 releases | push to GitHub; a tag builds a universal (Apple silicon + Intel) `.dmg`/`.app` in GitHub Actions and attaches it to a Release; in-app updates for everyone else via the Tauri updater plugin (signed `latest.json` on the Release); a Homebrew cask in a tap for `brew install --cask`; Developer ID signing and notarization so Gatekeeper does not warn | not started |
+| P4 git and diffs | compare bar with labelled base/compare pickers, since-fork or exact mode, plain-English summary, changed-files list, inline and side-by-side diffs, mark reviewed, branches pane, fetch and auto-sync | built |
+| P5 global search | fuzzy file names and file contents, regex and case options, jump to the matching line | built |
+| P6 extras | pinned files, back/forward, quick look, light theme, shortcuts list, notes (create folders and .md/.txt notes, edit with autosave), Claude MCP bridge | built; multi-root, per-file edit timeline and a review notes pad are not started |
+| P7 releases | GitHub Actions builds a universal .dmg on a version tag into a draft Release | built; in-app updates from Releases, a Homebrew cask and Developer ID signing are not started |
 
 ## Open decisions
 

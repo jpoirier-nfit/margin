@@ -10,15 +10,20 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | path | what |
 |---|---|
 | `src/App.tsx` | toolbar, root picker, dockview pane layout (saved to localStorage) |
-| `src/panes/` | `TreePane`, `ViewerPane`, `RecentPane`; each is one dockview panel |
+| `src/panes/` | one dockview panel each: `TreePane`, `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SearchPane`; `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
+| `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
+| `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
 | `src/lib/store.ts` | the one app store (root, selection, git map, fs-change tick), persisted to localStorage |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |
 | `src/UpdateBar.tsx` | shows self-update progress; hidden in dev mode |
 | `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
 | `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only) |
+| `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
+| `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
 | `src-tauri/src/notes_ops.rs` | the only writes: create folder, create note, save note |
 | `src-tauri/src/lib.rs` | Tauri commands, the fs watcher, updater status commands |
 | `scripts/` | self-update pipeline (see below) |
@@ -35,7 +40,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - Panes read shared state through `useApp()`; they do not talk to each other directly.
 - `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
-- Persisted store keys live in `PERSISTED` in `store.ts`. Renaming or reshaping one needs a new
+- Persisted state: `PERSISTED` in `store.ts` (includes `pinsByRoot` and `history`), plus `margin.git.v1` (compare selections, reviewed commits, auto-sync) and `margin.theme.v1`. Renaming or reshaping one needs a new
   storage key version, or old saved state breaks the app on launch.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
 
@@ -54,6 +59,20 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - State files live in `~/Library/Application Support/Margin/`; the build cache is
   `~/Library/Caches/margin-build/`.
 
+## Claude bridge
+
+`bridge.rs` serves MCP over HTTP on 127.0.0.1 (port 47821, falling back to an OS-assigned port). Every request needs
+the bearer token in `~/Library/Application Support/Margin/bridge.json` (mode 0600); Host and Origin must be local.
+Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `margin_focus_file`,
+`margin_list_notes`. File reads stay inside the root and refuse `.git/`. The frontend reports its state with
+`bridge_report_state` and reacts to the `bridge-open` event.
+
+## Screenshots
+
+`task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create bash scripts/screenshot.sh <out.png>` renders
+other states. Sample data is fictional by design; never put real paths or file names in it.
+
 ## Gotchas
 
 - `tauri dev` and the installed app have different WebView storage, so dev layout and root do
@@ -61,5 +80,4 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - The asset protocol serves images, video, audio and PDF straight from disk
   (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths.
 - The watcher ignores `.git`, `node_modules` and `target` paths.
-- Screen capture is not available to Claude in this environment, so verify UI by tests and by
-  asking the owner to look; do not claim a visual result you have not seen.
+- Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.
