@@ -33,6 +33,23 @@ export function extOf(path: string): string {
   return dot > 0 ? base.slice(dot + 1).toLowerCase() : base.toLowerCase()
 }
 
+/**
+ * True when a `read_hex` dump starts with the PDF signature `%PDF-`. The asset protocol picks a
+ * MIME type from the bytes, so a `.pdf` holding HTML would load in the PDF frame as a web page.
+ */
+export const isPdfDump = (hexDump: string) => hexDump.startsWith('00000000  25 50 44 46 2d')
+
+/** Notes are the only files Margin edits. The backend enforces the same list. */
+export function isNote(path: string): boolean {
+  return ['md', 'markdown', 'txt'].includes(typeLabel(path.split('/').pop() ?? ''))
+}
+
+/** The text after the last dot, or empty when the name has no extension (dotfiles included). */
+export function typeLabel(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
 /** `other` means: sniff the bytes and fall back to text, hex or a metadata card. */
 export function kindOf(path: string): FileKind {
   return BY_EXT[extOf(path).replace(/^\./, '')] ?? 'other'
@@ -89,3 +106,8 @@ export function timeAgo(mtimeSecs: number, nowMs = Date.now()): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
   return `${Math.floor(s / 86400)}d ago`
 }
+
+/** Highlighted markup is several times the size of the text, so large files are shown as plain text. */
+export const HIGHLIGHT_MAX_CHARS = 256 * 1024
+
+export const canHighlight = (chars: number): boolean => chars <= HIGHLIGHT_MAX_CHARS

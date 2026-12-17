@@ -1,0 +1,49 @@
+import { useEffect, useState } from 'react'
+import { bridgeConnectCommand, bridgeStatus, copyText } from './lib/bridge'
+import { bridgeMovedNotice, type BridgeStatus } from './lib/bridgeNotice'
+
+/** A warning that stays until dismissed when the bridge had to move port and replace its token. */
+export function BridgeMovedBanner() {
+  const [status, setStatus] = useState<BridgeStatus | null>(null)
+  const [dismissed, setDismissed] = useState(0)
+
+  useEffect(() => {
+    bridgeStatus().then(setStatus, () => setStatus(null))
+  }, [])
+
+  const text = bridgeMovedNotice(status, dismissed)
+  if (!text || !status) return null
+  return (
+    <div className="error notice">
+      <span>{text}</span>
+      <button onClick={() => setDismissed(status.moves)}>Dismiss</button>
+    </div>
+  )
+}
+
+/** Copies the `claude mcp add` command to the clipboard. The token is never rendered. */
+export function ConnectClaude() {
+  const [note, setNote] = useState<string | null>(null)
+
+  const connect = async () => {
+    try {
+      await copyText(await bridgeConnectCommand())
+      setNote('Copied. Paste it in a terminal.')
+    } catch {
+      setNote('Claude bridge is not running.')
+    }
+    setTimeout(() => setNote(null), 6000)
+  }
+
+  return (
+    <>
+      <button
+        onClick={() => void connect()}
+        title="After you paste the copied command in a terminal, Claude Code can see what you have open here, read any text file in the open folder (including files such as .env), and open a file for you. It cannot change anything."
+      >
+        Connect Claude
+      </button>
+      {note && <span className="dim">{note}</span>}
+    </>
+  )
+}

@@ -7,6 +7,7 @@ const SEEN_KEY = 'margin.seenUpdateTime'
 export function UpdateBar() {
   const [status, setStatus] = useState<UpdateStatus | null>(null)
   const [dismissedFailure, setDismissedFailure] = useState<number | null>(null)
+  const [checkError, setCheckError] = useState<string | null>(null)
 
   useEffect(() => {
     if (import.meta.env.DEV) return
@@ -36,9 +37,13 @@ export function UpdateBar() {
   return (
     <>
       {label && <span className="update-note">{label}</span>}
-      <button onClick={() => api.checkForUpdate()} title="Build and install main if it changed">
+      <button
+        onClick={() => api.checkForUpdate().then(() => setCheckError(null), (e) => setCheckError(String(e)))}
+        title={checkError ?? 'Build and install main if it changed'}
+      >
         Check for update
       </button>
+      {checkError && <span className="dim">{checkError}</span>}
     </>
   )
 }

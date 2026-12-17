@@ -1,5 +1,27 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
+import { BATCH_CAP, repoCache } from './gitCache'
+import { current, emptyHistory, step, visitPlace, type History, type Place } from './history'
+import { loadApp, readJson } from './persisted'
+import { pinsFor, withPin, withoutPin, type PinsByRoot } from './pins'
+import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
+import type { SearchMode } from './search'
+import {
+  anchorFor, forgetRepoBoundaries, isWatched, isWithin, lookupRepo, movesRepoBoundary, repoScans,
+  type RepoScanResult,
+} from './repoSelect'
+import { singleFlight } from './singleFlight'
+import { flushNotes, remapDrafts, unsavedNotes } from './noteSaver'
+import { remapPath } from './treeSelection'
+import { confirmUnsaved } from './unsavedPrompt'
+import {
+  blankView, foldersBetween, switchPane, viewOfPane, withFolders, withoutPane, type PaneView, type PaneViews,
+} from './treePanes'
+import { nextTreePaneId, TREE_PANE } from './panes'
+import {
+  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, isUnder, moveTab, openTab, promoteTab, restoreTabs, toSaved,
+  type SavedTabs, type Tabs,
+} from './tabs'
 
 export interface AppState {
   root: string | null
@@ -7,7 +29,13 @@ export interface AppState {
   selected: string | null
   respectIgnore: boolean
   expanded: string[]
-  /** absolute path -> git status, for the current root's repo */
+  /** The repository git panes read: the one holding the selection, else the one holding the root. */
+  repo: string | null
+  /** The path `repo` was looked up for. null until the lookup finishes; `repo` null after that means no repository. */
+  repoAnchor: string | null
+  /** Repositories below the root, listed while the anchor is outside any repository. */
+  scan: RepoScanResult | null
+  /** absolute path -> git status, for `repo` */
   git: Record<string, string>
   /** directories that contain at least one changed file */
   dirtyDirs: Set<string>
@@ -15,18 +43,51 @@ export interface AppState {
   tick: number
   changed: string[]
   error: string | null
+  /** Open files of the current root; `tabs.active` is `selected`. */
+  tabs: Tabs
+  /** Open tabs of every root, persisted. */
+  tabsByRoot: Record<string, SavedTabs>
+  /** Notes whose edits are not saved to disk yet. */
+  dirtyNotes: string[]
+  /** A short message about tabs (the cap was reached); not persisted. */
+  tabNotice: string | null
+  /** The note open in the editor, if any. */
+  editPath: string | null
+  /** A folder where the tree is asking for the name of a new note, folder or (any type) file. */
+  creating: { parent: string; kind: 'note' | 'folder' | 'file' } | null
+  /** Pinned files of the current root. */
+  pinned: string[]
+  /** Pinned files of every root, persisted. */
+  pinsByRoot: PinsByRoot
+  /** Selection and expanded folders of every root, persisted. */
+  viewsByRoot: ViewsByRoot
+  /** Visited roots, folders and files of the active files pane, for back/forward; per session. */
+  history: History<Place>
+  /** The row last clicked in the active files pane. */
+  cursor: string | null
+  /** The files pane whose root, recents, expanded folders and history sit at the top level of this state. */
+  activePane: string
+  /** The other files panes' own views, by pane id. */
+  panes: PaneViews
+  /** A line the viewer should scroll to and flash once; set by search, not persisted. */
+  jumpTo: { path: string; line: number } | null
+  /** A request to focus the toolbar search box, optionally switching mode or filling the query; not persisted. */
+  searchIntent: { mode?: SearchMode; query?: string; nonce: number } | null
 }
 
 const KEY = 'margin.state.v1'
-const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded'] as const
+const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded', 'pinsByRoot', 'viewsByRoot', 'tabsByRoot', 'cursor', 'activePane', 'panes'] as const
 
 function load(): Partial<AppState> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}')
+    return loadApp(readJson(localStorage.getItem(KEY)))
   } catch {
     return {}
   }
 }
+
+const initial = load()
+const noProtection = { pinned: [], dirty: [] }
 
 let state: AppState = {
   root: null,
@@ -34,20 +95,81 @@ let state: AppState = {
   selected: null,
   respectIgnore: true,
   expanded: [],
+  repo: null,
+  repoAnchor: null,
+  scan: null,
   git: {},
   dirtyDirs: new Set(),
   tick: 0,
   changed: [],
   error: null,
-  ...load(),
+  editPath: null,
+  creating: null,
+  pinned: [],
+  pinsByRoot: {},
+  viewsByRoot: {},
+  tabs: emptyTabs,
+  tabsByRoot: {},
+  dirtyNotes: [],
+  tabNotice: null,
+  history: emptyHistory,
+  cursor: null,
+  activePane: TREE_PANE,
+  panes: {},
+  jumpTo: null,
+  searchIntent: null,
+  ...initial,
 }
+state.pinned = pinsFor(state.pinsByRoot, state.root)
+state.tabs = restoreTabs(state.tabsByRoot[state.root ?? ''], state.root)
+if (state.tabs.active) state.selected = state.tabs.active
+else if (state.selected) state.tabs = openTab(state.tabs, state.selected, false, noProtection).tabs
 
 const listeners = new Set<() => void>()
 
+/** Tabs the cap never closes: pinned ones, notes with unsaved edits and the note open in the editor. */
+const protectionOf = (s: Pick<AppState, 'dirtyNotes' | 'editPath'>, pinned: string[]) => ({
+  pinned,
+  dirty: s.editPath ? [...s.dirtyNotes, s.editPath] : s.dirtyNotes,
+})
+const protection = () => protectionOf(state, state.pinned)
+/**
+ * Keeps `selected` and the active tab in step. A change of root brings in that root's tabs; a change
+ * of `selected` alone (history, a pane switch) shows that file in a tab, as a preview when it has none.
+ */
+function withTabs(before: AppState, patch: Partial<AppState>): Partial<AppState> {
+  if (patch.tabs !== undefined) return patch
+  const rootChanged = patch.root !== undefined && patch.root !== before.root
+  if (!rootChanged && (patch.selected === undefined || patch.selected === before.selected)) return patch
+  const root = rootChanged ? (patch.root ?? null) : before.root
+  let tabs = rootChanged ? restoreTabs(before.tabsByRoot[root ?? ''], root) : before.tabs
+  let selected = patch.selected === undefined ? before.selected : patch.selected
+  if (rootChanged && tabs.active) selected = tabs.active
+  if (selected !== null && tabs.active !== selected) {
+    tabs = root && isUnder(root, selected)
+      ? openTab(tabs, selected, false, protectionOf(before, pinsFor(before.pinsByRoot, root))).tabs
+      : { ...tabs, active: null }
+  } else if (selected === null && tabs.active !== null) tabs = { ...tabs, active: null }
+  return { ...patch, tabs, selected }
+}
+
 function set(patch: Partial<AppState>) {
+  if (patch.root !== undefined && patch.root !== state.root) {
+    patch = { pinned: pinsFor(state.pinsByRoot, patch.root), ...patch }
+  }
+  patch = withTabs(state, patch)
   state = { ...state, ...patch }
+  if (patch.tabs && state.root) {
+    const { [state.root]: _old, ...others } = state.tabsByRoot
+    state.tabsByRoot = patch.tabs.tabs.length ? { ...others, [state.root]: toSaved(patch.tabs) } : others
+  }
+  if (patch.root !== undefined || patch.selected !== undefined) queueMicrotask(() => void updateRepo())
   const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
-  localStorage.setItem(KEY, JSON.stringify(persisted))
+  try {
+    localStorage.setItem(KEY, JSON.stringify(persisted))
+  } catch {
+    // Storage full or unavailable: the app keeps working on the state in memory.
+  }
   listeners.forEach((l) => l())
 }
 
@@ -63,6 +185,13 @@ export function useApp(): AppState {
 
 export const getApp = () => state
 
+export function subscribe(l: () => void) {
+  listeners.add(l)
+  return () => {
+    listeners.delete(l)
+  }
+}
+
 function dirsOf(paths: string[]): Set<string> {
   const dirs = new Set<string>()
   for (const p of paths) {
@@ -71,46 +200,336 @@ function dirsOf(paths: string[]): Set<string> {
   return dirs
 }
 
-export async function refreshGit() {
-  if (!state.root) return
-  const git = await api.gitStatus(state.root)
+/** Clears the git state of the previous root; `updateRepo` looks the new one up. */
+const noRepo = (): Partial<AppState> => ({ repo: null, repoAnchor: null, scan: null, git: {}, dirtyDirs: new Set() })
+
+/** One `git status` at a time: a burst of fs batches costs one run in flight and one follow-up. */
+export const refreshGit = singleFlight(async () => {
+  const repo = state.repo
+  if (!repo) return
+  repoCache.beginStatus(repo)
+  const git = await api.gitStatus(repo)
+  repoCache.putStatus(repo, git)
+  if (state.repo !== repo) return
   set({ git, dirtyDirs: dirsOf(Object.keys(git)) })
+})
+
+let scanSeq = 0
+let scanningRoot: string | null = null
+
+/** Lists the repositories under the root for the "not a git repo" view. */
+async function listRepos(root: string) {
+  const known = repoScans.get(root)
+  if (known) return state.scan === known ? undefined : set({ scan: known })
+  if (scanningRoot === root) return
+  const seq = ++scanSeq
+  scanningRoot = root
+  try {
+    const found = await api.gitReposUnder(root)
+    if (seq !== scanSeq || state.root !== root || state.repo !== null) return
+    const scan = { ...found, root }
+    repoScans.set(root, scan)
+    set({ scan })
+  } catch {
+    // cancelled by a newer lookup, or the folder is unreadable: the list stays empty
+  } finally {
+    if (seq === scanSeq) scanningRoot = null
+  }
 }
 
-export async function setRoot(path: string) {
+/** Stops a running listing: a repository was found, or the root changed. */
+function stopListing() {
+  scanSeq++
+  if (scanningRoot) void api.gitCancelRepoScan()
+  scanningRoot = null
+  if (state.scan) set({ scan: null })
+}
+
+let repoSeq = 0
+
+/** Points `repo` at the repository holding the selection (or the root), keeping the old one until the lookup lands. */
+export async function updateRepo(force = false) {
+  const anchor = anchorFor(state.root, state.selected)
+  if (!force && anchor === state.repoAnchor) return
+  const seq = ++repoSeq
+  if (!anchor) {
+    stopListing()
+    return set({ repo: null, repoAnchor: null, git: {}, dirtyDirs: new Set() })
+  }
+  const repo = await lookupRepo(anchor, api.gitRepoRoot)
+  if (seq !== repoSeq) return
+  if (repo === null) {
+    if (state.root) void listRepos(state.root)
+    return set({ repo: null, repoAnchor: anchor, git: {}, dirtyDirs: new Set() })
+  }
+  stopListing()
+  if (repo === state.repo) return set({ repoAnchor: anchor })
+  const cached = repoCache.get(repo)
+  const status = cached?.status
+  set({ repo, repoAnchor: anchor, git: status ?? {}, dirtyDirs: status ? dirsOf(Object.keys(status)) : new Set() })
+  if (!status || cached.statusDirty || !isWatched(repo, state.root)) await refreshGit()
+}
+
+
+/** Points the filesystem watcher and git status at the current root. */
+async function followRoot() {
+  if (!state.root) return
   try {
-    const root = await api.canonicalize(path.trim())
-    await api.listDir(root, true) // fails if not a directory
-    const recents = [root, ...state.recents.filter((r) => r !== root)].slice(0, 12)
-    set({ root, recents, selected: null, expanded: [], error: null, git: {}, dirtyDirs: new Set() })
-    await api.watchRoot(root)
-    await refreshGit()
+    await api.watchRoot(state.root)
+    await updateRepo()
   } catch (e) {
     set({ error: String(e) })
   }
 }
+
+/** Sets the active pane's root. `record` false is for history navigation, which must not add entries. */
+export async function setRoot(path: string, record = true) {
+  try {
+    const root = await api.canonicalize(path.trim())
+    await api.listDir(root, true) // fails if not a directory
+    const recents = withRecentRoot(state.recents, root)
+    const viewsByRoot = state.root
+      ? { ...state.viewsByRoot, [state.root]: { selected: state.selected, expanded: state.expanded } }
+      : state.viewsByRoot
+    const view = viewFor(viewsByRoot, root)
+    const history = record ? visitPlace(state.history, { root, path: null }) : state.history
+    forgetRepoBoundaries()
+    set({ root, recents, viewsByRoot, ...view, history, error: null, ...noRepo() })
+    await api.watchRoot(root)
+    await pruneMissingTabs()
+  } catch (e) {
+    set({ error: String(e) })
+  }
+}
+
+export const forgetRecentRoot = (root: string) => set({ recents: withoutRecentRoot(state.recents, root) })
 
 /** Reattaches the watcher and git status for the root restored from storage. */
 export async function resumeRoot() {
   if (!state.root) return
   try {
     await api.watchRoot(state.root)
-    await refreshGit()
+    await updateRepo()
+    await pruneMissingTabs()
   } catch (e) {
     set({ error: String(e), root: null })
   }
 }
 
-export const select = (selected: string | null) => set({ selected })
+/**
+ * Shows a file in the viewer and records the visit. A single click opens it in the preview tab; `permanent`
+ * (double click, bridge, pin) keeps it open. A file that already has a tab only activates it.
+ */
+export function openFile(path: string, permanent = false, source?: 'claude') {
+  if (!state.root) return set({ selected: path })
+  const { tabs, refused, closedClaudeTab } = openTab(state.tabs, path, permanent, protection(), source)
+  if (refused) return set({ tabNotice: 'Too many open tabs: close one to open another.' })
+  const tabNotice = closedClaudeTab
+    ? `Closed the tab Claude opened longest ago ("${closedClaudeTab.slice(closedClaudeTab.lastIndexOf('/') + 1)}") to make room; nothing was lost.`
+    : null
+  set({ tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
+}
+
+export const select = (selected: string | null) => (selected ? openFile(selected) : set({ selected }))
+
+/** Makes an open tab permanent. */
+export const keepTab = (path: string) => {
+  const tabs = promoteTab(state.tabs, path)
+  if (tabs !== state.tabs) set({ tabs })
+}
+
+/** Applies a tab-list change and shows the tab that ends up active. A note being edited in a closed tab stops being edited. */
+function setTabs(tabs: Tabs) {
+  if (tabs === state.tabs) return
+  const closed = new Set(state.tabs.tabs.map((t) => t.path).filter((p) => !tabs.tabs.some((t) => t.path === p)))
+  set({ tabs, selected: tabs.active, ...(state.editPath && closed.has(state.editPath) && { editPath: null }) })
+}
+/** Closes a tab. A note with unsaved edits is saved first; when that is refused, the owner is asked. */
+export async function closeFileTab(path: string) {
+  if (unsavedNotes().includes(path)) {
+    const left = await flushNotes([path])
+    const name = path.slice(path.lastIndexOf('/') + 1)
+    const message = `"${name}" could not be saved. Close it anyway? Its text is kept until Margin quits and comes back when you open the note again.`
+    if (left.length && !(await confirmUnsaved(message))) return
+  }
+  setTabs(closeTab(state.tabs, path))
+}
+export const closeOtherTabs = (path: string) => setTabs(closeOthers(state.tabs, path, protection()))
+export const closeAllTabs = () => setTabs(closeAll(state.tabs, protection()))
+export const reorderTab = (from: string, to: string) => set({ tabs: moveTab(state.tabs, from, to) })
+
+/** Drops tabs whose file is gone, without a message. Called once the root is attached. */
+export async function pruneMissingTabs() {
+  const root = state.root
+  const paths = state.tabs.tabs.map((t) => t.path)
+  const missing = new Set(
+    (await Promise.all(paths.map((p) => api.stat(p).then(() => null, () => p)))).filter((p): p is string => p !== null),
+  )
+  if (state.root === root && missing.size) setTabs(dropTabs(state.tabs, missing))
+}
+
+/** The note editor reports unsaved edits here: the tab shows a dot and stays open, and editing keeps the tab. */
+export function setNoteDirty(path: string, dirty: boolean) {
+  if (state.dirtyNotes.includes(path) === dirty) return
+  set({ dirtyNotes: dirty ? [...state.dirtyNotes, path] : state.dirtyNotes.filter((p) => p !== path) })
+  if (dirty) keepTab(path)
+}
+
+function setPins(pinned: string[]) {
+  if (!state.root) return
+  set({ pinned, pinsByRoot: { ...state.pinsByRoot, [state.root]: pinned } })
+}
+export const pin = (path: string) => {
+  setPins(withPin(state.pinned, path))
+  keepTab(path)
+}
+export const unpin = (path: string) => setPins(withoutPin(state.pinned, path))
+export const togglePin = (path: string) => (state.pinned.includes(path) ? unpin(path) : pin(path))
+
+/** Moves through visited roots, folders and files without recording a new visit. */
+export async function navigateHistory(dir: -1 | 1) {
+  const history = step(state.history, dir)
+  const place = current(history)
+  if (history === state.history || !place) return
+  set({ history })
+  if (place.root !== state.root) await setRoot(place.root, false)
+  if (state.root !== place.root || !place.path) return
+  const expanded = withFolders(state.expanded, foldersBetween(place.root, place.path))
+  if (place.dir) set({ cursor: place.path, expanded: withFolders(expanded, [place.path]) })
+  else set({ selected: place.path, cursor: place.path, expanded })
+}
 export const setRespectIgnore = (respectIgnore: boolean) => set({ respectIgnore })
 export const dismissError = () => set({ error: null })
 
-export function toggleExpanded(path: string) {
+export function setEditPath(editPath: string | null) {
+  set({ editPath })
+  if (editPath) keepTab(editPath)
+}
+export const setCreating = (creating: AppState['creating']) => set({ creating })
+export const setJumpTo = (jumpTo: AppState['jumpTo']) => set({ jumpTo })
+
+export const clearSearchIntent = () => set({ searchIntent: null })
+export const requestSearch = (intent: { mode?: SearchMode; query?: string } = {}) =>
+  set({ searchIntent: { ...intent, nonce: (state.searchIntent?.nonce ?? 0) + 1 } })
+
+export function expand(path: string) {
+  if (!state.expanded.includes(path)) set({ expanded: [...state.expanded, path] })
+}
+
+/** A click on a folder row: opens or closes it and records the visit. */
+export function openDir(path: string) {
   const open = state.expanded.includes(path)
-  set({ expanded: open ? state.expanded.filter((p) => p !== path) : [...state.expanded, path] })
+  set({
+    cursor: path,
+    expanded: open ? state.expanded.filter((p) => p !== path) : [...state.expanded, path],
+    history: state.root ? visitPlace(state.history, { root: state.root, path, dir: true }) : state.history,
+  })
+}
+
+const liveView = (): PaneView => ({
+  root: state.root, recents: state.recents, cursor: state.cursor, expanded: state.expanded, history: state.history,
+})
+
+/** The view files pane `id` shows. */
+export const paneView = (app: AppState, id: string): PaneView =>
+  viewOfPane(
+    { root: app.root, recents: app.recents, cursor: app.cursor, expanded: app.expanded, history: app.history },
+    app.activePane, app.panes, id, app.recents,
+  )
+
+/** Makes `id` the active files pane: its root becomes the app's root. */
+export function activatePane(id: string) {
+  if (id === state.activePane) return
+  const before = state.root
+  const { panes, view } = switchPane(liveView(), state.activePane, state.panes, id, blankView(state.recents, state.root))
+  set({ panes, activePane: id, ...view, ...(view.root !== before && noRepo()) })
+  if (state.root !== before) void followRoot()
+}
+
+/** Creates a files pane showing `root` (default: the active pane's root), makes it active and returns its id. */
+export function addTreePane(root: string | null = state.root): string {
+  const id = nextTreePaneId([state.activePane, ...Object.keys(state.panes)])
+  const recents = root ? withRecentRoot(state.recents, root) : state.recents
+  const fresh = { ...blankView(recents, root), history: root ? visitPlace(emptyHistory, { root, path: null }) : emptyHistory }
+  const { panes, view } = switchPane(liveView(), state.activePane, state.panes, id, fresh)
+  set({ panes, activePane: id, ...view, ...noRepo() })
+  void followRoot()
+  return id
+}
+
+/** Forgets a closed files pane's view; when it was the active one the first pane takes over, with its
+ *  stored view or, when it has none, a blank one. */
+export function removeTreePane(id: string) {
+  if (id !== state.activePane) {
+    if (id in state.panes) set({ panes: withoutPane(state.panes, id) })
+    return
+  }
+  if (id === TREE_PANE) return
+  const view = state.panes[TREE_PANE] ?? blankView(state.recents)
+  set({ panes: withoutPane(withoutPane(state.panes, TREE_PANE), id), activePane: TREE_PANE, ...view, ...noRepo() })
+  void followRoot()
+}
+
+/** Drops stored views of files panes that are not in the dock; an active pane that is gone hands over to the first one. */
+export function pruneTreePanes(open: readonly string[]) {
+  const stale = Object.keys(state.panes).filter((id) => !open.includes(id) && id !== TREE_PANE)
+  if (stale.length) set({ panes: stale.reduce(withoutPane, state.panes) })
+  if (state.activePane !== TREE_PANE && !open.includes(state.activePane)) removeTreePane(state.activePane)
+}
+
+/** Shows a folder from a list (the repositories under the root): opens the folders down to it and makes it the
+ *  selection the git panes read, without opening a tab for it. */
+export function showFolder(path: string) {
+  const root = state.root
+  if (!root || !isUnder(root, path)) return
+  set({
+    expanded: withFolders(state.expanded, [...foldersBetween(root, path), path]),
+    cursor: path,
+    selected: path,
+    tabs: { ...state.tabs, active: null },
+  })
+}
+
+/** Points the selection, tabs, pins, open folders and the note being edited at where a move or rename
+ *  put them (`pairs` of from and to); a path inside a moved folder moves with it. */
+export function followMoves(pairs: [string, string][]) {
+  if (pairs.length === 0) return
+  const at = (p: string) => remapPath(p, pairs)
+  const opt = (p: string | null) => (p === null ? null : at(p))
+  const unique = (paths: string[]) => [...new Set(paths)]
+  // A replace can move a file onto the path of another open tab: one tab per path remains.
+  const moved = state.tabs.tabs.map((t) => ({ ...t, path: at(t.path) }))
+  const tabs = {
+    ...state.tabs,
+    tabs: moved.filter((t, i) => moved.findIndex((x) => x.path === t.path) === i),
+    active: opt(state.tabs.active),
+    recent: unique(state.tabs.recent.map(at).reverse()).reverse(),
+  }
+  const pinned = unique(state.pinned.map(at))
+  remapDrafts(at)
+  set({
+    tabs,
+    selected: tabs.active ?? opt(state.selected),
+    cursor: opt(state.cursor),
+    expanded: state.expanded.map(at),
+    editPath: opt(state.editPath),
+    dirtyNotes: unique(state.dirtyNotes.map(at)),
+    pinned,
+    pinsByRoot: state.root ? { ...state.pinsByRoot, [state.root]: pinned } : state.pinsByRoot,
+  })
 }
 
 export function onFsChanged(paths: string[]) {
+  repoCache.noteChanges(paths)
   set({ tick: state.tick + 1, changed: paths })
-  void refreshGit()
+  if (movesRepoBoundary(paths)) {
+    forgetRepoBoundaries()
+    void updateRepo(true)
+  }
+  if (touchesRepo(state.repo, paths)) void refreshGit()
+}
+
+/** Whether a batch of changes can affect `repo`. A batch cut at the watcher's cap may hide some, so it counts. */
+export function touchesRepo(repo: string | null, paths: string[]): boolean {
+  return !!repo && (paths.length >= BATCH_CAP || paths.some((p) => isWithin(repo, p)))
 }

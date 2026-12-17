@@ -1,7 +1,9 @@
 # Margin
 
-A read-only review app for macOS: look at files and at what AI workflows changed. It never edits
-the trees it shows. Tauri 2 (Rust backend) + React/TypeScript frontend. Solo project.
+A read-only review app for macOS: look at files and at what AI workflows changed. It never changes code or other
+files in the trees it shows; it writes only the notes the owner edits, the file-tree operations the owner
+runs (move, copy, rename, new folder or file, move to Trash), and a fetch the owner asks for updates
+remote-tracking refs under `.git`. Tauri 2 (Rust backend) + React/TypeScript frontend. Solo project.
 
 The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature.
 
@@ -9,25 +11,89 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 
 | path | what |
 |---|---|
-| `src/App.tsx` | toolbar, root picker, dockview pane layout (saved to localStorage) |
-| `src/panes/` | `TreePane`, `ViewerPane`, `RecentPane`; each is one dockview panel |
-| `src/lib/store.ts` | the one app store (root, selection, git map, fs-change tick), persisted to localStorage |
+| `src/main.tsx` | entry; an `ErrorBoundary` shows a render crash with Reload and a reset of saved `margin.*` state |
+| `src/App.tsx` | toolbar (root picker, search, View menu, Settings, Connect Claude), dockview pane layout (saved to localStorage) |
+| `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
+| `src/panes/` | one dockview panel each: `TreePane` (the files tree, with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
+| `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
+| `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
+| `src/lib/syncFailure.ts`, `panes/SyncFailureView.tsx` | a failed fetch as the UI shows it: kinds, backoff per kind, the calm message with Copy buttons |
+| `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
+| `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`), its pure list logic and cap of 20, Cmd-W |
+| `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
+| `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; the other stores are `gitStore.ts`, `theme.ts`, `hiddenStore.ts`, `settingsStore.ts`, `gitAuth.ts` and `fileOpsStore.ts` (in memory only) |
+| `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
+| `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
+| `src/lib/persisted.ts` | validates everything read back from localStorage (unit tested) |
+| `src/lib/fileOps.ts` | file operation records and actions (a `batch` is one undoable action made of several calls), the session undo/redo stack (each entry keeps its root), cut/copy clipboard, multi-select helpers (unit tested, no I/O) |
+| `src/lib/fileOpsStore.ts` | runs tree operations: the one session `UndoStack` (cap 100, in memory, gone on quit), clipboard, each files pane's selection, inline rename, the conflict question, the toast; after an operation it refreshes the tree, points tabs and pins at moved paths (`followMoves` in `store.ts`) and selects the results (unit tested end to end against a fake `invoke`) |
+| `src/lib/treeSelection.ts`, `treeMenu.ts`, `conflicts.ts`, `opText.ts`, `names.ts` | pure tree logic: click/Cmd/Shift/Cmd-A selection, drop target and refusals, the context menu items with disabled reasons, key routing, the Replace/Keep both/Skip flow with apply to all, toast and Undo label text, the backend's name rules (unit tested) |
+| `src/FileOpsUI.tsx`, `src/SettingsMenu.tsx` | the Undo toast, the conflict dialog, Cmd-Z handling and the Edit menu swap; the toolbar Settings popup |
+| `src/lib/settings.ts`, `settingsStore.ts` | program settings (`fileOps` switches), validated on load (unit tested), and the live store the tree reads |
+| `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
+| `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview; links open in the browser |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |
 | `src/UpdateBar.tsx` | shows self-update progress; hidden in dev mode |
-| `src-tauri/src/fs_ops.rs` | all filesystem and git queries (unit tested, read-only) |
+| `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
+| `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs; a fetch is refused when the repository's own config names a program `-c` cannot blank (`remote.<n>.uploadpack`, `remote.<n>.vcs`, an unknown `*.command`-style key) |
+| `src-tauri/src/hidden.rs`, `src/lib/hidden.ts`, `hiddenStore.ts`, `src/HiddenMenu.tsx` | the hide-system-files matcher shared by recents, changes, search and the bridge's lists (display only; in git lists it holds back untracked files only, never a tracked change), its settings model and View-menu popup |
+| `src-tauri/src/fetch_error.rs` | classifies a failed fetch (auth, offline, remote gone, timeout, other), redacts URL credentials |
+| `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
+| `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
+| `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
+| `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
+| `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/lib.rs` | Tauri commands, the fs watcher, updater status commands |
-| `scripts/` | self-update pipeline (see below) |
+| `scripts/` | self-update pipeline (see below) and `screenshot.sh` |
+| `.github/workflows/release.yml` | builds the universal .dmg into a draft Release for a version tag on `main` |
+| `docs/` | `PLAN.md` and the README screenshots (`screenshot*.png`) |
 
 ## Rules
 
-- **Read-only.** No code path writes into a reviewed tree. Do not add an editor.
-- A new filesystem or git query goes in `fs_ops.rs` with a test, then a thin command in `lib.rs`,
+- **Reviewing is read-only.** Two modules write into a reviewed tree, plus `git_ops::fetch` (remote-tracking
+  refs, when the owner fetches or turns on auto-sync, which is off by default). `bridge.rs` writes
+  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only.
+  - `src-tauri/src/notes_ops.rs` edits text: create a folder, create a note, save a note. Notes are `.md`,
+    `.markdown` and `.txt` only; saves are atomic, never overwrite on create, refuse a file that changed on
+    disk, and stay inside the root (symlinks included). Editing the contents of any other file type stays off.
+  - `src-tauri/src/file_ops.rs` runs file-tree operations the owner starts: move, copy, duplicate, rename,
+    new folder, new file (a note, any other extension refused, unless "any file type" is on in Settings),
+    move to Trash and put back. It never deletes permanently (a replaced item goes to the Trash), renames
+    with `renamex_np(RENAME_EXCL)` so an item that appears at the destination is never replaced, stays
+    inside the root without following a symlink item, refuses the root, home, `/` and `.git` in any case,
+    runs only in a root the frontend registered (`register_root`, `OpenRoots`) and never with home, a folder above it,
+    `/` or a system folder as the root (the same check covers `notes_ops` writes), copies regular files, folders and
+    symlinks only (a pipe, socket or device is refused), and puts earlier items back when a multi-item operation fails. Each command takes the UI's `fileOps` settings and refuses when a
+    switch is off. Undo (`move_exact`, `restore`, `trash_for_undo`) needs only the master switch.
+  - In the tree, a switch that is off disables its menu items with the reason and drops its key and drag; the master switch off
+    leaves the read-only tree (notes, Reveal in Finder, Copy path, panes). With the master switch on, New note and New folder go
+    through `file_ops` (undoable), and New folder is disabled with its reason when its switch is off; with the master switch off
+    both use `notes_ops`. New note always makes a note; only New file (any file type on) takes another name.
+  - Before an operation moves, renames or trashes a note open in the editor, `fileOpsStore` saves it (`flushNotes` in
+    `noteSaver.ts`) and refuses when the save is refused. Undo and redo run as one batch: a failure puts back what ran and
+    keeps the entry. Undo of a create or copy refuses once the item's time or size changed after it was made.
+  Margin is not a code editor: do not add syntax-highlighted editing or a third write path without the owner
+  asking.
+- A new filesystem query goes in `fs_ops.rs`, a git query in `git_ops.rs` run through `git_ops::Git`, each
+  with a test, then a thin command in `lib.rs`,
   then a wrapper in `api.ts`. Tauri commands that do I/O are `async` so they stay off the main thread.
-- Panes read shared state through `useApp()`; they do not talk to each other directly.
+- Panes share state through the stores (`useApp()`, `useGit()`, the theme hook); they do not talk to each other directly.
+- `isNote` in `fileKind.ts` and `is_note_path` in `notes_ops.rs` must list the same extensions.
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
-- Persisted store keys live in `PERSISTED` in `store.ts`. Renaming or reshaping one needs a new
-  storage key version, or old saved state breaks the app on launch.
+- Persisted state, one localStorage key each, every one checked on load:
+  - `margin.state.v1`: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `tabsByRoot`, `activePane` and
+    `panes`; a saved tab is `{ path, permanent }`, or `{ path, permanent: true, source: 'claude' }` for one Claude opened),
+    checked field by field in `persisted.ts`. Back/forward history is per session and not saved.
+  - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored.
+  - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
+  - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
+  - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
+  - `margin.settings.v1`: `fileOps` switches (`parseSettings` in `settings.ts`).
+  - `margin.theme.v1`: dark, light or system.
+  File-operation undo history is per session and not saved. Add a new field to its checker too. Renaming or
+  reshaping one needs a new storage key version, or old saved state breaks the app on launch.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
 
 ## Running and shipping a change
@@ -42,15 +108,65 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - Shipping to the installed app = merging to local `main`. Do that only when the owner says to ship.
   Work happens on a branch; `main` is what the installed app follows. Use the `ship-change` skill.
 - `task rollback` restores the previous installed build. `task agent:status` shows updater state.
+- The window position, size, maximized and fullscreen state come from `tauri-plugin-window-state`, saved on a normal quit to
+  `~/Library/Application Support/com.jpoirier.margin/.window-state.json` (a killed app loses the last change).
 - State files live in `~/Library/Application Support/Margin/`; the build cache is
   `~/Library/Caches/margin-build/`.
+
+## Releasing
+
+Releases are built from `main` only.
+
+1. Merge the work to `main`.
+2. Bump the version in one commit, everywhere at once: `package.json`, `package-lock.json` (root and
+   `packages[""]`), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` (the `margin` entry) and
+   `src-tauri/tauri.conf.json`.
+3. Tag that commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. `.github/workflows/release.yml` refuses a tag that is not `vX.Y.Z`, does not point at a commit in
+   `main`'s first-parent history, or does not match every version above; it checks this before any
+   build step. A good tag gets a draft Release with the .dmg. Publish the draft yourself on GitHub.
+
+## Claude bridge
+
+`bridge.rs` serves MCP over HTTP on 127.0.0.1 (port 47821, falling back to an OS-assigned port). Every request needs
+the bearer token in `~/Library/Application Support/Margin/bridge.json` (mode 0600); Host and Origin must be local.
+When the bridge starts on a port other than 47821 or the one `bridge.json` last named, `bridge::start` replaces the
+token, so a token Claude Code already has, and anything now listening on the old port, is useless. `bridge_status`
+reports the port and the move, and `BridgeMovedBanner` in `ConnectClaude.tsx` warns until dismissed. The copied
+Connect Claude command removes any existing `margin` server first, so it can be pasted again.
+Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `margin_focus_file`,
+`margin_list_notes`. `margin_read_file` reads any text file inside the root, `.env` files included, and
+refuses `.git/`. The frontend reports its state with
+`bridge_report_state` and reacts to the `bridge-open` event.
+
+## Screenshots
+
+`task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|authdialog|repos|float|balance|maximize|minimums|dragover|dragover-light|ops|hidden|popups|files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast bash scripts/screenshot.sh <out.png>` renders
+other states. Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas
 
 - `tauri dev` and the installed app have different WebView storage, so dev layout and root do
   not carry over to the installed app.
 - The asset protocol serves images, video, audio and PDF straight from disk
-  (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths.
-- The watcher ignores `.git`, `node_modules` and `target` paths.
-- Screen capture is not available to Claude in this environment, so verify UI by tests and by
-  asking the owner to look; do not claim a visual result you have not seen.
+  (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths. The asset
+  protocol picks a MIME type from a file's bytes, so the viewer frames a `.pdf` only after checking it starts
+  with `%PDF-`. `tauri.conf.json` sets a CSP for the app window (none in dev); a navigation guard in `lib.rs`
+  keeps the window on the app.
+- Markdown images on the web (`http://`, `https://`, `//`) render as a "click to load" button in `MarkdownView`,
+  per image and not remembered; `remoteImageUrl` in `src/lib/remoteImage.ts` decides what counts as remote. A
+  clicked image is fetched over https, because `img-src` allows `https:` and not `http:`. The tradeoff: once
+  clicked, the image host sees the request (no referrer is sent), and an http-only host does not load. Every
+  other src (relative, asset, data) is passed through unchanged.
+- The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/`,
+  `.git/packed-refs`, `.git/FETCH_HEAD` and `.git/config`, so branch moves, fetches and remote changes refresh the git panes.
+- Tree shortcuts work only while the tree has focus and no text field does: Cmd-A, F2 or Enter (rename), Delete or
+  Cmd-Backspace (Trash), Esc; Cmd-X/C/V arrive as DOM `cut`/`copy`/`paste` events (the tree also accepts `beforecopy` and friends so
+  WebKit enables the Edit menu items). Cmd-Z and Cmd-Shift-Z undo file operations anywhere outside a text field. The Edit menu's
+  Undo, Redo and Select All are swapped at launch (with Close Tab, in `closeTab.ts`) for items that send a focused text field
+  `execCommand` and everything else to the tree; a key press that reaches both handlers runs once.
+- Stacking scale (`--z-*` in `styles.css`): dock < popups < modals < overlay. `.dock-layer` isolates dockview, so its sashes
+  and floating groups stay under toolbar popups, the tree's context menu (portalled to `body`), the toast, the conflict and
+  sign-in dialogs, and Quick Look. Give anything new a `--z-*` value, not a raw number.
+- Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.

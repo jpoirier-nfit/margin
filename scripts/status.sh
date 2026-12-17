@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the updater scripts. Writes the status file the app polls.
 STATE_DIR="$HOME/Library/Application Support/Margin"
 mkdir -p "$STATE_DIR"

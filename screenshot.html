@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Margin</title>
+    <style>
+      html, body { background: transparent !important; }
+      .win { position: absolute; inset: 36px; display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+             border: 1px solid #2f3541; box-shadow: 0 24px 60px rgba(0,0,0,.45); background: #12151a; }
+      .titlebar { height: 38px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #1c2027; color: #aeb6c4;
+                  font: 13px -apple-system, BlinkMacSystemFont, sans-serif; border-bottom: 1px solid #2a303a; }
+      .titlebar i { width: 12px; height: 12px; border-radius: 50%; background: #3a404b; }
+      .titlebar span { margin-left: 8px; }
+      #root { flex: 1; min-height: 0; }
+    </style>
+  </head>
+  <body>
+    <div class="win">
+      <div class="titlebar"><i></i><i></i><i></i><span>Margin</span></div>
+      <div id="root"></div>
+    </div>
+    <script type="module" src="/src/screenshot/entry.ts"></script>
+  </body>
+</html>

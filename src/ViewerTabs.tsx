@@ -1,0 +1,187 @@
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { baseName } from './lib/pins'
+import { isClaudeTab } from './lib/tabs'
+import { closeAllTabs, closeFileTab, closeOtherTabs, getApp, keepTab, openFile, reorderTab, useApp } from './lib/store'
+
+const DRAG_PX = 5
+
+/** Marks the tab of a note that is open in the editor. */
+function Pencil() {
+  return (
+    <svg className="doc-pencil" viewBox="0 0 12 12" width="11" height="11" aria-label="Editing">
+      <path d="M1.5 10.5l.7-2.8L8.4 1.5l2.1 2.1-6.2 6.2z M7.2 2.7l2.1 2.1" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" fill="none" />
+    </svg>
+  )
+}
+
+/** A plain eight-point spark, drawn here, marking a tab Claude opened. */
+function Spark() {
+  return (
+    <svg className="doc-spark" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <path d="M6 1v10M1 6h10M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+    </svg>
+  )
+}
+const scrolls = new Map<string, number>()
+
+/** Each tab's scroll position for the session; the viewer body reports to it and gets the position back on switching. */
+export function useTabScroll(path: string | null) {
+  const ref = useRef<HTMLDivElement>(null)
+  const settling = useRef(false)
+  const { tabs } = useApp()
+  const open = tabs.tabs.map((t) => t.path).join('\n')
+
+  useEffect(() => {
+    const keep = new Set(open.split('\n'))
+    for (const p of scrolls.keys()) if (!keep.has(p)) scrolls.delete(p)
+  }, [open])
+
+  useLayoutEffect(() => {
+    const body = ref.current
+    const target = path ? (scrolls.get(path) ?? 0) : 0
+    if (!body || !target || getApp().jumpTo?.path === path) return
+    settling.current = true
+    let frames = 0
+    let id = requestAnimationFrame(function step() {
+      body.scrollTop = target
+      if (++frames < 60 && body.scrollHeight - body.clientHeight < target) id = requestAnimationFrame(step)
+      else settling.current = false
+    })
+    return () => {
+      cancelAnimationFrame(id)
+      settling.current = false
+    }
+  }, [path])
+
+  return {
+    ref,
+    onScroll: (e: React.UIEvent<HTMLDivElement>) => {
+      if (path && !settling.current) scrolls.set(path, e.currentTarget.scrollTop)
+    },
+  }
+}
+
+interface Menu {
+  x: number
+  y: number
+  path: string
+}
+
+/** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. */
+export function ViewerTabs() {
+  const { tabs, pinned, dirtyNotes, tabNotice, editPath } = useApp()
+  const [menu, setMenu] = useState<Menu | null>(null)
+  const strip = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ path: string; x: number; moved: boolean } | null>(null)
+  const justDragged = useRef(false)
+
+  useEffect(() => {
+    if (!menu) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [menu])
+
+  useEffect(() => {
+    strip.current?.querySelector('.doc-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [tabs.active])
+
+  const names = tabs.tabs.map((t) => baseName(t.path))
+  const label = (path: string, i: number) => {
+    if (names.filter((n) => n === names[i]).length < 2) return names[i]
+    const parts = path.split('/')
+    return `${parts[parts.length - 2]}/${names[i]}`
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const d = drag.current
+    if (!d || !strip.current) return
+    if (!d.moved && Math.abs(e.clientX - d.x) < DRAG_PX) return
+    if (!d.moved) e.currentTarget.setPointerCapture(e.pointerId)
+    d.moved = true
+    const over = [...strip.current.children].find((el) => {
+      const r = el.getBoundingClientRect()
+      return e.clientX >= r.left && e.clientX < r.right
+    })
+    const target = over instanceof HTMLElement ? over.dataset.path : undefined
+    if (target && target !== d.path) reorderTab(d.path, target)
+  }
+  const endDrag = () => {
+    justDragged.current = drag.current?.moved ?? false
+    drag.current = null
+    if (justDragged.current) setTimeout(() => (justDragged.current = false), 0)
+  }
+
+  return (
+    <div className="doc-tabs-wrap">
+      <div className="doc-tabs" ref={strip}>
+        {tabs.tabs.map((t, i) => {
+          const dirty = dirtyNotes.includes(t.path)
+          return (
+            <div
+              key={t.path}
+              data-path={t.path}
+              className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}`}
+              title={isClaudeTab(t) ? `Opened by Claude\n${t.path}` : t.path}
+              onPointerDown={(e) => {
+                if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, moved: false }
+              }}
+              onPointerMove={onPointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onClick={() => !justDragged.current && openFile(t.path)}
+              onDoubleClick={() => keepTab(t.path)}
+              onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+              onAuxClick={(e) => {
+                if (e.button !== 1) return
+                e.preventDefault()
+                closeFileTab(t.path)
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setMenu({ x: e.clientX, y: e.clientY, path: t.path })
+              }}
+            >
+              {pinned.includes(t.path) && (
+                <svg className="doc-pin" viewBox="0 0 12 12" width="10" height="10" aria-label="Pinned">
+                  <path d="M4 1h4v1l-1 1v3l2 2v1H6.5V11h-1V9H3V8l2-2V3L4 2z" fill="currentColor" />
+                </svg>
+              )}
+              {isClaudeTab(t) && <Spark />}
+              {t.path === editPath && <Pencil />}
+              <span className="doc-name">{label(t.path, i)}</span>
+              {dirty && <span className="doc-dot" title="Unsaved changes" />}
+              <button
+                className="doc-close"
+                title="Close"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  closeFileTab(t.path)
+                }}
+              >
+                x
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      {tabs.tabs.length === 0 && !tabNotice && <span className="doc-hint dim">Double-click a file to keep it open</span>}
+      {tabNotice && <span className="doc-notice dim">{tabNotice}</span>}
+      {menu && createPortal(
+        <>
+          <div className="ctx-backdrop" onClick={() => setMenu(null)} onContextMenu={(e) => (e.preventDefault(), setMenu(null))} />
+          <div className="ctx" style={{ left: menu.x, top: menu.y }} onClick={() => setMenu(null)}>
+            <button onClick={() => closeFileTab(menu.path)}>Close</button>
+            <button onClick={() => closeOtherTabs(menu.path)}>Close others</button>
+            <button onClick={closeAllTabs}>Close all</button>
+            <button onClick={() => navigator.clipboard.writeText(menu.path)}>Copy path</button>
+            <button onClick={() => revealItemInDir(menu.path)}>Reveal</button>
+          </div>
+        </>,
+        document.body,
+      )}
+    </div>
+  )
+}

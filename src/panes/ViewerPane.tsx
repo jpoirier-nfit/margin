@@ -1,11 +1,14 @@
 import hljs from 'highlight.js/lib/common'
-import { useEffect, useMemo, useState } from 'react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
-import { extOf, formatSize, kindOf, parseCsv } from '../lib/fileKind'
-import { useApp } from '../lib/store'
+import { canHighlight, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
+import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
+import { PinBar } from '../PinBar'
+import { useTabScroll, ViewerTabs } from '../ViewerTabs'
+import { GitTabs } from './DiffView'
+import { MarkdownView } from './MarkdownView'
+import { NoteEditor } from './NoteEditor'
 
 const MAX_TEXT = 2 * 1024 * 1024
 const LANG: Record<string, string> = {
@@ -18,6 +21,7 @@ const LANG: Record<string, string> = {
 
 function Code({ text, path }: { text: string; path: string }) {
   const html = useMemo(() => {
+    if (!canHighlight(text.length)) return null
     const ext = extOf(path).replace(/^\./, '')
     const lang = LANG[ext] ?? ext
     if (hljs.getLanguage(lang)) return hljs.highlight(text, { language: lang }).value
@@ -25,8 +29,27 @@ function Code({ text, path }: { text: string; path: string }) {
     return null
   }, [text, path])
   const lines = text.split('\n').length
+  const { jumpTo } = useApp()
+  const ref = useRef<HTMLDivElement>(null)
+  const [flash, setFlash] = useState<{ top: number; height: number } | null>(null)
+  useEffect(() => {
+    if (jumpTo?.path !== path || !ref.current) return
+    const style = getComputedStyle(ref.current.querySelector('.src') ?? ref.current)
+    const height = parseFloat(style.lineHeight) || 18
+    const top = (parseFloat(style.paddingTop) || 8) + (jumpTo.line - 1) * height
+    const scroller = ref.current.closest('.viewer-body')
+    if (scroller) scroller.scrollTop = Math.max(0, top - scroller.clientHeight / 3)
+    setFlash({ top, height })
+    setJumpTo(null)
+  }, [jumpTo, path, html])
+  useEffect(() => {
+    if (!flash) return
+    const id = setTimeout(() => setFlash(null), 1600)
+    return () => clearTimeout(id)
+  }, [flash])
   return (
-    <div className="code">
+    <div className="code" ref={ref}>
+      {flash && <div className="jump-line" style={flash} />}
       <pre className="gutter">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
       {html === null ? (
         <pre className="src">{text}</pre>
@@ -67,6 +90,10 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   const [hex, setHex] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [raw, setRaw] = useState(false)
+  const { jumpTo } = useApp()
+  useEffect(() => {
+    if (jumpTo?.path === path) setRaw(true)
+  }, [jumpTo, path])
 
   useEffect(() => {
     let live = true
@@ -108,24 +135,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
           <Code text={file.content} path={path} />
         ) : (
           <div className="markdown">
-            <Markdown
-              remarkPlugins={[remarkGfm]}
-              components={{
-                a: ({ href, children }) => (
-                  <a
-                    href={href}
-                    onClick={(e) => {
-                      e.preventDefault()
-                      if (href && /^https?:/.test(href)) void openUrl(href)
-                    }}
-                  >
-                    {children}
-                  </a>
-                ),
-              }}
-            >
-              {file.content}
-            </Markdown>
+            <MarkdownView text={file.content} />
           </div>
         )}
       </>
@@ -146,7 +156,31 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   )
 }
 
-function Body({ path, rev }: { path: string; rev: number }) {
+/** Frames the file only once its first bytes say it is a PDF; anything else shows as text. */
+function PdfBody({ path, src, rev }: { path: string; src: string; rev: number }) {
+  const [real, setReal] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    setReal(null)
+    api
+      .readHex(path, 5)
+      .then((dump) => live && setReal(isPdfDump(dump)))
+      .catch(() => live && setReal(false))
+    return () => {
+      live = false
+    }
+  }, [path, rev])
+  if (real === null) return <div className="empty">Loading…</div>
+  if (real) return <iframe className="pdf" src={src} title={path} />
+  return (
+    <>
+      <div className="note">This file is named .pdf but is not a PDF, so it is shown as text.</div>
+      <TextBody path={path} kind="text" rev={rev} />
+    </>
+  )
+}
+
+export function Body({ path, rev }: { path: string; rev: number }) {
   const kind = kindOf(path)
   const src = `${api.assetUrl(path)}?v=${rev}`
   switch (kind) {
@@ -169,7 +203,7 @@ function Body({ path, rev }: { path: string; rev: number }) {
         </div>
       )
     case 'pdf':
-      return <iframe className="pdf" src={src} title={path} />
+      return <PdfBody path={path} src={src} rev={rev} />
     default:
       return <TextBody path={path} kind={kind} rev={rev} />
   }
@@ -180,6 +214,8 @@ export function ViewerPane() {
   const path = app.selected
   const [meta, setMeta] = useState<Entry | null>(null)
   const [rev, setRev] = useState(0)
+  const scroll = useTabScroll(path)
+  const editing = path !== null && app.editPath === path && app.root !== null
 
   useEffect(() => {
     if (path && app.changed.includes(path)) setRev((r) => r + 1)
@@ -190,20 +226,44 @@ export function ViewerPane() {
     if (path) api.stat(path).then(setMeta).catch(() => setMeta(null))
   }, [path, rev])
 
-  if (!path) return <div className="empty">Pick a file from the tree or the recent list.</div>
+  if (!path)
+    return (
+      <div className="viewer">
+        <PinBar />
+        <ViewerTabs />
+        <div className="empty">Pick a file from the tree or the recent list.</div>
+      </div>
+    )
   return (
     <div className="viewer">
+      <PinBar />
+      <ViewerTabs />
       <div className="viewer-head">
         <div className="viewer-title">
-          <strong>{path.split('/').pop()}</strong>
+          <div className="viewer-name">
+            <strong>{path.split('/').pop()}</strong>
+            {editing && <span className="editing-pill" title="This note is open in the editor">Editing</span>}
+          </div>
           <span className="dim ellipsis">{path}</span>
         </div>
         <span className="dim">{meta && formatSize(meta.size)}</span>
+        {isNote(path) && (
+          <button className={editing ? 'on' : ''} onClick={() => setEditPath(editing ? null : path)}>
+            {editing ? 'Done' : 'Edit note'}
+          </button>
+        )}
+        <button onClick={() => togglePin(path)}>{app.pinned.includes(path) ? 'Unpin' : 'Pin'}</button>
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
-      <div className="viewer-body">
-        <Body key={path} path={path} rev={rev} />
+      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll}>
+        {editing && app.root ? (
+          <NoteEditor key={path} root={app.root} path={path} rev={rev} />
+        ) : (
+          <GitTabs path={path} rev={rev}>
+            <Body key={path} path={path} rev={rev} />
+          </GitTabs>
+        )}
       </div>
     </div>
   )

@@ -1,7 +1,94 @@
-# Margin
+<h1 align="center">Margin</h1>
 
-Read-only review app for macOS: browse a file tree, preview any file type, and see what changed.
-Built with Tauri 2, React and TypeScript. See `CLAUDE.md` for how it works and `docs/PLAN.md` for status.
+<p align="center"><strong>See exactly what changed. Skip the editor.</strong></p>
 
-    task dev     # run with hot reload
-    task check   # lint + tests
+<p align="center">
+  <img src="docs/screenshot.png" alt="Margin showing a project's files, a side-by-side look at what changed in one file, the most recently edited files, and a list of every change since the last release" width="900">
+</p>
+
+---
+
+## Your AI just touched 40 files. Now what?
+
+Code editors are built for *writing*. A lot of work now looks different: you ask an AI to do something,
+step away, and come back to a pile of changes. You don't need a cursor. You need a clear view of what happened.
+
+**Margin is a calm place to look.** Point it at any folder and it shows you what's in there and, more
+importantly, what just changed. It never edits your code or any other file you're reviewing; it writes only the notes you
+edit and the tidying you ask for, so looking can't break anything.
+
+## What you get
+
+**Everything that just changed, newest first.**
+A live list of the files touched most recently. Sort it by time, name, size or type. Narrow it to the last
+15 minutes or the last week. It updates the moment a file changes.
+
+**See exactly what changed, and what you're comparing.**
+Pick any two versions (two branches, a release, last week, or your unsaved work) and Margin shows every file that
+differs, with a plain-English line at the top that says what is being compared with what. Open any file for a
+side-by-side or inline view and jump from change to change. One click on
+*Update from remote* fetches what's new on GitHub (or turn on auto-sync), so you can see it before you pull. If a
+remote needs a login, *Git sign-in* (in View or Settings) uses the GitHub CLI, 1Password or your SSH agent, for
+the hosts you approve. A repository whose own settings would run a program during a fetch is not fetched from Margin.
+
+**A preview for nearly anything.**
+Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
+Spreadsheets as real tables. Even files that aren't text.
+
+**Search everything.**
+One search box finds a file by name or by what's written inside it. Click a result and you land on the exact line.
+
+<p align="center">
+  <img src="docs/screenshot-search.png" alt="Margin searching for the word header across file names and file contents" width="780">
+</p>
+
+**Keep your notes next to the work.**
+Make folders and notes right where you're looking, with a live preview as you type. Notes are plain text and
+Markdown only, and Margin saves as you go. It is deliberately not a code editor.
+
+<p align="center">
+  <img src="docs/screenshot-notes.png" alt="Margin's note editor with the writing on the left and the formatted preview on the right" width="780">
+</p>
+
+**Pin the files you keep coming back to.**
+Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd-2 and so on. Go back and forward
+through what you've looked at, or press Space for a quick look at anything.
+
+**Tidy up as you go.**
+Drag files into folders, rename, copy or move them to the Trash, and take any of it back with Cmd-Z. Turn any of
+it off in *Settings*. Margin changes files only inside a folder you open, never with your home folder or a system
+folder as the root.
+
+**Works with Claude.**
+One click on *Connect Claude* gives Claude Code a way to see which file and note you have open, read any text
+file in the open folder (files like `.env` included), and bring up a file for you. It cannot change anything.
+
+**Yours to arrange.**
+Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
+Preview always stay. Clutter like `.DS_Store` is dimmed and kept out of your lists. Dark and light themes.
+Margin remembers your layout, your open files and its window.
+
+## Get it
+
+1. Download the latest **Margin.dmg** from the [Releases page](https://github.com/jpoirier-nfit/margin/releases).
+2. Open it and drag **Margin** into your Applications folder.
+3. The first time, open Margin; macOS blocks it because Margin isn't signed with a paid Apple certificate
+   yet. Go to **System Settings > Privacy & Security**, click **Open Anyway** next to Margin, and confirm
+   with your password. You only do this once.
+
+Works on macOS 12 or later, Apple silicon or Intel.
+
+### Connect Claude (optional)
+
+Click **Connect Claude** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
+what you have open in Margin, read text files in the open folder, and ask it to show you a file. The connection stays on your Mac and needs the
+token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect Claude**
+and paste again.
+
+---
+
+<sub>Built with Tauri, React and Rust. Curious how it works or want to help? See
+[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: release steps are under
+Releasing in CLAUDE.md.</sub>
+
+License: MIT. If you use or redistribute it, keep the copyright notice.
