@@ -5,6 +5,7 @@ import { parseUnifiedDiff, toSideBySide, type DiffLine, type Hunk } from '../lib
 import {
   reviewedFor, selectionFor, setSideBySide, setViewMode, useGit,
 } from '../lib/gitStore'
+import { isTextEntry } from '../lib/keys'
 import { useApp } from '../lib/store'
 
 const MARK = { ctx: ' ', add: '+', del: '\u2212' } as const
@@ -88,9 +89,7 @@ export function DiffView({ path, file, rev }: { path: string; file: ChangedFile;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null
-      if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if (e.metaKey || e.ctrlKey || e.altKey || isTextEntry(e.target)) return
       if (e.key === 'n') goRef.current(1)
       else if (e.key === 'p') goRef.current(-1)
     }

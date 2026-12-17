@@ -1,10 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Body } from './panes/ViewerPane'
 import { baseName } from './lib/pins'
+import { isTextEntry } from './lib/keys'
 import { useApp } from './lib/store'
-
-const isTextEntry = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)
 
 /** Space toggles a large preview of the selected file; Escape, Space or a backdrop click closes it. */
 export function QuickLook() {

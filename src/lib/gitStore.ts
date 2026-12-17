@@ -78,8 +78,6 @@ export function useGit(): GitState {
   )
 }
 
-export const getGit = () => state
-
 const rootNow = () => getApp().root
 
 /** The saved selection for a root, else the default for what its repo looks like. */
@@ -143,7 +141,6 @@ function updateSelection(f: (s: Selection) => Selection) {
 export const setBase = (base: RefSel) => updateSelection((s) => ({ ...s, base }))
 export const setCompare = (compare: RefSel) => updateSelection((s) => ({ ...s, compare }))
 export const setMode = (mode: Mode) => updateSelection((s) => ({ ...s, mode }))
-export const setSelection = (sel: Selection) => updateSelection(() => sel)
 export const swap = () =>
   updateSelection((s) => (canSwap(s) ? { ...s, base: s.compare, compare: s.base } : s))
 

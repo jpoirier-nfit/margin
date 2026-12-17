@@ -76,6 +76,3 @@ export function describeCompare(sel: Selection, result: Compare | null, reviewed
   if (!result || result.files.length === 0) return `${lead}: nothing yet`
   return `${lead}: ${plural(result.files.length, 'file')}, +${result.added} \u2212${result.deleted}`
 }
-
-export const sameRef = (a: RefSel, b: RefSel) =>
-  a.kind === b.kind && (a.kind !== 'rev' || a.value === (b as typeof a).value)
