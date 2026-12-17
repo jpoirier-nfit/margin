@@ -1,4 +1,4 @@
-import { DockviewReact, type DockviewApi, type DockviewReadyEvent } from 'dockview-react'
+import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
@@ -14,51 +14,26 @@ import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
-import { paneStatuses, withoutPanels } from './lib/panes'
+import { addPane, addFilesPane, defaultLayout, setDock, togglePane } from './lib/dock'
+import { isCollapsed, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, forgetRecentRoot, onFsChanged, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
+  dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
 const PANES = {
-  tree: { title: 'Files', component: TreePane },
-  viewer: { title: 'Preview', component: ViewerPane },
-  recent: { title: 'Recent edits', component: RecentPane },
-  git: { title: 'Git', component: GitPane },
-  changes: { title: 'Changes', component: ChangesPane },
+  tree: TreePane,
+  viewer: ViewerPane,
+  recent: RecentPane,
+  git: GitPane,
+  changes: ChangesPane,
 } as const
 type PaneId = keyof typeof PANES
 const PANE_IDS = Object.keys(PANES) as PaneId[]
 const REMOVED_PANES = ['search']
 
-const components = Object.fromEntries(
-  Object.entries(PANES).map(([id, p]) => [id, p.component]),
-) as Record<PaneId, () => React.JSX.Element>
-
-function defaultLayout(api: DockviewApi) {
-  api.clear()
-  api.addPanel({ id: 'tree', component: 'tree', title: PANES.tree.title })
-  api.addPanel({
-    id: 'viewer', component: 'viewer', title: PANES.viewer.title,
-    position: { referencePanel: 'tree', direction: 'right' },
-  })
-  api.addPanel({
-    id: 'recent', component: 'recent', title: PANES.recent.title,
-    position: { referencePanel: 'viewer', direction: 'right' },
-  })
-  api.addPanel({
-    id: 'git', component: 'git', title: PANES.git.title,
-    position: { referencePanel: 'recent', direction: 'within' },
-  })
-  api.addPanel({
-    id: 'changes', component: 'changes', title: PANES.changes.title,
-    position: { referencePanel: 'recent', direction: 'below' },
-  })
-  api.getPanel('recent')?.api.setActive()
-  api.getPanel('tree')?.api.setSize({ width: 280 })
-  api.getPanel('recent')?.api.setSize({ width: 460 })
-}
+const components = PANES as unknown as Record<PaneId, React.FunctionComponent<IDockviewPanelProps>>
 
 export default function App() {
   const app = useApp()
@@ -95,26 +70,24 @@ export default function App() {
 
   const onReady = (e: DockviewReadyEvent) => {
     dock.current = e.api
+    setDock(e.api)
     try {
       const saved = localStorage.getItem(LAYOUT_KEY)
       const layout = saved && withoutPanels(JSON.parse(saved), REMOVED_PANES)
-      if (layout) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
-      else defaultLayout(e.api)
+      if (layout && !isCollapsed(layout)) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
+      else {
+        defaultLayout(e.api)
+        savedTreePanes(layout).forEach((id) => addPane(e.api, id))
+      }
     } catch {
       defaultLayout(e.api)
     }
+    pruneTreePanes(e.api.panels.map((p) => p.id))
+    e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     e.api.onDidLayoutChange(() => {
       localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()))
       force((n) => n + 1)
     })
-  }
-
-  const togglePane = (id: PaneId) => {
-    const api = dock.current
-    if (!api) return
-    const existing = api.getPanel(id)
-    if (existing) api.removePanel(existing)
-    else api.addPanel({ id, component: id, title: PANES[id].title })
   }
 
   const openPaneIds = PANE_IDS.filter((id) => dock.current?.getPanel(id))
@@ -192,9 +165,13 @@ export default function App() {
                 {paneStatuses(PANE_IDS, openPaneIds).map(({ id, open }) => (
                   <button key={id} onClick={() => togglePane(id)}>
                     <span className="menu-check">{open ? '✓' : ''}</span>
-                    {PANES[id].title}
+                    {PANE_TITLES[id]}
                   </button>
                 ))}
+                <button onClick={() => addFilesPane(app.root)}>
+                  <span className="menu-check" />
+                  Add files pane
+                </button>
               </div>
             </>
           )}

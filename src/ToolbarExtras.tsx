@@ -48,8 +48,8 @@ const SHORTCUTS: [string, string][] = [
   ['Space', 'Quick look at the selected file (outside text fields)'],
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
-  ['Cmd-[', 'Back to the previous file'],
-  ['Cmd-]', 'Forward to the next file'],
+  ['Cmd-[', 'Back to the previous file, folder or root'],
+  ['Cmd-]', 'Forward to the next file, folder or root'],
   ['Cmd-S', 'Save the note being edited'],
   ['Enter', 'Create the new note or folder named in the tree'],
 ]

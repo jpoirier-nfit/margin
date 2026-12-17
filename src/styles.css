@@ -21,6 +21,7 @@ label { color: var(--dim); white-space: nowrap; }
 .dockview-theme-abyss { --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: #0f1217; }
 
 .tree-wrap { display: flex; flex-direction: column; height: 100%; }
+.tree-wrap.active-pane { box-shadow: inset 2px 0 0 var(--accent); }
 .tree { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; user-select: none; }
 .tree-row { display: flex; align-items: center; gap: 4px; height: 22px; padding-right: 8px; cursor: default; white-space: nowrap; }
 .tree-row:hover { background: #20252e; }

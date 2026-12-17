@@ -18,6 +18,15 @@ void import('../main').then(async () => {
     const git = await import('../lib/gitStore')
     git.openDiff(`${ROOT}/src/components/Header.tsx`)
   }
+  if (scene === 'reopen' || scene === 'tabs') {
+    const dock = await import('../lib/dock')
+    setTimeout(() => {
+      if (scene === 'tabs') return dock.addFilesPane(ROOT)
+      dock.togglePane('viewer')
+      setTimeout(() => dock.togglePane('viewer'), 500)
+    }, 800)
+    return
+  }
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search') return
   const store = await import('../lib/store')
   if (scene === 'notes') store.setEditPath(NOTE)
