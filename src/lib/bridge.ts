@@ -41,7 +41,7 @@ export function openFromBridge(path: string) {
       expand(dir)
     }
   }
-  openFile(path, true)
+  openFile(path, true, 'claude')
 }
 
 /** Pushes UI state to the backend bridge and handles its open requests. Returns a cleanup. */

@@ -1,9 +1,28 @@
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { baseName } from './lib/pins'
+import { isClaudeTab } from './lib/tabs'
 import { closeAllTabs, closeFileTab, closeOtherTabs, getApp, keepTab, openFile, reorderTab, useApp } from './lib/store'
 
 const DRAG_PX = 5
+
+/** Marks the tab of a note that is open in the editor. */
+function Pencil() {
+  return (
+    <svg className="doc-pencil" viewBox="0 0 12 12" width="11" height="11" aria-label="Editing">
+      <path d="M1.5 10.5l.7-2.8L8.4 1.5l2.1 2.1-6.2 6.2z M7.2 2.7l2.1 2.1" stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" fill="none" />
+    </svg>
+  )
+}
+
+/** A plain eight-point spark, drawn here, marking a tab Claude opened. */
+function Spark() {
+  return (
+    <svg className="doc-spark" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
+      <path d="M6 1v10M1 6h10M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" fill="none" />
+    </svg>
+  )
+}
 const scrolls = new Map<string, number>()
 
 /** Each tab's scroll position for the session; the viewer body reports to it and gets the position back on switching. */
@@ -51,7 +70,7 @@ interface Menu {
 
 /** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. */
 export function ViewerTabs() {
-  const { tabs, pinned, dirtyNotes, tabNotice } = useApp()
+  const { tabs, pinned, dirtyNotes, tabNotice, editPath } = useApp()
   const [menu, setMenu] = useState<Menu | null>(null)
   const strip = useRef<HTMLDivElement>(null)
   const drag = useRef<{ path: string; x: number; moved: boolean } | null>(null)
@@ -68,7 +87,6 @@ export function ViewerTabs() {
     strip.current?.querySelector('.doc-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [tabs.active])
 
-  if (tabs.tabs.length === 0 && !tabNotice) return null
   const names = tabs.tabs.map((t) => baseName(t.path))
   const label = (path: string, i: number) => {
     if (names.filter((n) => n === names[i]).length < 2) return names[i]
@@ -104,8 +122,8 @@ export function ViewerTabs() {
             <div
               key={t.path}
               data-path={t.path}
-              className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}`}
-              title={t.path}
+              className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}`}
+              title={isClaudeTab(t) ? `Opened by Claude\n${t.path}` : t.path}
               onPointerDown={(e) => {
                 if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, moved: false }
               }}
@@ -130,6 +148,8 @@ export function ViewerTabs() {
                   <path d="M4 1h4v1l-1 1v3l2 2v1H6.5V11h-1V9H3V8l2-2V3L4 2z" fill="currentColor" />
                 </svg>
               )}
+              {isClaudeTab(t) && <Spark />}
+              {t.path === editPath && <Pencil />}
               <span className="doc-name">{label(t.path, i)}</span>
               {dirty && <span className="doc-dot" title="Unsaved changes" />}
               <button
@@ -146,6 +166,7 @@ export function ViewerTabs() {
           )
         })}
       </div>
+      {tabs.tabs.length === 0 && !tabNotice && <span className="doc-hint dim">Double-click a file to keep it open</span>}
       {tabNotice && <span className="doc-notice dim">{tabNotice}</span>}
       {menu && (
         <>

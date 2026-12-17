@@ -71,6 +71,16 @@ export const TREE_PANE = 'tree'
 /** `tree` is the first files pane; `tree:<n>` are the extra ones. */
 export const isTreePane = (id: string) => id === TREE_PANE || /^tree:\d+$/.test(id)
 
+/** Panes that are always open: the first files pane and the preview. */
+export const LOCKED_PANES = ['tree', 'viewer'] as const
+export const isLockedPane = (id: string) => (LOCKED_PANES as readonly string[]).includes(id)
+
+/** Panes whose tab has a close button: only the extra files panes. The others are hidden from the View menu or not at all. */
+export const isCloseablePane = (id: string) => isTreePane(id) && id !== TREE_PANE
+
+/** The locked panes that are not among `open`, in layout order. */
+export const missingLockedPanes = (open: readonly string[]): string[] => LOCKED_PANES.filter((id) => !open.includes(id))
+
 export type Direction = 'left' | 'right' | 'above' | 'below' | 'within'
 /** Where dockview should put a pane: beside a pane, or at the edge of the whole layout. */
 export type Position = { referencePanel: string; direction: Direction } | { direction: 'left' | 'right' }
@@ -166,9 +176,12 @@ export function isBrokenLayout(layout: unknown): boolean {
   })
 }
 
+/** Ids of every pane in a saved layout, docked or floating. */
+export const savedPanes = (layout: unknown): string[] =>
+  [...groupsOf(layout), ...((layout as SavedLayout)?.floatingGroups ?? []).flatMap(floatingLeaves).map((g) => g.views)].flat()
+
 /** Ids of the extra files panes in a saved layout, docked or floating. */
-export const savedTreePanes = (layout: unknown): string[] =>
-  [...groupsOf(layout), ...((layout as SavedLayout)?.floatingGroups ?? []).flatMap(floatingLeaves).map((g) => g.views)].flat().filter((id) => isTreePane(id) && id !== TREE_PANE)
+export const savedTreePanes = (layout: unknown): string[] => savedPanes(layout).filter((id) => isTreePane(id) && id !== TREE_PANE)
 
 /** Id for a new files pane: one above the highest `tree:<n>` in use. */
 export function nextTreePaneId(existing: readonly string[]): string {

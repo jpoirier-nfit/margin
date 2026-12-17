@@ -240,7 +240,10 @@ export function ViewerPane() {
       <ViewerTabs />
       <div className="viewer-head">
         <div className="viewer-title">
-          <strong>{path.split('/').pop()}</strong>
+          <div className="viewer-name">
+            <strong>{path.split('/').pop()}</strong>
+            {editing && <span className="editing-pill" title="This note is open in the editor">Editing</span>}
+          </div>
           <span className="dim ellipsis">{path}</span>
         </div>
         <span className="dim">{meta && formatSize(meta.size)}</span>
