@@ -106,6 +106,11 @@ other states. Sample data is fictional by design; never put real paths or file n
   protocol picks a MIME type from a file's bytes, so the viewer frames a `.pdf` only after checking it starts
   with `%PDF-`. `tauri.conf.json` sets a CSP for the app window (none in dev); a navigation guard in `lib.rs`
   keeps the window on the app.
+- Markdown images on the web (`http://`, `https://`, `//`) render as a "click to load" button in `MarkdownView`,
+  per image and not remembered; `remoteImageUrl` in `src/lib/remoteImage.ts` decides what counts as remote. A
+  clicked image is fetched over https, because `img-src` allows `https:` and not `http:`. The tradeoff: once
+  clicked, the image host sees the request (no referrer is sent), and an http-only host does not load. Every
+  other src (relative, asset, data) is passed through unchanged.
 - The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/` and
   `.git/packed-refs`, so branch moves refresh the git panes.
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.
