@@ -265,3 +265,9 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown pre code { font-size: 12.5px; line-height: 1.55; }
 .markdown th { text-align: left; }
 .markdown > blockquote { margin-inline: auto; }
+
+/* Viewer header: a narrow pane wraps the buttons below the title instead of crushing it. */
+.viewer-head { flex-wrap: wrap; row-gap: 4px; }
+.viewer-head .viewer-title { min-width: 140px; }
+.viewer-head .viewer-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-head button, .viewer-head > .dim { white-space: nowrap; flex: none; }
