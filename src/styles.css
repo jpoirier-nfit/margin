@@ -210,3 +210,13 @@ label { color: var(--dim); white-space: nowrap; }
 
 .toolbar { flex-wrap: wrap; row-gap: 6px; }
 .toolbar button, .toolbar select, .toolbar label { white-space: nowrap; }
+
+.menu-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: 60; min-width: 160px; max-width: 520px; padding: 4px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.menu-list button { display: flex; width: 100%; text-align: left; border: 0; background: none; }
+.menu-list button:hover { background: var(--sel); }
+.menu-check { display: inline-block; width: 16px; }
+.menu-row { display: flex; align-items: center; }
+.menu-row.current > button:first-child { color: var(--accent); }
+.menu-row > button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.menu-row .menu-x { width: auto; color: var(--dim); }
+.menu-row .menu-x:hover { color: var(--del); }

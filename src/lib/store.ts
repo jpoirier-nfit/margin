@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { emptyHistory, step, visit, type History } from './history'
 import { pinsFor, toggled, withPin, withoutPin, type PinsByRoot } from './pins'
+import { viewFor, withRecentRoot, withoutRecentRoot, type ViewsByRoot } from './roots'
 import type { SearchMode } from './search'
 
 export interface AppState {
@@ -26,6 +27,8 @@ export interface AppState {
   pinned: string[]
   /** Pinned files of every root, persisted. */
   pinsByRoot: PinsByRoot
+  /** Selection and expanded folders of every root, persisted. */
+  viewsByRoot: ViewsByRoot
   /** Visited files, back/forward. */
   history: History
   /** A line the viewer should scroll to and flash once; set by search, not persisted. */
@@ -35,7 +38,7 @@ export interface AppState {
 }
 
 const KEY = 'margin.state.v1'
-const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded', 'pinsByRoot', 'history'] as const
+const PERSISTED = ['root', 'recents', 'selected', 'respectIgnore', 'expanded', 'pinsByRoot', 'viewsByRoot', 'history'] as const
 
 function load(): Partial<AppState> {
   try {
@@ -60,6 +63,7 @@ let state: AppState = {
   creating: null,
   pinned: [],
   pinsByRoot: {},
+  viewsByRoot: {},
   history: emptyHistory,
   jumpTo: null,
   searchIntent: null,
@@ -116,14 +120,20 @@ export async function setRoot(path: string) {
   try {
     const root = await api.canonicalize(path.trim())
     await api.listDir(root, true) // fails if not a directory
-    const recents = [root, ...state.recents.filter((r) => r !== root)].slice(0, 12)
-    set({ root, recents, selected: null, expanded: [], error: null, git: {}, dirtyDirs: new Set() })
+    const recents = withRecentRoot(state.recents, root)
+    const viewsByRoot = state.root
+      ? { ...state.viewsByRoot, [state.root]: { selected: state.selected, expanded: state.expanded } }
+      : state.viewsByRoot
+    const view = viewFor(viewsByRoot, root)
+    set({ root, recents, viewsByRoot, ...view, error: null, git: {}, dirtyDirs: new Set() })
     await api.watchRoot(root)
     await refreshGit()
   } catch (e) {
     set({ error: String(e) })
   }
 }
+
+export const forgetRecentRoot = (root: string) => set({ recents: withoutRecentRoot(state.recents, root) })
 
 /** Reattaches the watcher and git status for the root restored from storage. */
 export async function resumeRoot() {

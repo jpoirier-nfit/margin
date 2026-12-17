@@ -14,9 +14,10 @@ import { useTheme } from './lib/theme'
 import { SearchPane } from './panes/SearchPane'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
+import { paneStatuses } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, onFsChanged, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
+  dismissError, forgetRecentRoot, onFsChanged, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -29,6 +30,7 @@ const PANES = {
   search: { title: 'Search', component: SearchPane },
 } as const
 type PaneId = keyof typeof PANES
+const PANE_IDS = Object.keys(PANES) as PaneId[]
 
 const components = Object.fromEntries(
   Object.entries(PANES).map(([id, p]) => [id, p.component]),
@@ -68,6 +70,8 @@ export default function App() {
   const dock = useRef<DockviewApi | null>(null)
   const [input, setInput] = useState(app.root ?? '')
   const [, force] = useState(0)
+  const [viewOpen, setViewOpen] = useState(false)
+  const [rootsOpen, setRootsOpen] = useState(false)
   const theme = useTheme()
   useGlobalShortcuts()
 
@@ -127,6 +131,8 @@ export default function App() {
     panel.api.setActive()
   }, [app.searchIntent])
 
+  const openPaneIds = PANE_IDS.filter((id) => dock.current?.getPanel(id))
+
   const pickFolder = async () => {
     const dir = await open({ directory: true, defaultPath: app.root ?? undefined })
     if (typeof dir === 'string') await setRoot(dir)
@@ -150,16 +156,36 @@ export default function App() {
             spellCheck={false}
           />
           <button type="button" onClick={pickFolder}>Browse…</button>
-          <select
-            value=""
-            onChange={(e) => e.target.value && void setRoot(e.target.value)}
-            title="Recent roots"
-          >
-            <option value="">Recent roots</option>
-            {app.recents.map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </select>
+          <span className="shortcuts-wrap">
+            <button type="button" className={rootsOpen ? 'on' : ''} onClick={() => setRootsOpen(!rootsOpen)} title="Recent roots">
+              Recent roots
+            </button>
+            {rootsOpen && (
+              <>
+                <div className="shortcuts-backdrop" onClick={() => setRootsOpen(false)} />
+                <div className="menu-list roots-list">
+                  {app.recents.length === 0 && <div className="empty">No recent roots yet.</div>}
+                  {app.recents.map((r) => (
+                    <div key={r} className={`menu-row${r === app.root ? ' current' : ''}`}>
+                      <button
+                        type="button"
+                        title={r}
+                        onClick={() => {
+                          setRootsOpen(false)
+                          void setRoot(r)
+                        }}
+                      >
+                        {r}
+                      </button>
+                      <button type="button" className="menu-x" title="Remove from recent roots" onClick={() => forgetRecentRoot(r)}>
+                        x
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </span>
         </form>
         <label title="Hide files matched by .gitignore">
           <input
@@ -170,15 +196,22 @@ export default function App() {
           respect .gitignore
         </label>
         <span className="spacer" />
-        {(Object.keys(PANES) as PaneId[]).map((id) => (
-          <button
-            key={id}
-            className={dock.current?.getPanel(id) ? 'on' : ''}
-            onClick={() => togglePane(id)}
-          >
-            {PANES[id].title}
-          </button>
-        ))}
+        <span className="shortcuts-wrap">
+          <button className={viewOpen ? 'on' : ''} onClick={() => setViewOpen(!viewOpen)}>View</button>
+          {viewOpen && (
+            <>
+              <div className="shortcuts-backdrop" onClick={() => setViewOpen(false)} />
+              <div className="menu-list">
+                {paneStatuses(PANE_IDS, openPaneIds).map(({ id, open }) => (
+                  <button key={id} onClick={() => togglePane(id)}>
+                    <span className="menu-check">{open ? '✓' : ''}</span>
+                    {PANES[id].title}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </span>
         <button onClick={() => dock.current && defaultLayout(dock.current)}>Reset layout</button>
         <ConnectClaude />
         <ThemeToggle />
