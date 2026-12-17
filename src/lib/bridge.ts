@@ -4,9 +4,9 @@ import { expand, getApp, select } from './store'
 
 const DEBOUNCE_MS = 300
 
-/** True while the note editor shows unsaved, saving or conflicted text. */
+/** True while the note editor shows unsaved, saving, conflicted or not-saved text. */
 function noteIsDirty(): boolean {
-  return document.querySelector('.note-status.unsaved, .note-status.saving, .note-status.conflict') !== null
+  return document.querySelector('.note-status.unsaved, .note-status.saving, .note-status.conflict, .note-status.error') !== null
 }
 
 function snapshot() {
