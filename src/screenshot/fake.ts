@@ -43,6 +43,26 @@ The pricing page and the new header ship together on **Thursday**. Everything be
 | Public launch | Everyone | Thu |
 
 > Keep the first release small. Anything risky waits for the next one.
+
+## Notes for reviewers
+
+The header work touches every page, so a reviewer should look at the mobile menu first and the desktop layout second. The pricing page is new and stands alone, which keeps the risk of a regression low. Copy on the pricing page is placeholder until the final pass, so please do not flag wording yet.
+
+Colours now come from one theme file. Each token keeps its old name, so a page that was not touched should look the same as before; if one does not, that is a bug worth a comment.
+
+### Theme tokens
+
+\`\`\`ts
+export const theme = { background: '#12151a', panel: '#181c23', accent: '#5aa2ff', border: '#2a303a', text: '#d7dce4', muted: '#8a93a2', danger: '#e5484d', success: '#4cc38a' }
+\`\`\`
+
+### Analytics events
+
+| Event | Fired when | Properties | Owner | Status |
+|---|---|---|---|---|
+| \`header_menu_open\` | the mobile menu opens | \`source\`, \`viewport_width\` | Priya | ready |
+| \`pricing_plan_select\` | a plan card is chosen | \`plan\`, \`billing_period\`, \`position\` | Marcus | needs review |
+| \`pricing_cta_click\` | the call to action is pressed | \`plan\`, \`variant\` | Marcus | needs review |
 `
 
 const FILES: Record<string, FakeFile> = {
