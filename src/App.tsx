@@ -11,10 +11,10 @@ import { startBridge } from './lib/bridge'
 import { QuickLook } from './QuickLook'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
-import { SearchPane } from './panes/SearchPane'
+import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
-import { paneStatuses } from './lib/panes'
+import { paneStatuses, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, forgetRecentRoot, onFsChanged, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
@@ -27,10 +27,10 @@ const PANES = {
   recent: { title: 'Recent edits', component: RecentPane },
   git: { title: 'Git', component: GitPane },
   changes: { title: 'Changes', component: ChangesPane },
-  search: { title: 'Search', component: SearchPane },
 } as const
 type PaneId = keyof typeof PANES
 const PANE_IDS = Object.keys(PANES) as PaneId[]
+const REMOVED_PANES = ['search']
 
 const components = Object.fromEntries(
   Object.entries(PANES).map(([id, p]) => [id, p.component]),
@@ -54,11 +54,6 @@ function defaultLayout(api: DockviewApi) {
   api.addPanel({
     id: 'changes', component: 'changes', title: PANES.changes.title,
     position: { referencePanel: 'recent', direction: 'below' },
-  })
-  api.addPanel({
-    id: 'search', component: 'search', title: PANES.search.title,
-    position: { referencePanel: 'tree', direction: 'within' },
-    inactive: true,
   })
   api.getPanel('recent')?.api.setActive()
   api.getPanel('tree')?.api.setSize({ width: 280 })
@@ -102,7 +97,8 @@ export default function App() {
     dock.current = e.api
     try {
       const saved = localStorage.getItem(LAYOUT_KEY)
-      if (saved) e.api.fromJSON(JSON.parse(saved))
+      const layout = saved && withoutPanels(JSON.parse(saved), REMOVED_PANES)
+      if (layout) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
       else defaultLayout(e.api)
     } catch {
       defaultLayout(e.api)
@@ -120,16 +116,6 @@ export default function App() {
     if (existing) api.removePanel(existing)
     else api.addPanel({ id, component: id, title: PANES[id].title })
   }
-
-  useEffect(() => {
-    const api = dock.current
-    if (!app.searchIntent || !api) return
-    const panel = api.getPanel('search') ?? api.addPanel({
-      id: 'search', component: 'search', title: PANES.search.title,
-      position: api.getPanel('tree') ? { referencePanel: 'tree', direction: 'within' } : undefined,
-    })
-    panel.api.setActive()
-  }, [app.searchIntent])
 
   const openPaneIds = PANE_IDS.filter((id) => dock.current?.getPanel(id))
 
@@ -195,6 +181,7 @@ export default function App() {
           />
           respect .gitignore
         </label>
+        <SearchBox />
         <span className="spacer" />
         <span className="shortcuts-wrap">
           <button className={viewOpen ? 'on' : ''} onClick={() => setViewOpen(!viewOpen)}>View</button>

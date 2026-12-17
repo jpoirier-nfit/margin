@@ -33,7 +33,7 @@ export interface AppState {
   history: History
   /** A line the viewer should scroll to and flash once; set by search, not persisted. */
   jumpTo: { path: string; line: number } | null
-  /** A request to focus the search pane, optionally switching mode or filling the query; not persisted. */
+  /** A request to focus the toolbar search box, optionally switching mode or filling the query; not persisted. */
   searchIntent: { mode?: SearchMode; query?: string; nonce: number } | null
 }
 
