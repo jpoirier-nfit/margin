@@ -43,5 +43,56 @@ export const api = {
   saveNote: (root: string, path: string, content: string, expectedMtime: number | null, force: boolean) =>
     invoke<number>('save_note', { root, path, content, expectedMtime, force }),
   watchRoot: (root: string) => invoke<void>('watch_root', { root }),
+  gitInfo: (root: string) => invoke<GitInfo>('git_info', { root }),
+  gitCompare: (root: string, base: string, compare: string | null, sinceFork: boolean) =>
+    invoke<Compare>('git_compare', { root, base, compare, sinceFork }),
+  gitFileDiff: (root: string, baseSha: string, compare: string | null, path: string, oldPath: string | null) =>
+    invoke<string>('git_file_diff', { root, baseSha, compare, path, oldPath }),
+  gitFetch: (root: string) => invoke<void>('git_fetch', { root }),
   assetUrl: (path: string) => convertFileSrc(path),
+}
+
+export interface BranchInfo {
+  name: string
+  remote: boolean
+  current: boolean
+  upstream: string | null
+  ahead: number
+  behind: number
+  gone: boolean
+  sha: string
+  date: number
+  subject: string
+}
+
+export interface GitInfo {
+  is_repo: boolean
+  head_sha: string
+  head_label: string
+  current: string | null
+  default_branch: string | null
+  branches: BranchInfo[]
+  tags: string[]
+  remotes: string[]
+  /** Seconds since the Unix epoch. */
+  last_fetch: number | null
+}
+
+export interface ChangedFile {
+  /** Relative to the root. */
+  path: string
+  old_path: string | null
+  status: 'added' | 'modified' | 'deleted' | 'renamed'
+  added: number | null
+  deleted: number | null
+  binary: boolean
+}
+
+export interface Compare {
+  base_sha: string
+  /** null means the working tree. */
+  compare_sha: string | null
+  files: ChangedFile[]
+  added: number
+  deleted: number
 }
