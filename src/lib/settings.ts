@@ -1,8 +1,10 @@
 /** Settings for the whole program, saved under `margin.settings.v1`. A missing value falls back to the
  *  default field by field; a corrupt one does too, except for the switches that guard writes (`master`,
- *  `trash`), which fall back to off. Loading never throws. */
+ *  `trash`), which fall back to off. Web pane bookmarks keep each sound entry (`parseBookmarks`). Loading never
+ *  throws. */
 
 import { readJson } from './persisted'
+import { parseBookmarks, type WebBookmark } from './webBookmarks'
 
 export const SETTINGS_KEY = 'margin.settings.v1'
 
@@ -20,6 +22,7 @@ export interface FileOpsSettings {
 
 export interface Settings {
   fileOps: FileOpsSettings
+  webBookmarks: WebBookmark[]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -32,6 +35,7 @@ export const DEFAULT_SETTINGS: Settings = {
     trash: true,
     newFileAnyType: false,
   },
+  webBookmarks: [],
 }
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
@@ -41,13 +45,14 @@ const FAIL_CLOSED: readonly (keyof FileOpsSettings)[] = ['master', 'trash']
 
 /** Parses a saved settings string. */
 export function parseSettings(raw: string | null): Settings {
-  const saved = readJson(raw).fileOps
+  const json = readJson(raw)
+  const saved = json.fileOps
   const s = typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {}
   const d = DEFAULT_SETTINGS.fileOps
   const fileOps = Object.fromEntries(
     (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], k in s && FAIL_CLOSED.includes(k) ? false : d[k])]),
   ) as unknown as FileOpsSettings
-  return { fileOps }
+  return { fileOps, webBookmarks: parseBookmarks(json.webBookmarks) }
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>

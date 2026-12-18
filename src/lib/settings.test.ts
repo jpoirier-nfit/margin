@@ -38,11 +38,19 @@ describe('settings', () => {
 
   it('round-trips through the store under its own key', () => {
     const store = memoryStore()
-    const changed = { fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false } }
+    const changed = { fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false }, webBookmarks: [{ id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }] }
     saveSettings(changed, store)
     expect(Object.keys(store.data)).toEqual([SETTINGS_KEY])
     expect(SETTINGS_KEY).toBe('margin.settings.v1')
     expect(loadSettings(store)).toEqual(changed)
+  })
+
+  it('keeps the file switches when the bookmarks are garbage, and the bookmarks when the switches are', () => {
+    const bm = [{ id: 'b1', name: 'App', url: 'http://localhost:8080/', locked: false }]
+    expect(parseSettings(JSON.stringify({ fileOps: { rename: false }, webBookmarks: 'lots' }))).toEqual({
+      fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false }, webBookmarks: [],
+    })
+    expect(parseSettings(JSON.stringify({ fileOps: 7, webBookmarks: bm }))).toEqual({ ...DEFAULT_SETTINGS, webBookmarks: bm })
   })
 
   it('a store that throws loads the defaults', () => {
