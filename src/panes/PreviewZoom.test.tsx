@@ -92,6 +92,33 @@ describe('the preview body', () => {
   })
 })
 
+describe('what the Preview pane zooms', () => {
+  it.each([
+    [null, false, false, null],
+    ['/r/a.ts', false, false, 'text'],
+    [IMG, false, false, 'image'],
+    [VID, false, false, 'video'],
+    ['/r/a.pdf', false, false, null],
+    ['/r/a.md', true, false, null],
+    ['/r/a.ts', false, true, null],
+    [IMG, false, true, null],
+  ] as const)('%s, editing %s, diff tab %s: %s', (path, editing, diff, out) => {
+    expect(ui.viewerZoomTarget(path, editing, diff)).toBe(out)
+  })
+
+  it('a Diff tab counts as shown for the owner’s comparison and for one the AI asked for, never for a file outside it', async () => {
+    const { gitTabState } = await import('./DiffView')
+    const changes = { files: [{ path: 'a.ts' }] } as never
+    const owner = { aiDiff: null, changes, loadedRepo: '/r', viewMode: 'diff', viewPath: '/r/a.ts' } as const
+    expect(gitTabState(owner, '/r', '/r/a.ts').diff).toBe(true)
+    expect(gitTabState({ ...owner, viewMode: 'file' }, '/r', '/r/a.ts').diff).toBe(false)
+    expect(gitTabState({ ...owner, viewPath: '/r/other.ts' }, '/r', '/r/other.ts').diff).toBe(false)
+    const ai = { ...owner, changes: null, aiDiff: { path: '/r/b.ts', repo: '/r', base: 'HEAD~2' }, viewPath: '/r/b.ts' }
+    expect(gitTabState(ai, '/r', '/r/b.ts').diff).toBe(true)
+    expect(gitTabState(ai, '/r', '/r/b.ts').ai).toEqual(ai.aiDiff)
+  })
+})
+
 describe('header controls', () => {
   const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map((m) => ({ attrs: m[1], text: m[2] }))
 

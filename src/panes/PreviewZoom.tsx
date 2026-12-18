@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { kindOf } from '../lib/fileKind'
 import { isTextEntry } from '../lib/keys'
 import {
   getFontSize, panMedia, resetFontSize, setFontSize, setGeom, setMediaZoom, shownScale, stepFontSize,
@@ -8,7 +9,7 @@ import type { MediaType } from '../lib/settings'
 import { useSettings } from '../lib/settingsStore'
 import {
   canPan, clampFont, FONT_MAX, FONT_MIN, layout, percent, wheelAction, wheelFontSteps, ZOOM_MAX, ZOOM_MIN, zoomKey,
-  type KeyLike, type ZoomTarget,
+  type KeyLike, type ZoomTarget, zoomTargetOf,
 } from '../lib/zoom'
 
 /** WebKit's trackpad pinch: `scale` grows from 1 over one gesture. */
@@ -22,6 +23,11 @@ export function TextZoom({ children }: { children: ReactNode }) {
       {children}
     </div>
   )
+}
+
+/** What the Preview pane zooms: nothing while the note editor or a Diff tab shows, else by the file's kind. */
+export function viewerZoomTarget(path: string | null, editing: boolean, diffShown: boolean): ZoomTarget | null {
+  return path && !editing && !diffShown ? zoomTargetOf(kindOf(path)) : null
 }
 
 /**

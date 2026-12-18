@@ -4,9 +4,13 @@ import { AiMark } from '../AiPresence'
 import { baseName } from '../lib/pins'
 import { useApp } from '../lib/store'
 import { isUnder } from '../lib/tabs'
+import { kindOf } from '../lib/fileKind'
+import { zoomTargetOf } from '../lib/zoom'
+import { TextZoom } from './PreviewZoom'
 import { Body } from './ViewerPane'
 
-/** A file the AI split beside the preview, read-only. The owner closes it with the pane's x. */
+/** A file the AI split beside the preview, read-only. The owner closes it with the pane's x. Its text takes the
+ *  preview font size; it has no zoom controls of its own and its images and video do not zoom. */
 export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
   const app = useApp()
   const path = typeof params.path === 'string' ? params.path : null
@@ -35,7 +39,13 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
       </div>
       <div className="viewer-body" data-sel-path={path}>
-        <Body key={path} path={path} rev={rev} />
+        {zoomTargetOf(kindOf(path)) === 'text' ? (
+          <TextZoom>
+            <Body key={path} path={path} rev={rev} />
+          </TextZoom>
+        ) : (
+          <Body key={path} path={path} rev={rev} />
+        )}
       </div>
     </div>
   )

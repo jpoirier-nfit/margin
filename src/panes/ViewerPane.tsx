@@ -7,11 +7,10 @@ import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom } from '../lib/previewZoom'
-import { zoomTargetOf } from '../lib/zoom'
-import { GitTabs } from './DiffView'
+import { GitTabs, useDiffShown } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
-import { previewZoomKey, TextZoom, useTextZoomWheel, ZoomControls, ZoomMedia } from './PreviewZoom'
+import { previewZoomKey, TextZoom, useTextZoomWheel, viewerZoomTarget, ZoomControls, ZoomMedia } from './PreviewZoom'
 
 const MAX_TEXT = 2 * 1024 * 1024
 const LANG: Record<string, string> = {
@@ -221,7 +220,7 @@ export function ViewerPane() {
   const [rev, setRev] = useState(0)
   const scroll = useTabScroll(path)
   const editing = path !== null && app.editPath === path && app.root !== null
-  const zoomTarget = path && !editing ? zoomTargetOf(kindOf(path)) : null
+  const zoomTarget = viewerZoomTarget(path, editing, useDiffShown(path))
   useTextZoomWheel(scroll.ref, zoomTarget === 'text')
   const open = app.tabs.tabs.map((t) => t.path).join('\n')
   useEffect(() => keepMediaZoom([...open.split('\n'), path ?? '']), [open, path])
