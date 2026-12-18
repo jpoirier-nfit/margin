@@ -50,6 +50,7 @@ it in writing.
 | area | files |
 |---|---|
 | app shell and toolbar | `App.tsx`, `main.tsx`, `ToolbarExtras.tsx`, `SettingsMenu.tsx`, `UpdateBar.tsx`, `ConnectClaude.tsx`, `AiPresence.tsx` |
+| Files views: root box, options menu, "+" menu, Cmd-T and Cmd-O | `ViewMenus.tsx`, `lib/viewMenus.ts`, `lib/menuNav.ts`, tab titles in `lib/treePanes.ts` (`treePaneTitles`) |
 | panes (one dockview panel each) | `panes/TreePane.tsx`, `ViewerPane.tsx`, `RecentPane.tsx`, `ChangesPane.tsx`, `GitPane.tsx`, `DiffView.tsx`, `NoteEditor.tsx`, `MarkdownView.tsx` |
 | layout | `lib/dock.ts`, `lib/dockLayout.ts`, `lib/panes.ts`, `lib/treePanes.ts`, `PaneActions.tsx` |
 | state | `lib/store.ts` (app store), `lib/gitStore.ts`, `lib/fileOpsStore.ts`, `lib/settingsStore.ts`, `lib/hiddenStore.ts`; `lib/persisted.ts` validates every saved key |
@@ -321,7 +322,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 |---|---|
 | AI eyes and hands: the bridge reads tabs, panes, the Changes comparison and the owner's selection, and gets display-only actions (open a diff, split a file beside the preview, close a tab the AI opened), rate limited, no write path. Changes the pinned tool list deliberately | branch `feat/NO-JIRA-ai-eyes-hands` (local branch, not a PR; the evidence becomes its PR number once opened) |
 | Review marks, the phase after eyes and hands | owner-only: ask the owner for scope |
-| Files pane header: tabs titled by path with a "+" (new view, open folder, recent roots), an options menu holding Browse, recent roots and filters, a breadcrumb with go-up and a ".." row, and later Follow AI, a branch chip per view, views in Cmd-K and saved workspaces. Suggested first step: path titles via `treePaneTitle` in `src/lib/treePanes.ts` plus the "+" button | owner-only: the owner holds the design proposal; ask for it |
+| Files pane header, rest of the design: Follow AI, a branch chip per view, views in Cmd-K and saved workspaces | owner-only: the owner holds the design proposal; ask for it |
 | Multi-root, per-file edit timeline, review notes pad | `docs/PLAN.md` P6 row |
 | Homebrew cask, Developer ID signing and notarization | `docs/PLAN.md` P7 row and open decisions |
 | Office quick look, virtualised tree and recent list, collapsible JSON | `docs/PLAN.md` "Known gaps" |

@@ -2,9 +2,9 @@ import { DockviewDefaultTab, type IDockviewHeaderActionsProps, type IDockviewPan
 import { useEffect, useState } from 'react'
 import { dockGroup, floatPane } from './lib/dock'
 import { AiMark } from './AiPresence'
-import { isCloseablePane, isSplitPane, isTreePane } from './lib/panes'
+import { isCloseablePane, isSplitPane, isTreePane, orderTreePanes } from './lib/panes'
 import { paneView, useApp } from './lib/store'
-import { treePaneTitle } from './lib/treePanes'
+import { treePaneTitles } from './lib/treePanes'
 
 /** Header buttons of every pane group: float or dock, and maximize or restore. */
 export function PaneActions({ api, containerApi, group, activePanel }: IDockviewHeaderActionsProps) {
@@ -44,8 +44,18 @@ export function PaneActions({ api, containerApi, group, activePanel }: IDockview
 export function PaneTab(props: IDockviewPanelHeaderProps) {
   const { api, containerApi } = props
   const app = useApp()
-  const root = isTreePane(api.id) ? paneView(app, api.id).root : undefined
-  const title = root === undefined ? undefined : treePaneTitle(root)
+  const [, force] = useState(0)
+  const isTree = isTreePane(api.id)
+  useEffect(() => {
+    if (!isTree) return
+    const redraw = () => force((n) => n + 1)
+    const subs = [containerApi.onDidAddPanel(redraw), containerApi.onDidRemovePanel(redraw)]
+    return () => subs.forEach((s) => s.dispose())
+  }, [containerApi, isTree])
+  const root = isTree ? paneView(app, api.id).root : undefined
+  // Every files tab is titled from the roots of all of them, so equal titles can be told apart.
+  const ids = isTree ? orderTreePanes(containerApi.panels.map((p) => p.id)) : []
+  const title = isTree ? treePaneTitles(ids.map((id) => paneView(app, id).root), app.home)[ids.indexOf(api.id)] : undefined
   useEffect(() => {
     if (title !== undefined) api.setTitle(title)
   }, [api, title])

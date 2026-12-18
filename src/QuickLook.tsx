@@ -25,7 +25,7 @@ export function QuickLook() {
   if (!open || !selected) return null
   return (
     <div className="quicklook-backdrop" onClick={() => setOpen(false)}>
-      <div className="quicklook" onClick={(e) => e.stopPropagation()}>
+      <div className="quicklook" role="dialog" aria-modal="true" aria-label="Quick look" onClick={(e) => e.stopPropagation()}>
         <div className="quicklook-head">
           <strong>{baseName(selected)}</strong>
           <span className="dim ellipsis">{selected}</span>
