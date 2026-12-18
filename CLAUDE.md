@@ -129,13 +129,15 @@ Releases are built from `main` only, and a release is never published automatica
    whose tag already exists. For a bump it runs `scripts/bump-version.sh` on the runner, which sets the
    version in `package.json`, `package-lock.json` (root and `packages[""]`), `src-tauri/Cargo.toml`,
    `src-tauri/Cargo.lock` (the `margin` entry) and `src-tauri/tauri.conf.json`, and uploads those five files
-   as an artifact before anything else runs project code. Then, on that tree, it runs
+   as an artifact (kept 7 days) before any build script, proc macro, npm install or test runs. Then, on that
+   tree, it runs
    `bash scripts/test-release-lib.sh` and `bash scripts/test-cut-release.sh` (together `task test:scripts`),
-   the typecheck, the frontend tests, clippy and the Rust tests, and fails if the version files are no longer
-   the bytes it uploaded.
-4. The `tag` job runs no project code. For a bump it works out the version again from `package.json` in the
-   checked commit and the bump, and refuses it unless it matches the `check` job's, is greater than the
-   highest `v*` tag and has no tag. It rebuilds the five files from the checked commit the way
+   the typecheck, the frontend tests, clippy and the Rust tests, and fails if `HEAD` moved or the version
+   files are no longer the bytes it uploaded.
+4. The `tag` job runs no project code and does not trust the artifact. It refuses a checked commit that is
+   not the run's commit, works out the version again from `package.json` in the checked commit and the bump,
+   and refuses it unless it matches the `check` job's and is greater than every other `v*` tag; a bump that
+   is about to make a new commit also refuses a `vX.Y.Z` tag that already exists. It rebuilds the five files from the checked commit the way
    `bump-version.sh` writes them, refuses an artifact that is not exactly those bytes, and commits them to
    `main` through the GitHub API as `chore: release vX.Y.Z` by `github-actions[bot]` (unsigned), with the
    checked commit as the only parent, moving `main` only as a fast-forward and only while `main` is still the
@@ -158,8 +160,8 @@ Pushing a tag by hand (`git tag vX.Y.Z && git push origin vX.Y.Z`) also runs `re
 checks on the tag: `vX.Y.Z`, a commit in `main`'s first-parent history, and every version file.
 
 If the `tag` job fails before `main` moves, nothing changed: run cut release again. If it fails after the
-release commit is on `main`, use **Re-run failed jobs** on that run: the `tag` job finds its own release
-commit on `main` (and its own tag, if it made one) and carries on. Running cut release with `current` also
+release commit is on `main`, use **Re-run failed jobs** on that run within 7 days, while its artifact is
+kept: the `tag` job finds its own release commit on `main` (and its own tag, if it made one) and carries on. Running cut release with `current` also
 finishes the release, since the version files on `main` already say the new version. If a tag `vX.Y.Z` is
 in the way, check what it points at before you delete it.
 

@@ -4,6 +4,9 @@
 Serves the GitHub git-data endpoints the Cut release tag job calls from the bare repository $FAKE_REPO,
 with git plumbing. FAKE_MOVE_MAIN=commit or FAKE_MOVE_MAIN=patch moves main to a new commit when the job
 creates its commit or asks to update main, to stand in for someone pushing to main at that moment.
+FAKE_BREAK makes one answer wrong, to stand in for an API that misbehaves: truncated (tree listings say
+they are truncated), blob (a created blob gets another SHA), tree (a created tree gains a file), commit
+(a created commit has no parent) or tag (a created tag points at the commit's parent).
 """
 import base64
 import json
@@ -12,6 +15,7 @@ import subprocess
 import sys
 
 REPO = os.environ["FAKE_REPO"]
+BREAK = os.environ.get("FAKE_BREAK", "")
 BOT = {"GIT_AUTHOR_NAME": "other", "GIT_AUTHOR_EMAIL": "other@example.invalid",
        "GIT_COMMITTER_NAME": "other", "GIT_COMMITTER_EMAIL": "other@example.invalid"}
 
@@ -42,7 +46,7 @@ def move_main():
 def parse(argv):
     if not argv or argv[0] != "api":
         refuse("only gh api is faked")
-    method, fields, jq, body, endpoint = None, {}, None, None, None
+    method, fields, jq, body, endpoint = None, {}, None, None, ""
     rest = argv[1:]
     i = 0
     while i < len(rest):
@@ -107,7 +111,7 @@ def handle(method, ep, body):
             meta, path = line.split("\t", 1)
             mode, kind, obj = meta.split()
             entries.append({"path": path, "mode": mode, "type": kind, "sha": obj})
-        return {"sha": sha, "tree": entries, "truncated": False}
+        return {"sha": sha, "tree": entries, "truncated": BREAK == "truncated"}
     if method == "GET" and ep.startswith("blobs/"):
         data = git("cat-file", "blob", ep.split("/")[1]).stdout
         return {"content": base64.encodebytes(data).decode(), "encoding": "base64"}
@@ -119,13 +123,17 @@ def handle(method, ep, body):
     if method == "POST" and ep == "blobs":
         if body.get("encoding") != "base64":
             refuse("blob encoding must be base64 here")
-        return {"sha": out("hash-object", "-w", "--stdin", data=base64.b64decode(body["content"]))}
+        data = base64.b64decode(body["content"]) + (b"x" if BREAK == "blob" else b"")
+        return {"sha": out("hash-object", "-w", "--stdin", data=data)}
     if method == "POST" and ep == "trees":
         index = os.path.join(os.environ["FAKE_TMP"], "fake-gh-index")
         env = {"GIT_INDEX_FILE": index}
         git("read-tree", body["base_tree"], env=env)
         for entry in body["tree"]:
             git("update-index", "--add", "--cacheinfo", f"{entry['mode']},{entry['sha']},{entry['path']}", env=env)
+        if BREAK == "tree":
+            extra = out("hash-object", "-w", "--stdin", data=b"extra\n")
+            git("update-index", "--add", "--cacheinfo", f"100644,{extra},extra.txt", env=env)
         sha = out("write-tree", env=env)
         os.remove(index)
         return {"sha": sha}
@@ -134,7 +142,7 @@ def handle(method, ep, body):
         env = {"GIT_AUTHOR_NAME": a["name"], "GIT_AUTHOR_EMAIL": a["email"],
                "GIT_COMMITTER_NAME": c["name"], "GIT_COMMITTER_EMAIL": c["email"]}
         args = ["commit-tree", body["tree"], "-m", body["message"]]
-        for parent in body["parents"]:
+        for parent in [] if BREAK == "commit" else body["parents"]:
             args += ["-p", parent]
         sha = out(*args, env=env)
         if os.environ.get("FAKE_MOVE_MAIN") == "commit":
@@ -152,7 +160,8 @@ def handle(method, ep, body):
         return ref_object("refs/heads/main")
     if method == "POST" and ep == "tags":
         t = body["tagger"]
-        text = (f"object {body['object']}\ntype {body['type']}\ntag {body['tag']}\n"
+        target = out("rev-parse", body["object"] + "^") if BREAK == "tag" else body["object"]
+        text = (f"object {target}\ntype {body['type']}\ntag {body['tag']}\n"
                 f"tagger {t['name']} <{t['email']}> 0 +0000\n\n{body['message']}\n")
         return {"sha": out("mktag", data=text.encode())}
     if method == "POST" and ep == "refs":
