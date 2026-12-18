@@ -256,7 +256,7 @@ export function ViewerPane() {
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
-      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll}>
+      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path}>
         {editing && app.root ? (
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />
         ) : (

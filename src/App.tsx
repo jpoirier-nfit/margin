@@ -13,6 +13,7 @@ import { HiddenMenu } from './HiddenMenu'
 import { ConflictDialog, EDIT_MENU, FileOpsToast, useFileOpsShortcuts } from './FileOpsUI'
 import { SettingsMenu } from './SettingsMenu'
 import { startBridge } from './lib/bridge'
+import { trackSelection } from './lib/selectionDom'
 import { bindCloseTabToMenu } from './lib/closeTab'
 import { flushNotes, unsavedNotes } from './lib/noteSaver'
 import { confirmUnsaved } from './lib/unsavedPrompt'
@@ -24,9 +25,10 @@ import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
+import { SplitPane } from './panes/SplitPane'
 import { addPane, addFilesPane, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
-import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
+import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, SPLIT_PANE, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
@@ -44,7 +46,7 @@ type PaneId = keyof typeof PANES
 const PANE_IDS = Object.keys(PANES) as PaneId[]
 const REMOVED_PANES = ['search']
 
-const components = PANES as unknown as Record<PaneId, React.FunctionComponent<IDockviewPanelProps>>
+const components = { ...PANES, [SPLIT_PANE]: SplitPane } as unknown as Record<string, React.FunctionComponent<IDockviewPanelProps>>
 
 export default function App() {
   const app = useApp()
@@ -80,6 +82,7 @@ export default function App() {
   }, [])
 
   useEffect(() => startBridge(subscribe), [])
+  useEffect(() => trackSelection(), [])
 
   // Closing the window saves open notes first and asks before losing edits that could not be saved.
   useEffect(() => {

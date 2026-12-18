@@ -93,6 +93,23 @@ export function openTab(t: Tabs, path: string, permanent: boolean, keep: Protect
   return { tabs: { tabs, active: path, recent }, refused: false }
 }
 
+/** Adds `path` as a permanent tab and leaves the active tab in front: a bridge open while the owner types in a note
+ * with unsaved edits. A new tab goes first in `recent` (shown least recently); an existing one only stops being hidden. */
+export function openTabInBackground(t: Tabs, path: string, keep: Protected, source?: 'claude'): OpenResult {
+  const at = t.tabs.findIndex((x) => x.path === path)
+  if (at >= 0) {
+    const was = t.tabs[at]
+    if (!isHiddenTab(was)) return { tabs: t, refused: false }
+    return { tabs: { ...t, tabs: t.tabs.map((x, i) => (i === at ? shown(was) : x)), recent: [path, ...t.recent] }, refused: false }
+  }
+  const opened = openTab(t, path, true, keep, source)
+  if (opened.refused) return opened
+  const stays = t.active !== null && opened.tabs.tabs.some((x) => x.path === t.active)
+  if (!stays) return opened
+  const recent = [path, ...opened.tabs.recent.filter((p) => p !== path)]
+  return { ...opened, tabs: { ...opened.tabs, active: t.active, recent } }
+}
+
 /** The least recently shown tab Claude opened that is neither pinned nor dirty. */
 function oldestClaudeTab(t: Tabs, keep: Protected): string | null {
   const order = [...t.tabs].sort((a, b) => t.recent.indexOf(a.path) - t.recent.indexOf(b.path))

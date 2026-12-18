@@ -249,6 +249,9 @@ export function setViewMode(viewMode: ViewMode) {
   set({ viewMode, viewPath: getApp().selected })
 }
 
+/** Puts `absPath` on its diff tab, shown whenever its tab is in front. */
+export const showDiff = (absPath: string) => set({ viewMode: 'diff', viewPath: absPath })
+
 /** Selects a file and opens it on its diff tab. */
 export function openDiff(absPath: string, permanent = false) {
   openFile(absPath, permanent)
