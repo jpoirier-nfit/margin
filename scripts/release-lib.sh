@@ -29,6 +29,22 @@ release_version_gt() {
   ((a3 > b3))
 }
 
+# Prints the version after $1 for bump kind $2 (major, minor or patch): 1.2.3 gives 2.0.0, 1.3.0 or 1.2.4.
+# Returns 2, printing nothing, when $1 is not valid, $2 is another word, or the result needs a tenth digit.
+release_next_version() {
+  local a b c next
+  release_valid_version "$1" || return 2
+  IFS=. read -r a b c <<<"$1"
+  case "$2" in
+    major) next="$((a + 1)).0.0" ;;
+    minor) next="${a}.$((b + 1)).0" ;;
+    patch) next="${a}.${b}.$((c + 1))" ;;
+    *) return 2 ;;
+  esac
+  release_valid_version "$next" || return 2
+  printf '%s\n' "$next"
+}
+
 # Reads tag names (v1.2.3, refs/tags/v1.2.3, or `git ls-remote --tags` lines) on stdin and prints
 # the highest valid version without the v. Prints nothing when there is none.
 release_highest_tag() {

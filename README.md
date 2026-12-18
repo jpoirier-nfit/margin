@@ -88,8 +88,9 @@ and paste again.
 ---
 
 <sub>Built with Tauri, React and Rust. Curious how it works or want to help? See
-[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: merge to main, bump the versions
-with a PR (`task bump-version -- X.Y.Z`), then run Cut release in the Actions tab; review the draft and publish
-it. Details are under Releasing in CLAUDE.md.</sub>
+[CLAUDE.md](CLAUDE.md) and [docs/PLAN.md](docs/PLAN.md). For maintainers: merge to main, then run Cut release
+in the Actions tab and pick a bump (major, minor, patch, or current to release the version the files already
+say); it commits the bump to main, tags it and builds a draft release. Review the draft and publish it. Details
+are under Releasing in CLAUDE.md.</sub>
 
 License: MIT. If you use or redistribute it, keep the copyright notice.
