@@ -41,3 +41,9 @@ export function errorText(e: unknown): string {
   const text = String(e).replace(/^Error: /, '')
   return text === 'DESTINATION_EXISTS' ? 'Something with that name already exists where it came from.' : text
 }
+
+/** The conflict dialog's title; it says when the item already there is left out of the tree. */
+export function conflictTitle(source: string, destDir: string, existingHidden: boolean, showHiddenInTree: boolean): string {
+  const note = existingHidden && !showHiddenInTree ? ' (hidden in the tree)' : ''
+  return `"${nameOf(source)}" already exists in "${nameOf(destDir)}"${note}`
+}

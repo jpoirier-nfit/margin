@@ -59,7 +59,7 @@ const fs = vi.hoisted(() => {
     if (cmd.startsWith('file_ops_') && !(a.flags as { master: boolean }).master) throw new Error('File operations are off in Settings.')
     switch (cmd) {
       case 'list_dir':
-        return [...nodes.keys()].filter((p) => p.slice(0, p.lastIndexOf('/')) === a.path).map((p) => ({ name: name(p), path: p, is_dir: nodes.get(p) === 'dir' }))
+        return [...nodes.keys()].filter((p) => p.slice(0, p.lastIndexOf('/')) === a.path).map((p) => ({ name: name(p), path: p, is_dir: nodes.get(p) === 'dir', hidden: name(p) === '.DS_Store' }))
       case 'file_ops_move': return transfer('move', a)
       case 'file_ops_copy': return transfer('copy', a)
       case 'file_ops_trash':
@@ -360,5 +360,18 @@ describe('what the owner made this session, which the tree keeps on screen', () 
     const sel = selectAll(treeRows(listing, { showHidden: false, keep: [], git: {}, dirtyDirs: new Set() }).map((x) => x.path))
     await ops.perform('/r', { op: 'trash', paths: sel.paths })
     expect(fs.list()).toEqual(['/T/1-a.md', '/r/.DS_Store'])
+  })
+})
+
+describe('the conflict question', () => {
+  it.each([
+    ['.DS_Store', true],
+    ['a.md', false],
+  ])('says whether the existing %s is flagged hidden', async (n, hidden) => {
+    fs.reset({ [`/r/${n}`]: 'file', '/r/docs': 'dir', [`/r/docs/${n}`]: 'file' })
+    const running = ops.transfer('/r', 'copy', [`/r/${n}`], '/r/docs', null)
+    await vi.waitFor(() => expect(ops.getFileOps().conflict).toMatchObject({ source: `/r/${n}`, existingHidden: hidden }))
+    ops.getFileOps().conflict!.answer({ answer: 'cancel', all: false })
+    await running
   })
 })

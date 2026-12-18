@@ -27,6 +27,8 @@ export interface ConflictQuestion {
   source: string
   destDir: string
   remaining: number
+  /** The item already there matches a hidden-file pattern, so the tree may not show it. */
+  existingHidden: boolean
   answer: (r: AskResult) => void
 }
 
@@ -190,22 +192,30 @@ export async function perform(root: string, action: FileAction, pane: string | n
   }
 }
 
-/** Asks the conflict dialog about one item. */
-const ask = (destDir: string) => (source: string, remaining: number) =>
+/** Asks the conflict dialog about one item; `hiddenNames` are the lowercased names in `destDir` flagged hidden. */
+const ask = (destDir: string, hiddenNames: ReadonlySet<string> = new Set()) => (source: string, remaining: number) =>
   new Promise<AskResult>((resolve) =>
-    set({ conflict: { source, destDir, remaining, answer: (r) => { set({ conflict: null }); resolve(r) } } }),
+    set({
+      conflict: {
+        source, destDir, remaining, existingHidden: hiddenNames.has(nameOf(source).toLowerCase()),
+        answer: (r) => { set({ conflict: null }); resolve(r) },
+      },
+    }),
   )
 
 /** Moves or copies `sources` into `destDir`, asking about each name that is taken there. */
 export async function transfer(root: string, op: 'move' | 'copy', sources: string[], destDir: string, pane: string | null) {
   sources = topLevel(sources)
   let existing: string[] = []
+  const hiddenNames = new Set<string>()
   try {
-    existing = (await api.listDir(destDir, false)).map((e) => e.name)
+    const entries = await api.listDir(destDir, false)
+    existing = entries.map((e) => e.name)
+    entries.forEach((e) => e.hidden && hiddenNames.add(e.name.toLowerCase()))
   } catch {
     // the backend reports a missing folder when the operation runs
   }
-  const answers = await resolveConflicts(findConflicts(sources, destDir, existing), ask(destDir))
+  const answers = await resolveConflicts(findConflicts(sources, destDir, existing), ask(destDir, hiddenNames))
   if (!answers) return null
   const action = transferAction(op, sources, destDir, answers)
   if (!action) {
