@@ -6,6 +6,8 @@ mod git_auth;
 mod git_ops;
 mod hidden;
 mod notes_ops;
+#[cfg(test)]
+mod perf_tree;
 mod release_sys;
 mod release_update;
 mod search_ops;

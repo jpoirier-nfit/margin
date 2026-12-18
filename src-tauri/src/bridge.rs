@@ -1361,6 +1361,7 @@ mod tests {
             json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
             json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}),
             tool("margin_get_state", json!({})),
+            tool("margin_get_state", json!({"recent": false})),
             tool("margin_read_file", json!({"path": "a.txt"})),
             tool("margin_list_notes", json!({})),
             tool("margin_open_file", json!({"path": "a.txt"})),
@@ -1396,5 +1397,223 @@ mod tests {
         assert!(seen.lock().unwrap().is_empty(), "a page probing the port is not activity");
         assert_eq!(http(port, Some(TOKEN), &ping).0, 200);
         assert_eq!(*seen.lock().unwrap(), ["ping"]);
+    }
+
+    // --- reads on a large tree ---------------------------------------------------------------
+
+    use crate::perf_tree;
+
+    fn large_ui() -> Mutex<UiState> {
+        let root = perf_tree::large().root();
+        Mutex::new(UiState {
+            root: Some(root.to_string_lossy().into_owned()),
+            selected: Some(root.join("repo-007/src/mod1/f3.rs").to_string_lossy().into_owned()),
+            ..Default::default()
+        })
+    }
+
+    /// Timings of each part of `margin_get_state` and `margin_list_notes` on the large tree. A report,
+    /// not a check: `cargo test --lib profile_reads -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn profile_reads_on_the_large_tree() {
+        let tree = perf_tree::large();
+        let root = tree.root().to_string_lossy().into_owned();
+        let ui = large_ui();
+        let snap = ui.lock().unwrap().clone();
+        let hide = crate::hidden::current();
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        println!(
+            "tree: {} visible files ({} notes), {} under node_modules/target, built in {:.0} ms",
+            tree.visible_files, tree.notes, tree.skipped_files, ms(tree.build)
+        );
+        let first = Instant::now();
+        fs_ops::recent_files(&root, 10, true, 0.0, &hide, false).unwrap();
+        println!("recent_files(limit 10), first call: {:.1} ms", ms(first.elapsed()));
+        let rows = [
+            ("recent_files(limit 10, respect ignore)", perf_tree::median(5, || drop(fs_ops::recent_files(&root, 10, true, 0.0, &hide, false)))),
+            ("recent_files(limit 0, respect ignore)", perf_tree::median(5, || drop(fs_ops::recent_files(&root, 0, true, 0.0, &hide, false)))),
+            ("recent_files(limit 0, no ignore)", perf_tree::median(5, || drop(fs_ops::recent_files(&root, 0, false, 0.0, &hide, false)))),
+            ("git_repo_state", perf_tree::median(5, || drop(git_repo_state(&snap, &root)))),
+            ("tools/call margin_get_state", perf_tree::median(5, || drop(call(&ui, "margin_get_state", json!({})))))  ,
+            ("tools/call margin_list_notes", perf_tree::median(5, || drop(call(&ui, "margin_list_notes", json!({}))))),
+            ("tools/list", perf_tree::median(5, || {
+                let body = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+                drop(post(&headers(&[]), &body, &ui, &Mutex::new(vec![])));
+            })),
+        ];
+        for (what, t) in rows {
+            println!("{what}: median {:.2} ms", ms(t));
+        }
+        let walked = fs_ops::recent_files(&root, 0, true, 0.0, &hide, false).unwrap();
+        let unfiltered = fs_ops::recent_files(&root, 0, false, 0.0, &hide, false).unwrap();
+        println!(
+            "files listed: {} respecting ignore, {} without ({} hidden by the hide rules)",
+            walked.files.len(),
+            unfiltered.files.len(),
+            walked.hidden
+        );
+    }
+
+    fn structured(reply: Value) -> Value {
+        reply["result"]["structuredContent"].clone()
+    }
+
+    /// Calls `tool` until its answer is complete (not stale), at most for `limit`.
+    fn settled(ui: &Mutex<UiState>, tool: &str, args: Value, flag: &str, limit: Duration) -> Value {
+        let started = Instant::now();
+        loop {
+            let out = structured(call(ui, tool, args.clone()));
+            if out[flag] != json!(true) || started.elapsed() > limit {
+                return out;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn paths(list: &Value) -> Vec<String> {
+        list.as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap().to_string()).collect()
+    }
+
+    const WARM_LIMIT: Duration = Duration::from_millis(50);
+
+    #[test]
+    fn get_state_and_list_notes_answer_a_large_tree_warm_in_under_50_ms() {
+        let ui = large_ui();
+        settled(&ui, "margin_get_state", json!({}), "recent_stale", Duration::from_secs(60));
+        settled(&ui, "margin_list_notes", json!({}), "stale", Duration::from_secs(60));
+        let state = perf_tree::median(5, || drop(call(&ui, "margin_get_state", json!({}))));
+        let notes = perf_tree::median(5, || drop(call(&ui, "margin_list_notes", json!({}))));
+        assert!(state < WARM_LIMIT, "margin_get_state median {state:?}");
+        assert!(notes < WARM_LIMIT, "margin_list_notes median {notes:?}");
+    }
+
+    #[test]
+    fn fresh_answers_on_a_large_tree_match_a_direct_walk_field_for_field() {
+        let tree = perf_tree::large();
+        let root = tree.root().to_string_lossy().into_owned();
+        let ui = large_ui();
+        let hide = crate::hidden::current();
+        let state = settled(&ui, "margin_get_state", json!({}), "recent_stale", Duration::from_secs(60));
+        let want: Vec<String> = fs_ops::recent_files(&root, 10, true, 0.0, &hide, false).unwrap().files.into_iter().map(|e| e.path).collect();
+        assert_eq!(paths(&state["recent_changed"]), want, "the 10 newest, newest first");
+        let first = &state["recent_changed"][0];
+        assert!(first["modified"].is_number() && first["age_seconds"].is_number());
+        assert_eq!(state["git"]["branch"], "main");
+        assert_eq!(state["git"]["repo"], tree.root().join("repo-007").to_string_lossy().as_ref());
+
+        let notes = settled(&ui, "margin_list_notes", json!({}), "stale", Duration::from_secs(60));
+        let all = fs_ops::recent_files(&root, 0, true, 0.0, &hide, false).unwrap().files;
+        let want: Vec<&fs_ops::Entry> = all.iter().filter(|e| is_note_path(Path::new(&e.path))).collect();
+        assert_eq!(want.len(), tree.notes);
+        let got = notes["notes"].as_array().unwrap();
+        assert_eq!(got.len(), MAX_NOTES);
+        assert_eq!(notes["truncated"], true, "360 notes, 200 shown");
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!((g["path"].as_str().unwrap(), g["size"].as_u64().unwrap(), g["modified"].as_f64().unwrap()), (w.path.as_str(), w.size, w.mtime));
+        }
+        let ages: Vec<f64> = got.iter().map(|n| n["modified"].as_f64().unwrap()).collect();
+        assert!(ages.windows(2).all(|w| w[0] >= w[1]), "newest first");
+    }
+
+    #[test]
+    fn the_large_tree_answers_leave_out_ignored_skipped_and_hidden_files() {
+        let ui = large_ui();
+        let notes = settled(&ui, "margin_list_notes", json!({"dir": "repo-003"}), "stale", Duration::from_secs(60));
+        assert_eq!(notes["notes"].as_array().unwrap().len(), perf_tree::NOTES_PER_REPO);
+        let state = settled(&ui, "margin_get_state", json!({}), "recent_stale", Duration::from_secs(60));
+        for p in paths(&state["recent_changed"]) {
+            for junk in ["/node_modules/", "/target/", "/.git/", ".DS_Store", "build.log"] {
+                assert!(!p.contains(junk), "{p}");
+            }
+        }
+    }
+
+    #[test]
+    fn get_state_with_recent_false_skips_the_list_and_keeps_the_rest() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::write(root.join("a.md"), "a").unwrap();
+        let ui = Mutex::new(UiState { root: Some(root.to_string_lossy().into_owned()), dirty: true, ..Default::default() });
+        let s = structured(call(&ui, "margin_get_state", json!({"recent": false})));
+        assert!(s.get("recent_changed").is_none(), "{s}");
+        assert_eq!((s["root"].clone(), s["note_has_unsaved_edits"].clone()), (json!(root.to_string_lossy()), json!(true)));
+        let full = structured(call(&ui, "margin_get_state", json!({"recent": true})));
+        assert_eq!(full["recent_changed"].as_array().unwrap().len(), 1);
+        assert_eq!(full["recent_stale"], false);
+        assert!(is_tool_error(&call(&ui, "margin_get_state", json!({"recent": "no"}))), "a non-boolean is refused");
+    }
+
+    #[test]
+    fn get_state_schema_documents_the_optional_recent_flag() {
+        let tools = tool_definitions();
+        let state = &tools[0];
+        assert_eq!(state["name"], "margin_get_state");
+        assert_eq!(state["inputSchema"]["properties"]["recent"]["type"], "boolean");
+        assert!(state["inputSchema"].get("required").is_none(), "recent is optional");
+    }
+
+    #[test]
+    fn list_notes_reports_freshness() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::write(root.join("a.md"), "a").unwrap();
+        let n = structured(call(&ui_for(&root), "margin_list_notes", json!({})));
+        assert_eq!((n["stale"].clone(), n["truncated"].clone()), (json!(false), json!(false)));
+        assert!(n["age_ms"].is_u64(), "{n}");
+    }
+
+    #[test]
+    fn a_note_written_after_the_first_answer_shows_up_within_the_refresh_bound() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::write(root.join("first.md"), "1").unwrap();
+        let ui = ui_for(&root);
+        assert_eq!(structured(call(&ui, "margin_list_notes", json!({})))["notes"].as_array().unwrap().len(), 1);
+        fs::write(root.join("second.md"), "2").unwrap();
+        let bound = Duration::from_secs(5) + Duration::from_secs(2);
+        let started = Instant::now();
+        let (notes, recent) = loop {
+            let notes = paths(&structured(call(&ui, "margin_list_notes", json!({})))["notes"]);
+            let recent = paths(&structured(call(&ui, "margin_get_state", json!({})))["recent_changed"]);
+            let want = root.join("second.md").to_string_lossy().into_owned();
+            if (notes.contains(&want) && recent.contains(&want)) || started.elapsed() > bound {
+                break (notes, recent);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(notes.len(), 2, "{notes:?} after {:?}", started.elapsed());
+        assert_eq!(recent.len(), 2, "{recent:?}");
+        assert!(notes[0].ends_with("second.md"), "newest first");
+    }
+
+    #[test]
+    fn a_new_root_is_answered_from_its_own_files() {
+        let (a, b) = (tempdir().unwrap(), tempdir().unwrap());
+        let (a, b) = (fs::canonicalize(a.path()).unwrap(), fs::canonicalize(b.path()).unwrap());
+        fs::write(a.join("in-a.md"), "a").unwrap();
+        fs::write(b.join("in-b.md"), "b").unwrap();
+        let ui = ui_for(&a);
+        assert!(paths(&structured(call(&ui, "margin_get_state", json!({})))["recent_changed"])[0].ends_with("in-a.md"));
+        ui.lock().unwrap().root = Some(b.to_string_lossy().into_owned());
+        let recent = paths(&structured(call(&ui, "margin_get_state", json!({})))["recent_changed"]);
+        let notes = paths(&structured(call(&ui, "margin_list_notes", json!({})))["notes"]);
+        assert_eq!(recent, [b.join("in-b.md").to_string_lossy()]);
+        assert_eq!(notes, [b.join("in-b.md").to_string_lossy()]);
+    }
+
+    #[test]
+    fn lists_never_follow_a_symlink_out_of_the_root() {
+        let (d, outside) = (tempdir().unwrap(), tempdir().unwrap());
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::write(root.join("inside.md"), "i").unwrap();
+        fs::write(outside.path().join("escaped.md"), "e").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("linkdir")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("escaped.md"), root.join("link.md")).unwrap();
+        let ui = ui_for(&root);
+        let want = [root.join("inside.md").to_string_lossy().into_owned()];
+        assert_eq!(paths(&structured(call(&ui, "margin_list_notes", json!({})))["notes"]), want);
+        assert_eq!(paths(&structured(call(&ui, "margin_get_state", json!({})))["recent_changed"]), want);
+        assert!(is_tool_error(&call(&ui, "margin_list_notes", json!({"dir": "linkdir"}))));
     }
 }
