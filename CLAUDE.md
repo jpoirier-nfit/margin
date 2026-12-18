@@ -320,27 +320,33 @@ of `recent_cache::LIMITS`:
   of the monotonic and the wall clock, so a listing from before the Mac slept is stale after it wakes.
 - An older listing is returned at once with `stale: true` while one background walk replaces it. A folder with no
   listing waits up to 1 s (`cold_wait`), then gets the running walk's partial result, stale and truncated.
-- A walk counts every entry it meets (files, folders, hidden and unreadable entries) and stops at 2,000,000 entries
-  (`max_entries`), at 30 s (`max_walk`) or when cancelled, and then marks its result truncated. A walk still running
-  10 s past `max_walk` (`watchdog_slack`) is abandoned by the next request: its result is never stored and another
-  walk may start. A walk that panics or whose thread cannot start leaves no walk recorded.
-- At most 2 walks run at once (`max_walks`) and 8 folders are kept (`max_folders`). Past 8, a folder with no walk
+- A walk counts every entry it meets (files, folders, hidden and unreadable entries); a tree of up to 2,000,000
+  entries (`max_entries`) is complete, and the walk marks its result truncated when it meets one more, reaches 30 s
+  (`max_walk`) or is cancelled. A walk still running 10 s past `max_walk` (`watchdog_slack`) is abandoned by the next
+  request: its result is never stored. A walk whose thread cannot start leaves no walk recorded, and so does one that
+  panics in a build that unwinds (debug and test); release builds set `panic = "abort"`, so a panic there ends Margin.
+- At most 2 walk threads are alive at once (`max_walks`), counted until each thread exits, abandoned ones included;
+  a folder other than the open root may start one only while fewer than `max_walks - 1` are alive, so the open root
+  always has a slot. A folder whose thread is still alive starts no new walk and keeps getting its stale (or empty
+  and truncated) answer. A walk hung in the filesystem therefore holds its slot until the kernel returns, and with
+  both slots held no folder refreshes until one does. 8 folders are kept (`max_folders`). Past 8, a folder with no walk
   running is dropped, other folders before the open root, oldest walk first; when every kept folder has a walk
   running, the request is answered empty, stale and truncated, and its folder is not kept. Worst case this holds
   8 x 2 x 210 stored entries plus two walks' buffers of 528, each entry at most two 1,024-byte paths: under 10 MB.
 - Walks start only for a request (no periodic walk, no file watcher); one may finish after the request that started
   it returned. New hide rules (a new `Arc` from `hidden::set_current`) drop a folder's listing and cancel its walk;
   another root is another key.
-- The git branch: the first ask for a repository runs git and waits up to 10 s (`git_timeout`), answering no
-  branch when git does not finish; later asks get the last answer at once, flagged `stale` in `git` once it is 5 s
-  old, while one background check replaces it. A check past `git_timeout` no longer blocks a new one. Past 8
-  repositories the one answered longest ago is dropped.
+- The git branch: the first ask for a repository runs git and waits up to 10 s (`git_timeout`); when git does not
+  finish, `git` is `{"repo", "branch": null, "stale": true}`. Concurrent first asks share one git run. Later asks get
+  the last answer at once, flagged `stale` once it is 5 s old, while one background check replaces it. A repository
+  starts no new check while its last one is alive, and at most 2 git threads are alive at once (`max_git_checks`);
+  past that a first ask answers the unknown, stale branch at once. Past 8 repositories the one answered longest ago
+  is dropped.
 
 `margin_get_state` adds `recent_stale`, `recent_truncated` and `recent_age_ms`, and `git.stale`; its optional
 `recent: false` leaves out `recent_changed`. `margin_list_notes` adds `stale` and `age_ms`; its `truncated` covers
-more than 200 notes or a stopped walk. A file Margin itself writes appears after the TTL like any other change. Time
-the calls on
-a running app with (reads `bridge.json`, never prints the token):
+more than 200 notes or a stopped walk. A file Margin itself writes appears like any other change: on the first call
+answered from a walk that started after the write. Time the calls on a running app with (reads `bridge.json`, never prints the token):
 
 ```sh
 B="$HOME/Library/Application Support/Margin/bridge.json"; P=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["port"])' "$B"); for t in margin_get_state margin_list_notes; do python3 -c 'import json,sys;print("Authorization: Bearer "+json.load(open(sys.argv[1]))["token"])' "$B" | curl -s -o /dev/null -w "$t %{http_code} %{time_total}s\n" -H @- -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$t\"}}" "http://127.0.0.1:$P/mcp"; done
