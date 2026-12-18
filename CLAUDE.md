@@ -116,12 +116,14 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   reshaping one needs a new storage key version, or old saved state breaks the app on launch.
 - **Markdown links.** A link opens a file only through `openLinkedFile` in `followLink.ts`: the path resolved against
   the viewed file's folder must be inside the open folder both as written and after `canonicalize_path` (a symlink
-  escaping the root is refused), and then goes through `openFile` like the tree. A missing file says "File not
-  found", a path outside "Outside the open folder"; a folder is revealed in the tree (`revealFolder`). `http:` and
-  `https:` open in the browser (`openUrl`); every other scheme (`mailto:`, `javascript:`, `data:`, `vbscript:`) and
-  `//host` do nothing. File and heading links render with no `href`, so a middle click or the context menu cannot
-  point the window at them; Cmd-click acts like a click. The href and resolved path appear only as tooltip text.
-  A link in a file the AI opened follows the same path and no other.
+  escaping the root is refused), and the canonical path that passed the check goes through `openFile` (as a bridge
+  open does), so a symlink changed after the check cannot redirect it. A missing file says "File not found", a path
+  outside "Outside the open folder"; a folder is revealed in the tree (`revealFolder`). `http:` and `https:` (any
+  case) open in the browser (`openUrl`), except a `localhost` or `*.localhost` host, the app's own origins, which
+  does nothing; so does every other scheme (`mailto:`, `javascript:`, `data:`, `vbscript:`, `blob:`, `tauri:`,
+  `asset:`, `file:` with another host) and `//host`. Only a web link renders an `href`: every other link has none,
+  so a middle click or the context menu cannot point the window at it. Cmd-click acts like a click. The href and
+  resolved path appear only as tooltip text. A link in a file the AI opened follows the same path and no other.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
 
 ## Running and shipping a change
@@ -375,10 +377,15 @@ other states. Sample data is fictional by design; never put real paths or file n
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.
 - Markdown link details (`resolveLink`): the path part is percent-decoded once, then `.`, `..` and repeated slashes
   collapse; a query is dropped; `#L42`, `#L42-L50` and `#L42-50` jump to line 42 through `jumpTo` (the Markdown
-  viewer switches to Source for it); any other fragment is a heading. `file.ts:42` is a file named `file.ts:42`, and
-  backslashes have no meaning. `file:` links need an empty or `localhost` host. Heading ids are GitHub's slug with
-  the `user-content-` prefix (the one footnotes use), so a heading never takes an app id; `#x` finds
-  `user-content-x` inside its own preview only. A heading in another Markdown file waits in `anchorTo` until that
-  file's preview mounts. A link that fails shows a tab notice and keeps no broken style.
+  viewer switches to Source for it); any other fragment is a heading. A bare `file.ts:42` or `notes:v2.md` reads as a
+  scheme and does nothing; `./file.ts:42` is a file named `file.ts:42`. `%23` and `%3F` are `#` and `?` in a name.
+  Backslashes have no meaning. `file:` links need an empty or `localhost` host. Heading ids are GitHub's slug with
+  the `user-content-` prefix, so a heading never takes an app id; footnotes use `footnote-` (`clobberPrefix`), so
+  `# fn-1` never shares a footnote's id, and a footnote reference keeps its id for its back link. `#x` finds
+  `user-content-x` inside its own preview only; `#top` with no such heading goes to the top. A line or heading
+  request (`jumpTo`, `anchorTo`) is set before the open, so `useTabScroll` does not put back the tab's saved scroll
+  (`restoresScroll` in `tabs.ts`); a heading in another Markdown file waits in `anchorTo` until that file's preview
+  mounts. `dropLinkRequests` clears a request the view cannot use (a refused open, a picture or PDF, a load error,
+  Markdown in Source mode, a table). A link that fails shows a tab notice and keeps no broken style.
 - Tabs are keyed by the path they were opened with. The bridge sends canonical paths and the tree sends the path it
   lists, so a file the tree reaches through a symlinked folder inside the root can have two tabs, one per path.
