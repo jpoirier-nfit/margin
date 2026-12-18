@@ -17,9 +17,9 @@ export function setFileOps(patch: Partial<FileOpsSettings>) {
   update({ ...settings, fileOps: { ...settings.fileOps, ...patch } })
 }
 
-/** Replaces the web pane bookmarks; the lists come from the checks in `webBookmarks.ts`. */
-export function setWebBookmarks(webBookmarks: WebBookmark[]) {
-  update({ ...settings, webBookmarks })
+/** Replaces the web pane bookmarks; the lists come from the checks in `webBookmarks.ts`. The id counter only grows. */
+export function setWebBookmarks(webBookmarks: WebBookmark[], seq = settings.webBookmarkSeq) {
+  update({ ...settings, webBookmarks, webBookmarkSeq: Math.max(seq, settings.webBookmarkSeq) })
 }
 
 export function useSettings(): Settings {

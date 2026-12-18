@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addBookmark, editBookmark, MAX_BOOKMARK_NAME, MAX_BOOKMARKS, nextBookmarkId, parseBookmarks, removeBookmark, setBookmarkLocked, type WebBookmark,
+  addBookmark, bookmarkSeq, editBookmark, MAX_BOOKMARK_NAME, MAX_BOOKMARKS, parseBookmarks, removeBookmark, setBookmarkLocked, type WebBookmark,
 } from './webBookmarks'
 
 const A: WebBookmark = { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }
@@ -52,10 +52,19 @@ describe('parseBookmarks', () => {
 
 describe('bookmark list edits', () => {
   it('adds with the next id and the normalized address', () => {
-    const r = addBookmark([A], { name: ' Docs ', url: 'http://localhost:3000' })
-    expect(r).toEqual({ ok: true, id: 'b2', list: [A, { id: 'b2', name: 'Docs', url: 'http://localhost:3000/', locked: false }] })
-    expect(nextBookmarkId([])).toBe('b1')
-    expect(nextBookmarkId([{ ...A, id: 'b9' }, B])).toBe('b10')
+    const r = addBookmark([A], { name: ' Docs ', url: 'http://localhost:3000' }, 1)
+    expect(r).toEqual({ ok: true, id: 'b2', seq: 2, list: [A, { id: 'b2', name: 'Docs', url: 'http://localhost:3000/', locked: false }] })
+    expect(bookmarkSeq([], 0)).toBe(0)
+    expect(bookmarkSeq([{ ...A, id: 'b9' }, B], 3)).toBe(9)
+  })
+
+  it('never gives out a removed id again', () => {
+    const added = addBookmark([A, B], { name: 'Third', url: 'http://localhost:4000/' }, 2)
+    if (!added.ok) throw new Error(added.reason)
+    expect(added.id).toBe('b3')
+    const after = removeBookmark(added.list, 'b3')
+    const again = addBookmark(after, { name: 'Fourth', url: 'http://localhost:5000/' }, added.seq)
+    expect(again).toMatchObject({ ok: true, id: 'b4', seq: 4 })
   })
 
   it.each([
@@ -65,14 +74,15 @@ describe('bookmark list edits', () => {
     ['an empty name', { name: ' ', url: 'http://localhost:1/' }, /name/],
     ['an address another bookmark has', { name: 'x', url: 'http://127.0.0.1:8080' }, /"Dashboard" already opens/],
   ])('refuses %s', (_, input, reason) => {
-    const r = addBookmark([A], input)
+    const r = addBookmark([A], input, 1)
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.reason).toMatch(reason)
   })
 
   it('refuses one past the cap', () => {
     const full = Array.from({ length: MAX_BOOKMARKS }, (_, i) => ({ ...B, id: `b${i + 1}`, url: `http://localhost:${i + 1}/` }))
-    expect(addBookmark(full, { name: 'x', url: 'http://localhost:9999/' }).ok).toBe(false)
+    expect(addBookmark(full, { name: 'x', url: 'http://localhost:9999/' }, MAX_BOOKMARKS).ok).toBe(false)
+    expect(addBookmark([], { name: 'x', url: 'http://localhost:9999/' }, 999_999_999).ok).toBe(false)
   })
 
   it('edits name and address, keeps the lock, and may keep its own address', () => {

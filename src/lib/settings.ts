@@ -4,7 +4,7 @@
  *  throws. */
 
 import { readJson } from './persisted'
-import { parseBookmarks, type WebBookmark } from './webBookmarks'
+import { bookmarkSeq, parseBookmarks, type WebBookmark } from './webBookmarks'
 
 export const SETTINGS_KEY = 'margin.settings.v1'
 
@@ -23,6 +23,8 @@ export interface FileOpsSettings {
 export interface Settings {
   fileOps: FileOpsSettings
   webBookmarks: WebBookmark[]
+  /** The number of the last bookmark id given out (`bookmarkSeq`). */
+  webBookmarkSeq: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,6 +38,7 @@ export const DEFAULT_SETTINGS: Settings = {
     newFileAnyType: false,
   },
   webBookmarks: [],
+  webBookmarkSeq: 0,
 }
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
@@ -52,7 +55,8 @@ export function parseSettings(raw: string | null): Settings {
   const fileOps = Object.fromEntries(
     (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], k in s && FAIL_CLOSED.includes(k) ? false : d[k])]),
   ) as unknown as FileOpsSettings
-  return { fileOps, webBookmarks: parseBookmarks(json.webBookmarks) }
+  const webBookmarks = parseBookmarks(json.webBookmarks)
+  return { fileOps, webBookmarks, webBookmarkSeq: bookmarkSeq(webBookmarks, json.webBookmarkSeq) }
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>

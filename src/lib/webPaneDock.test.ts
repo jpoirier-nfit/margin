@@ -64,7 +64,7 @@ beforeEach(async () => {
 describe('restoreLayout', () => {
   it('brings back web panes with their bookmark ids, including one whose bookmark is gone', () => {
     const api = fakeApi()
-    d.restoreLayout(api as unknown as DockviewApi, () => saved({ 'web:1': { component: 'web', params: { bookmark: 'b1' } }, 'web:4': { component: 'web', params: { bookmark: 'gone' } } }), [])
+    d.restoreLayout(api as unknown as DockviewApi, () => saved({ 'web:1': { component: 'web', params: { bookmark: 'b1' } }, 'web:4': { component: 'web', params: { bookmark: 'gone' } } }), [], [B1, B2])
     expect(ids(api)).toEqual(['tree', 'viewer', 'web:1', 'web:4'])
     expect(api.getPanel('web:4')?.params).toEqual({ bookmark: 'gone' })
   })
@@ -73,14 +73,29 @@ describe('restoreLayout', () => {
     const { MAX_WEB_PANES } = await import('./panes')
     const many = Object.fromEntries(Array.from({ length: MAX_WEB_PANES + 2 }, (_, i) => [`web:${i + 1}`, { component: 'web', params: { bookmark: 'b1' } }]))
     const api = fakeApi()
-    d.restoreLayout(api as unknown as DockviewApi, () => saved(many), [])
+    d.restoreLayout(api as unknown as DockviewApi, () => saved(many), [], [B1, B2])
     expect(ids(api).filter((id) => id.startsWith('web:'))).toEqual(Array.from({ length: MAX_WEB_PANES }, (_, i) => `web:${i + 1}`))
+  })
+
+  it('keeps locked panes first and names the locked ones it could not keep', async () => {
+    const { MAX_WEB_PANES } = await import('./panes')
+    const unlocked = Array.from({ length: MAX_WEB_PANES }, (_, i) => [`web:${i + 1}`, { component: 'web', params: { bookmark: 'b2' } }])
+    const locked = [9, 10].map((n) => [`web:${n}`, { component: 'web', params: { bookmark: 'b1' } }])
+    const api = fakeApi()
+    expect(d.restoreLayout(api as unknown as DockviewApi, () => saved(Object.fromEntries([...unlocked, ...locked])), [], [B1, B2])).toEqual([])
+    expect(ids(api).filter((id) => id.startsWith('web:'))).toEqual(['web:1', 'web:2', 'web:3', 'web:4', 'web:9', 'web:10'])
+    const allLocked = Array.from({ length: MAX_WEB_PANES + 1 }, (_, i) => [`web:${i + 1}`, { component: 'web', params: { bookmark: 'b1' } }])
+    const api2 = fakeApi()
+    const lost = d.restoreLayout(api2 as unknown as DockviewApi, () => saved(Object.fromEntries(allLocked)), [], [B1, B2])
+    expect(lost).toEqual(['Dashboard'])
+    expect(d.lostLockedNotice(lost)).toMatch(/these locked ones were not restored: Dashboard/)
+    expect(d.lostLockedNotice([])).toBeNull()
   })
 
   it('falls back to the default layout when the saved one is broken or unreadable', () => {
     for (const read of [() => saved({ 'web:1': { component: 'browser' } }), () => '{nope', () => { throw new Error('denied') }]) {
       const api = fakeApi()
-      d.restoreLayout(api as unknown as DockviewApi, read, [])
+      d.restoreLayout(api as unknown as DockviewApi, read, [], [B1, B2])
       expect(ids(api)).toEqual(['tree', 'viewer', 'recent', 'git', 'changes'])
     }
   })
@@ -88,7 +103,7 @@ describe('restoreLayout', () => {
   it('still caps split panes and puts back the always-open panes', () => {
     const api = fakeApi()
     const splits = Object.fromEntries([1, 2, 3, 4].map((i) => [`split:${i}`, { component: 'split', params: { path: `/a/${i}` } }]))
-    d.restoreLayout(api as unknown as DockviewApi, () => saved(splits), [])
+    d.restoreLayout(api as unknown as DockviewApi, () => saved(splits), [], [B1, B2])
     expect(ids(api)).toEqual(['tree', 'viewer', 'split:1', 'split:2', 'split:3'])
   })
 })

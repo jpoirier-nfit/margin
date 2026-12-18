@@ -23,12 +23,12 @@ import { SearchBox } from './SearchBox'
 import { components, PANES } from './paneComponents'
 import { WebPaneMenu } from './WebPaneSettings'
 import { getSettings } from './lib/settingsStore'
-import { addFilesPane, balanceAtSash, balanceLayout, dockAllFloating, resetLayout, restoreLayout, setDock, snapFloatingDrag, togglePane } from './lib/dock'
+import { addFilesPane, balanceAtSash, balanceLayout, dockAllFloating, lostLockedNotice, resetLayout, restoreLayout, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
 import { isLockedPane, isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
+  dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, setTabNotice, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -103,7 +103,8 @@ export default function App() {
   const onReady = (e: DockviewReadyEvent) => {
     dock.current = e.api
     setDock(e.api)
-    restoreLayout(e.api, () => localStorage.getItem(LAYOUT_KEY), REMOVED_PANES)
+    const lost = lostLockedNotice(restoreLayout(e.api, () => localStorage.getItem(LAYOUT_KEY), REMOVED_PANES, getSettings().webBookmarks))
+    if (lost) setTabNotice(lost)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     // A sash drag fires this on every frame: the save waits for a pause, and the View menu re-renders

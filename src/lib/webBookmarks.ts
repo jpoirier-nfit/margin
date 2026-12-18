@@ -16,6 +16,10 @@ export const MAX_BOOKMARK_NAME = 80
 const ID = /^b[1-9][0-9]{0,8}$/
 
 type Result = { ok: true; list: WebBookmark[]; id: string } | { ok: false; reason: string }
+type AddResult = { ok: true; list: WebBookmark[]; id: string; seq: number } | { ok: false; reason: string }
+
+/** The highest id number ever given out. */
+const MAX_SEQ = 999_999_999
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -41,8 +45,15 @@ export function parseBookmarks(v: unknown): WebBookmark[] {
   return out
 }
 
-/** One above the highest id in use. */
-export const nextBookmarkId = (list: readonly WebBookmark[]) => `b${Math.max(0, ...list.map((b) => Number(b.id.slice(1)))) + 1}`
+/**
+ * The number of the last id given out: the saved one, or the highest id in the list when that is higher. A new
+ * bookmark takes the next number, so an id is never given out twice and a pane left open for a removed bookmark
+ * never shows another one.
+ */
+export function bookmarkSeq(list: readonly WebBookmark[], saved: unknown): number {
+  const n = typeof saved === 'number' && Number.isInteger(saved) && saved > 0 && saved <= MAX_SEQ ? saved : 0
+  return Math.max(n, ...list.map((b) => Number(b.id.slice(1))))
+}
 
 function checked(list: readonly WebBookmark[], input: { name: string; url: string }, self?: string): { ok: true; name: string; url: string } | { ok: false; reason: string } {
   const name = cleanName(input.name)
@@ -54,12 +65,15 @@ function checked(list: readonly WebBookmark[], input: { name: string; url: strin
   return { ok: true, name, url: url.url }
 }
 
-export function addBookmark(list: readonly WebBookmark[], input: { name: string; url: string; locked?: boolean }): Result {
+/** Adds a bookmark with the id after `seq` (`bookmarkSeq`); the result carries the new `seq` to save. */
+export function addBookmark(list: readonly WebBookmark[], input: { name: string; url: string; locked?: boolean }, seq: number): AddResult {
   if (list.length >= MAX_BOOKMARKS) return { ok: false, reason: `Margin keeps at most ${MAX_BOOKMARKS} bookmarks.` }
+  const next = bookmarkSeq(list, seq) + 1
+  if (next > MAX_SEQ) return { ok: false, reason: 'No bookmark ids are left.' }
   const c = checked(list, input)
   if (!c.ok) return c
-  const id = nextBookmarkId(list)
-  return { ok: true, id, list: [...list, { id, name: c.name, url: c.url, locked: input.locked === true }] }
+  const id = `b${next}`
+  return { ok: true, id, seq: next, list: [...list, { id, name: c.name, url: c.url, locked: input.locked === true }] }
 }
 
 export function editBookmark(list: readonly WebBookmark[], id: string, input: { name: string; url: string }): Result {

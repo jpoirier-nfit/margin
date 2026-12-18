@@ -13,7 +13,12 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined })
 vi.mock('../lib/api', () => ({ api: { webPaneProbe: async () => true } }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
 
-const { confirmCloseLocked, openInBrowser, WEB_FRAME_SANDBOX, WebPaneBody } = await import('./WebPane')
+vi.mock('../lib/settingsStore', async (orig) => {
+  const real = await orig<typeof import('../lib/settingsStore')>()
+  return { ...real, useSettings: real.getSettings }
+})
+const { confirmCloseLocked, openInBrowser, WEB_FRAME_SANDBOX, WebPane, WebPaneBody } = await import('./WebPane')
+const { setWebBookmarks } = await import('../lib/settingsStore')
 import type { WebPaneTarget, WebPaneView } from '../lib/webPanes'
 
 const target: WebPaneTarget = { ok: true, bookmark: { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }, url: 'http://127.0.0.1:8080/' }
@@ -90,5 +95,21 @@ describe('header actions', () => {
       message: '"Dashboard" is a locked web pane. Close it anyway?',
       options: { title: 'Locked web pane', kind: 'warning', okLabel: 'Close', cancelLabel: 'Keep open' },
     })
+  })
+})
+
+describe('the pane', () => {
+  const fakeApi = { id: 'web:1', isVisible: true, onDidVisibilityChange: () => ({ dispose: () => {} }), setTitle: () => {} }
+  const renderPane = () => renderToStaticMarkup(<WebPane {...({ api: fakeApi, params: { bookmark: 'b1' } } as unknown as Parameters<typeof WebPane>[0])} />)
+
+  it("never frames Margin's own origin (dev mode serves the app from http://localhost:1420)", () => {
+    vi.stubGlobal('location', { origin: 'http://localhost:1420' })
+    setWebBookmarks([{ id: 'b1', name: 'Self', url: 'http://localhost:1420/', locked: false }])
+    const html = renderPane()
+    expect(html).toContain('This address is not allowed')
+    expect(html).not.toContain('<iframe')
+    vi.stubGlobal('location', { origin: 'tauri://localhost' })
+    expect(renderPane()).toContain('Connecting to localhost:1420')
+    vi.unstubAllGlobals()
   })
 })

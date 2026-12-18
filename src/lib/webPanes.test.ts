@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { homePosition, isBrokenLayout, isCloseablePane, isWebPane, MAX_WEB_PANES, nextWebPaneId } from './panes'
 import type { WebBookmark } from './webBookmarks'
 import {
-  closeWebPane, initialWebPaneView, lockedBookmark, openWebPaneNotice, resolveWebPane, webPaneShowing, webPaneStep, type WebPaneEvent, type WebPaneView,
+  blockedNoticePane, closeWebPane, initialWebPaneView, lockedBookmark, openWebPaneNotice, resolveWebPane, webPaneShowing, webPaneStep, type WebPaneEvent, type WebPaneView,
 } from './webPanes'
 
 const LOCKED: WebBookmark = { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }
@@ -142,5 +142,19 @@ describe('webPaneStep', () => {
     ['show while shown changes nothing', [{ type: 'show' }], { phase: 'checking', attempt: 1 }],
   ] as [string, WebPaneEvent[], WebPaneView][])('%s', (_, events, want) => {
     expect(run(initialWebPaneView(true), ...events)).toEqual(want)
+  })
+})
+
+describe('blockedNoticePane', () => {
+  const pane = (id: string, visible = true) => ({ id, visible })
+  it.each([
+    ['the active web pane', [pane('web:1'), pane('web:2')], 'web:2', 'web:2'],
+    ['the only web pane on screen when another pane is active', [pane('web:1'), pane('web:2', false), pane('viewer')], 'viewer', 'web:1'],
+    ['no pane when several are on screen and none is active', [pane('web:1'), pane('web:2'), pane('viewer')], 'viewer', null],
+    ['no pane when the active web pane is hidden and two others show', [pane('web:1', false), pane('web:2'), pane('web:3')], 'web:1', null],
+    ['no pane when none is on screen', [pane('web:1', false)], undefined, null],
+    ['never a pane that is not a web pane', [pane('split:1')], 'split:1', null],
+  ] as [string, { id: string; visible: boolean }[], string | undefined, string | null][])('goes to %s', (_, panes, active, want) => {
+    expect(blockedNoticePane(panes, active)).toBe(want)
   })
 })

@@ -38,7 +38,7 @@ describe('settings', () => {
 
   it('round-trips through the store under its own key', () => {
     const store = memoryStore()
-    const changed = { fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false }, webBookmarks: [{ id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }] }
+    const changed = { fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false }, webBookmarks: [{ id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }], webBookmarkSeq: 4 }
     saveSettings(changed, store)
     expect(Object.keys(store.data)).toEqual([SETTINGS_KEY])
     expect(SETTINGS_KEY).toBe('margin.settings.v1')
@@ -48,11 +48,18 @@ describe('settings', () => {
   it('keeps the file switches when the bookmarks are garbage, and the bookmarks when the switches are', () => {
     const bm = [{ id: 'b1', name: 'App', url: 'http://localhost:8080/', locked: false }]
     expect(parseSettings(JSON.stringify({ fileOps: { rename: false }, webBookmarks: 'lots' }))).toEqual({
-      fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false }, webBookmarks: [],
+      fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false }, webBookmarks: [], webBookmarkSeq: 0,
     })
-    expect(parseSettings(JSON.stringify({ fileOps: 7, webBookmarks: bm }))).toEqual({ ...DEFAULT_SETTINGS, webBookmarks: bm })
+    expect(parseSettings(JSON.stringify({ fileOps: 7, webBookmarks: bm }))).toEqual({ ...DEFAULT_SETTINGS, webBookmarks: bm, webBookmarkSeq: 1 })
     const mixed = [...bm, { id: 'b2', name: 'Remote', url: 'https://example.com/', locked: true }, 'junk']
     expect(parseSettings(JSON.stringify({ webBookmarks: mixed })).webBookmarks).toEqual(bm)
+  })
+
+  it('the id counter never goes below an id in use and ignores garbage', () => {
+    const bm = [{ id: 'b7', name: 'App', url: 'http://localhost:8080/', locked: false }]
+    expect(parseSettings(JSON.stringify({ webBookmarks: bm, webBookmarkSeq: 12 })).webBookmarkSeq).toBe(12)
+    expect(parseSettings(JSON.stringify({ webBookmarks: bm, webBookmarkSeq: 3 })).webBookmarkSeq).toBe(7)
+    for (const seq of ['9', -1, 1.5, 1e12, null]) expect(parseSettings(JSON.stringify({ webBookmarks: bm, webBookmarkSeq: seq })).webBookmarkSeq).toBe(7)
   })
 
   it('a store that throws loads the defaults', () => {

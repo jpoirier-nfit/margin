@@ -1,9 +1,10 @@
+import { ask } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { useState } from 'react'
 import { openWebPane } from './lib/dock'
 import { MAX_WEB_PANES } from './lib/panes'
 import { getSettings, setWebBookmarks, useSettings } from './lib/settingsStore'
-import { addBookmark, editBookmark, removeBookmark, setBookmarkLocked } from './lib/webBookmarks'
+import { addBookmark, editBookmark, removeBookmark, setBookmarkLocked, type WebBookmark } from './lib/webBookmarks'
 import { openWebPaneNotice } from './lib/webPanes'
 import { LockMark } from './panes/WebPane'
 
@@ -12,6 +13,24 @@ export const WEB_PANES_GUIDE = 'https://github.com/jpoirier-nfit/margin/blob/mai
 /** Opens a bookmark's web pane; the notice to show when nothing opened, else null. */
 export function openBookmark(id: string): string | null {
   return openWebPaneNotice(openWebPane(id, getSettings().webBookmarks), MAX_WEB_PANES)
+}
+
+/** Asks before a locked bookmark is deleted or unlocked. True means go ahead. */
+export const confirmLockedChange = (b: WebBookmark, what: 'delete' | 'unlock'): Promise<boolean> =>
+  ask(
+    what === 'delete'
+      ? `"${b.name}" is locked. Delete the bookmark? A pane open for it shows that it was removed.`
+      : `Unlock "${b.name}"? Its pane then closes without asking.`,
+    { title: 'Locked web pane', kind: 'warning', okLabel: what === 'delete' ? 'Delete' : 'Unlock', cancelLabel: 'Keep' },
+  )
+
+/** Deletes or unlocks a bookmark, asking first when it is locked; `confirm` is the question. */
+export async function changeBookmark(id: string, what: 'delete' | 'unlock', confirm = confirmLockedChange): Promise<boolean> {
+  const b = getSettings().webBookmarks.find((x) => x.id === id)
+  if (!b || (b.locked && !(await confirm(b, what)))) return false
+  const list = getSettings().webBookmarks
+  setWebBookmarks(what === 'delete' ? removeBookmark(list, id) : setBookmarkLocked(list, id, false))
+  return true
 }
 
 /** The "Web panes" part of the View menu: one item per bookmark. */
@@ -57,9 +76,10 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
   }
   const save = () => {
     const list = getSettings().webBookmarks
-    const r = editing ? editBookmark(list, editing, { name, url }) : addBookmark(list, { name, url })
+    const { webBookmarkSeq } = getSettings()
+    const r = editing ? { ...editBookmark(list, editing, { name, url }), seq: webBookmarkSeq } : addBookmark(list, { name, url }, webBookmarkSeq)
     if (!r.ok) return setProblem(r.reason)
-    setWebBookmarks(r.list)
+    setWebBookmarks(r.list, r.seq)
     clear()
   }
 
@@ -75,7 +95,13 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
               <span className="dim ellipsis settings-help" title={b.url}>{b.url}</span>
             </span>
             <label title="Locked: the pane's tab shows a lock, its x asks first, and Reset layout keeps it">
-              <input type="checkbox" checked={b.locked} onChange={(e) => setWebBookmarks(setBookmarkLocked(getSettings().webBookmarks, b.id, e.target.checked))} />
+              <input
+                type="checkbox"
+                checked={b.locked}
+                onChange={(e) =>
+                  e.target.checked ? setWebBookmarks(setBookmarkLocked(getSettings().webBookmarks, b.id, true)) : void changeBookmark(b.id, 'unlock')
+                }
+              />
               Lock
             </label>
             <button
@@ -99,10 +125,11 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
             </button>
             <button
               title="Delete this bookmark; a pane open for it shows that it was removed"
-              onClick={() => {
-                setWebBookmarks(removeBookmark(getSettings().webBookmarks, b.id))
-                if (editing === b.id) clear()
-              }}
+              onClick={() =>
+                void changeBookmark(b.id, 'delete').then((gone) => {
+                  if (gone && editing === b.id) clear()
+                })
+              }
             >
               Delete
             </button>

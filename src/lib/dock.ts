@@ -42,7 +42,7 @@ export function defaultLayout(api: DockviewApi) {
  * Shows the saved layout (`margin.layout.v1`, read by `read`), or the default one when there is none or it cannot be
  * restored, without the `removed` panes; then applies the pane caps, the always-open panes and the minimum sizes.
  */
-export function restoreLayout(api: DockviewApi, read: () => string | null, removed: readonly string[]) {
+export function restoreLayout(api: DockviewApi, read: () => string | null, removed: readonly string[], bookmarks: readonly WebBookmark[]): string[] {
   try {
     const saved = read()
     const layout = saved && withoutPanels(JSON.parse(saved), removed)
@@ -55,11 +55,16 @@ export function restoreLayout(api: DockviewApi, read: () => string | null, remov
     defaultLayout(api)
   }
   capSplitPanes(api)
-  capWebPanes(api)
+  const lost = capWebPanes(api, bookmarks)
   ensureLockedPanes(api)
   guardLockedPanes(api)
   applyMinimums(api)
+  return lost
 }
+
+/** The notice for locked web panes a restored layout could not keep, or null. */
+export const lostLockedNotice = (names: readonly string[]) =>
+  names.length ? `Margin keeps at most ${MAX_WEB_PANES} web panes, so these locked ones were not restored: ${names.join(', ')}.` : null
 
 /** Reset layout: the default panes, plus every locked web pane that was open. */
 export function resetLayout(api: DockviewApi, bookmarks: readonly WebBookmark[]) {
@@ -144,9 +149,17 @@ export function openWebPane(id: string, bookmarks: readonly WebBookmark[]): 'ope
   return 'opened'
 }
 
-/** Closes the web panes past the first `MAX_WEB_PANES` in the layout. */
-export function capWebPanes(api: Pick<DockviewApi, 'panels' | 'removePanel'>) {
-  api.panels.filter((p) => isWebPane(p.id)).slice(MAX_WEB_PANES).forEach((p) => api.removePanel(p))
+/**
+ * Keeps at most `MAX_WEB_PANES` web panes, locked ones first, each kind in layout order. Returns the names of the
+ * locked panes it closed, so the owner hears about them.
+ */
+export function capWebPanes(api: Pick<DockviewApi, 'panels' | 'removePanel'>, bookmarks: readonly WebBookmark[]): string[] {
+  const web = api.panels.filter((p) => isWebPane(p.id))
+  const locked = web.filter((p) => lockedBookmark(p.params, bookmarks))
+  const keep = new Set([...locked, ...web.filter((p) => !locked.includes(p))].slice(0, MAX_WEB_PANES))
+  const gone = web.filter((p) => !keep.has(p))
+  gone.forEach((p) => api.removePanel(p))
+  return gone.map((p) => lockedBookmark(p.params, bookmarks)?.name).filter((n): n is string => n !== undefined)
 }
 
 /** Closes the split panes past the first `MAX_SPLIT_PANES` in the layout: a restored layout never holds more than the cap. */

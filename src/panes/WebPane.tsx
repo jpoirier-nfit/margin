@@ -4,8 +4,9 @@ import { ask } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { api as backend } from '../lib/api'
+import { getDock } from '../lib/dock'
 import { useSettings } from '../lib/settingsStore'
-import { appOrigin, initialWebPaneView, resolveWebPane, webPaneStep, type WebPaneTarget, type WebPaneView } from '../lib/webPanes'
+import { appOrigin, blockedNoticePane, initialWebPaneView, resolveWebPane, webPaneStep, type WebPaneTarget, type WebPaneView } from '../lib/webPanes'
 import { checkWebUrl } from '../lib/webUrl'
 
 /**
@@ -142,7 +143,11 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
     }
   }, [view.phase, view.attempt, url])
   useEffect(() => {
-    const off = listen<string>('web-pane-blocked', (e) => api.isVisible && setNotice(String(e.payload)))
+    const off = listen<string>('web-pane-blocked', (e) => {
+      const dock = getDock()
+      const panes = (dock?.panels ?? []).map((p) => ({ id: p.id, visible: p.api.isVisible }))
+      if (blockedNoticePane(panes, dock?.activePanel?.id) === api.id) setNotice(String(e.payload))
+    })
     return () => void off.then((f) => f(), () => undefined)
   }, [api])
 

@@ -60,6 +60,16 @@ export async function closeWebPane(
   return true
 }
 
+/**
+ * The web pane that shows a refused navigation. The guard cannot say which frame tried it, so the notice goes to the
+ * web pane in front when it is the active pane, else to the only web pane on screen, else to none.
+ */
+export function blockedNoticePane(panes: readonly { id: string; visible: boolean }[], activeId: string | undefined): string | null {
+  const shown = panes.filter((p) => isWebPane(p.id) && p.visible)
+  if (activeId !== undefined && shown.some((p) => p.id === activeId)) return activeId
+  return shown.length === 1 ? shown[0].id : null
+}
+
 /** The notice for an `openWebPane` result that opened nothing. */
 export function openWebPaneNotice(result: string, cap: number): string | null {
   if (result === 'full') return `Margin shows at most ${cap} web panes. Close one to open another.`
