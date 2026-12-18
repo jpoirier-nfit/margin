@@ -458,3 +458,8 @@ button.primary:hover { filter: brightness(1.08); }
 .web-guide summary { cursor: pointer; color: var(--fg); }
 .web-guide p { margin: 4px 0; }
 .menu-list.settings { max-height: calc(100vh - 110px); overflow-y: auto; }
+.pane-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane-body { position: relative; }
+.pane-overlay { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.pane-overlay-pane { width: 100%; height: 100%; overflow: hidden; }
+.pane-overlay-text { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-weight: 600; }

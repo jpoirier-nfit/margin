@@ -28,6 +28,8 @@ export interface TextFile {
   binary: boolean
   /** Not valid UTF-8: `content` has replacement characters in it. */
   lossy: boolean
+  /** Modification time when read, in milliseconds since the Unix epoch; 0 when unknown. */
+  mtime_ms: number
 }
 
 export interface NameHit {

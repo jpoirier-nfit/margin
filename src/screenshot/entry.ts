@@ -133,6 +133,31 @@ async function filesScene(name: string) {
   }
 }
 
+/** The AI's split pane, annotated through the pane tools' UI path: a highlighted range with a note, a span, a box, an
+ *  arrow and a label. `data-proof` holds the operation results and the model the bridge would get. */
+async function paneScene() {
+  const dock = await import('../lib/dock')
+  const panes = await import('../lib/paneControlStore')
+  const path = `${ROOT}/src/lib/api.ts`
+  dock.openSplitPane(path, 'right', false)
+  const ready = () => panes.getPane(path)?.loaded && document.querySelector('.pane-body .code .src[data-file-lines]')
+  for (let i = 0; i < 100 && !ready(); i++) await new Promise((r) => setTimeout(r, 50))
+  await new Promise((r) => setTimeout(r, 300))
+  const reply = panes.handlePaneRequest({
+    id: 1,
+    path,
+    stopOnError: false,
+    ops: [
+      { op: 'highlight', id: 'retry', line: 12, toLine: 16, startCol: null, endCol: null, colour: 'yellow', note: null },
+      { op: 'highlight', id: 'status', line: 15, toLine: 15, startCol: 10, endCol: 25, colour: 'red', note: '4xx: no retry' },
+      { op: 'draw', id: 'type', shape: 'box', anchor: 'lines', points: [{ line: 5, col: 0 }, { line: 9, col: 0 }], colour: 'blue', width: 2, text: null },
+      { op: 'draw', id: 'why', shape: 'label', anchor: 'lines', points: [{ line: 10, col: 2 }], colour: 'green', width: 2, text: 'three tries, then it gives up' },
+      { op: 'draw', id: 'point', shape: 'arrow', anchor: 'lines', points: [{ line: 10, col: 33 }, { line: 12, col: 33 }], colour: 'green', width: 2.5, text: null },
+    ],
+  }, () => true)
+  document.body.dataset.proof = JSON.stringify(reply)
+}
+
 localStorage.clear()
 /** Files views: two more views (one of the same root), and the strip's "+" menu or the toolbar options menu with
  *  Recent roots open. */
@@ -240,6 +265,7 @@ void import('../main').then(async () => {
   if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
   if (scene?.startsWith('files-')) return void setTimeout(() => filesScene(scene), 800)
   if (scene?.startsWith('views-')) return void setTimeout(() => viewsScene(scene), 800)
+  if (scene === 'panectl') return void setTimeout(() => paneScene(), 800)
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search' && scene !== 'doctabs') return
   const store = await import('../lib/store')
   if (scene === 'doctabs') {

@@ -161,6 +161,15 @@ ask you to connect it.
   opens carries the spark. While a note is open in the editor, what it opens goes to the background so your note
   keeps the keyboard. It is limited to 60 of these actions a minute. You can close anything it opened, the usual
   way, and a file you open yourself (double-click it, or its tab) becomes yours, spark gone.
+- **Pointing at things in its own pane.** In a pane Claude opened beside the preview, and nowhere else, it can
+  scroll, highlight lines or part of a line with a short note, and draw arrows, boxes, underlines, freehand lines and
+  text labels over the file, then read back what the pane shows: the visible lines, the scroll position, its
+  highlights and drawings, and whether the file changed since the pane loaded it. These marks are only on screen.
+  They are never saved, and they go when you close the pane. When a file reloads without the lines a mark was on, the
+  mark is dropped and Claude is told. Marks on lines show only where the pane shows the file's own lines: in rendered
+  Markdown (click Source to see them), a table or a hex view they are kept but not drawn, and Claude is told. Marks
+  placed on the pane itself always show. You can still scroll the pane yourself, and Claude is told when you do. It is
+  limited to 600 of these pane actions a minute, counted apart from the 60 above.
 
 ---
 
