@@ -212,8 +212,14 @@ mod tests {
         }
         assert!(media_file(&put("pdf.png", b"%PDF-1.7"), &state).is_err());
         let mut scoped = Vec::new();
-        assert!(allow_media(&put("leak.png", b"var KEY = 1;"), &state, |p| Ok(scoped.push(p.to_path_buf()))).is_err());
-        allow_media(&png, &state, |p| Ok(scoped.push(p.to_path_buf()))).unwrap();
+        assert!(allow_media(&put("leak.png", b"var KEY = 1;"), &state, |p| {
+            scoped.push(p.to_path_buf());
+            Ok(())
+        }).is_err());
+        allow_media(&png, &state, |p| {
+            scoped.push(p.to_path_buf());
+            Ok(())
+        }).unwrap();
         assert_eq!(scoped, vec![fs::canonicalize(&png).unwrap()]);
     }
 
