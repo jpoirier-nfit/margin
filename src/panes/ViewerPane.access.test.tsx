@@ -8,7 +8,8 @@ vi.mock('../lib/api', () => ({
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: () => undefined }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 
-const { Body, pdfFrameSrc } = await import('./ViewerPane')
+const { Body } = await import('./ViewerPane')
+const { pdfFrameSrc } = await import('../lib/previewAccess')
 
 describe('the preview and the asset protocol', () => {
   it.each(['/r/a.png', '/r/b.mp4', '/r/c.mp3'])('names no asset URL for %s before the backend allows it', (path) => {

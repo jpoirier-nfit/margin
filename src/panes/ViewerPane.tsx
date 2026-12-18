@@ -157,9 +157,6 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   )
 }
 
-/** The PDF frame's address: `margin-pdf:`, never the asset protocol (see `preview.rs`). */
-export const pdfFrameSrc = (path: string, rev: number) => `${api.pdfUrl(path)}?v=${rev}`
-
 /** Frames the file only once its first bytes say it is a PDF; anything else shows as text. The frame's scheme checks
  *  the bytes again as it serves them. */
 function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean }) {
@@ -167,7 +164,7 @@ function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean
   useEffect(() => {
     let live = true
     setCheck(null)
-    checkPdf(path, isPdfDump)
+    checkPdf(path, rev, isPdfDump)
       .then((c) => live && setCheck(c))
       .catch(() => live && setCheck({ kind: 'text' }))
     return () => {
@@ -175,7 +172,7 @@ function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean
     }
   }, [path, rev])
   if (check === null) return <div className="empty">Loading…</div>
-  if (check.kind === 'pdf') return <PdfFrame src={pdfFrameSrc(check.named, rev)} title={path} />
+  if (check.kind === 'pdf') return <PdfFrame src={check.src} title={path} />
   if (check.kind === 'refused') return <div className="empty">This PDF cannot be shown: {check.reason}</div>
   return (
     <>

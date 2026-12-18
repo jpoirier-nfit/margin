@@ -7,6 +7,7 @@ vi.mock('./api', () => ({
     readHex: async () => (calls.push('readHex'), fake.dump),
     allowPdf: async (p: string) => (calls.push(`allowPdf ${p}`), fake.allow()),
     allowMedia: async () => fake.media(),
+    pdfUrl: (p: string) => `margin-pdf://localhost/${encodeURIComponent(p)}`,
   },
 }))
 
@@ -18,14 +19,14 @@ describe('checkPdf', () => {
     calls.length = 0
     fake.dump = 'pdf'
     fake.allow = async () => '/real/d.pdf'
-    expect(await checkPdf('/r/link.pdf', isPdf)).toEqual({ kind: 'pdf', named: '/real/d.pdf' })
+    expect(await checkPdf('/r/link.pdf', 4, isPdf)).toEqual({ kind: 'pdf', src: 'margin-pdf://localhost/%2Freal%2Fd.pdf?v=4' })
     expect(calls).toEqual(['readHex', 'allowPdf /r/link.pdf'])
   })
 
   it('shows a file that is not a PDF as text and asks nothing', async () => {
     calls.length = 0
     fake.dump = 'html'
-    expect(await checkPdf('/r/x.pdf', isPdf)).toEqual({ kind: 'text' })
+    expect(await checkPdf('/r/x.pdf', 0, isPdf)).toEqual({ kind: 'text' })
     expect(calls).toEqual(['readHex'])
   })
 
@@ -34,7 +35,7 @@ describe('checkPdf', () => {
     fake.allow = async () => {
       throw 'not a regular file'
     }
-    expect(await checkPdf('/r/x.pdf', isPdf)).toEqual({ kind: 'refused', reason: 'not a regular file' })
+    expect(await checkPdf('/r/x.pdf', 0, isPdf)).toEqual({ kind: 'refused', reason: 'not a regular file' })
   })
 })
 

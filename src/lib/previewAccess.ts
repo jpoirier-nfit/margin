@@ -20,14 +20,17 @@ export function useMediaPath(path: string, media: boolean): string | false | nul
 /** The canonical path `allowMedia` returns for `path`, or false when the backend refuses it. */
 export const mediaPath = (path: string): Promise<string | false> => api.allowMedia(path).catch(() => false)
 
-export type PdfCheck = { kind: 'pdf'; named: string } | { kind: 'text' } | { kind: 'refused'; reason: string }
+export type PdfCheck = { kind: 'pdf'; src: string } | { kind: 'text' } | { kind: 'refused'; reason: string }
+
+/** The PDF frame's address: `margin-pdf:`, never the asset protocol (see `preview.rs`). */
+export const pdfFrameSrc = (path: string, rev: number) => `${api.pdfUrl(path)}?v=${rev}`
 
 /** What the PDF preview shows: the frame (once `allowPdf` has let it, at the canonical path it returns) when the file
  *  starts with `%PDF-`, text otherwise. */
-export async function checkPdf(path: string, isPdf: (dump: string) => boolean): Promise<PdfCheck> {
+export async function checkPdf(path: string, rev: number, isPdf: (dump: string) => boolean): Promise<PdfCheck> {
   if (!isPdf(await api.readHex(path, 5))) return { kind: 'text' }
   try {
-    return { kind: 'pdf', named: await api.allowPdf(path) }
+    return { kind: 'pdf', src: pdfFrameSrc(await api.allowPdf(path), rev) }
   } catch (e) {
     return { kind: 'refused', reason: String(e) }
   }

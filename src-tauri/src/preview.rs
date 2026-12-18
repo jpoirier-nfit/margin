@@ -27,7 +27,7 @@ use tauri::http::{Response, StatusCode, header};
 pub const PDF_SCHEME: &str = "margin-pdf";
 /// What a PDF response allows. WebKit shows nothing in a frame whose response is sandboxed, so this has no `sandbox`.
 pub const PDF_CSP: &str = "default-src 'none'";
-/// The largest PDF the preview frames; a larger one is refused.
+/// The largest PDF the preview frames; a file larger when it is opened is refused.
 pub const PDF_MAX_BYTES: u64 = 512 * 1024 * 1024;
 /// The most PDFs read at once. Each read holds the whole file in memory; one more waits for a slot.
 pub const PDF_READS: usize = 2;
@@ -147,8 +147,8 @@ fn read_allowed_pdf(uri_path: &str, allowed: &HashSet<PathBuf>) -> Result<Vec<u8
     }
     let _slot = PDF_GATE.take();
     let mut bytes = Vec::new();
-    file.take(PDF_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > PDF_MAX_BYTES || !bytes.starts_with(b"%PDF-") {
+    file.take(PDF_MAX_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if !bytes.starts_with(b"%PDF-") {
         return Err("not a PDF".into());
     }
     Ok(bytes)
