@@ -2,7 +2,7 @@ import hljs from 'highlight.js/lib/common'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
-import { canHighlight, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
+import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { useTabScroll, ViewerTabs } from '../ViewerTabs'
@@ -19,7 +19,9 @@ const LANG: Record<string, string> = {
   kt: 'kotlin', cs: 'csharp', h: 'c', hpp: 'cpp', patch: 'diff',
 }
 
-function Code({ text, path }: { text: string; path: string }) {
+/** `fileLines` says the text shown is the file's own text line for line (not pretty-printed): only then can a selection
+ *  in it report line numbers (`data-file-lines`, read by `selectionDom.ts`). */
+function Code({ text, path, fileLines = true }: { text: string; path: string; fileLines?: boolean }) {
   const html = useMemo(() => {
     if (!canHighlight(text.length)) return null
     const ext = extOf(path).replace(/^\./, '')
@@ -52,9 +54,9 @@ function Code({ text, path }: { text: string; path: string }) {
       {flash && <div className="jump-line" style={flash} />}
       <pre className="gutter">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
       {html === null ? (
-        <pre className="src">{text}</pre>
+        <pre className="src" data-file-lines={fileLines || undefined}>{text}</pre>
       ) : (
-        <pre className="src hljs" dangerouslySetInnerHTML={{ __html: html }} />
+        <pre className="src hljs" data-file-lines={fileLines || undefined} dangerouslySetInnerHTML={{ __html: html }} />
       )}
     </div>
   )
@@ -75,14 +77,6 @@ function Csv({ text, delimiter }: { text: string; delimiter: string }) {
       </tbody>
     </table>
   )
-}
-
-function prettyJson(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2)
-  } catch {
-    return text
-  }
 }
 
 function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof kindOf>; rev: number }) {
@@ -147,11 +141,11 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
         <Csv text={file.content} delimiter={extOf(path) === 'tsv' ? '\t' : ','} />
       </>
     )
-  const text = kind === 'json' && !file.truncated ? prettyJson(file.content) : file.content
+  const { text, fileLines } = displayedText(kind, file.content, file.truncated)
   return (
     <>
       {note}
-      <Code text={text} path={path} />
+      <Code text={text} path={path} fileLines={fileLines} />
     </>
   )
 }
@@ -256,7 +250,7 @@ export function ViewerPane() {
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
-      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll}>
+      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path}>
         {editing && app.root ? (
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />
         ) : (

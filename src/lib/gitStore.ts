@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { api, type Compare, type GitInfo } from './api'
+import { api, type ChangedFile, type Compare, type GitInfo } from './api'
+import { hasNoTextDiff } from './fileKind'
 import {
   defaultSelection, resolveSelection, type Mode, type RefSel, type Selection,
 } from './compare'
@@ -31,6 +32,9 @@ export interface GitState {
   /** The preview shows the diff tab only for `viewPath`. */
   viewMode: ViewMode
   viewPath: string | null
+  /** A diff the AI asked for with its own base: that file's Diff tab compares `base` with the working tree of
+   *  `repo`, whatever the Changes pane compares. In memory only; the owner's selections never change for it. */
+  aiDiff: AiDiff | null
   // persisted
   selections: Record<string, Selection>
   reviewed: Record<string, string>
@@ -62,6 +66,7 @@ let state: GitState = {
   lastSync: 0,
   viewMode: 'file',
   viewPath: null,
+  aiDiff: null,
   selections: {},
   reviewed: {},
   autoSync: false,
@@ -245,14 +250,44 @@ export const setAutoSync = (autoSync: boolean) => set({ autoSync })
 export const setSyncMinutes = (syncMinutes: number) => set({ syncMinutes })
 export const setSideBySide = (sideBySide: boolean) => set({ sideBySide })
 
+/** The owner picks File or Diff; the AI's base gives way to the Changes pane's comparison. */
 export function setViewMode(viewMode: ViewMode) {
-  set({ viewMode, viewPath: getApp().selected })
+  set({ viewMode, viewPath: getApp().selected, aiDiff: null })
 }
 
-/** Selects a file and opens it on its diff tab. */
+/** Puts `absPath` on its diff tab, shown whenever its tab is in front, with the Changes pane's comparison. */
+export const showDiff = (absPath: string) => set({ viewMode: 'diff', viewPath: absPath, aiDiff: null })
+
+export interface AiDiff {
+  path: string
+  repo: string
+  base: string
+}
+
+/** Puts `absPath` on its diff tab for the AI. With `base`, the tab compares that base with `repo`'s working tree;
+ *  without, it shows the Changes pane's comparison. One AI base at a time. */
+export const showAiDiff = (absPath: string, repo: string, base: string | null) =>
+  set({ viewMode: 'diff', viewPath: absPath, aiDiff: base ? { path: absPath, repo, base } : null })
+
+/** Drops the AI's base once no open tab shows its file. */
+export function dropAiDiffUnlessOpen(open: (path: string) => boolean) {
+  if (state.aiDiff && !open(state.aiDiff.path)) set({ aiDiff: null })
+}
+
+/** The changed-file entry the diff tab of an AI base shows: `path` relative to the repository, binary for media. */
+export const aiDiffFile = (ai: AiDiff): ChangedFile => ({
+  path: ai.path.slice(ai.repo.length + 1),
+  old_path: null,
+  status: 'modified',
+  added: null,
+  deleted: null,
+  binary: hasNoTextDiff(ai.path),
+})
+
+/** Selects a file and opens it on its diff tab with the Changes pane's comparison. */
 export function openDiff(absPath: string, permanent = false) {
   openFile(absPath, permanent)
-  set({ viewMode: 'diff', viewPath: absPath })
+  set({ viewMode: 'diff', viewPath: absPath, aiDiff: null })
 }
 
 let infoStale = false

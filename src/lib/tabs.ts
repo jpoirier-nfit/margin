@@ -42,7 +42,8 @@ export interface Protected {
 
 export interface OpenResult {
   tabs: Tabs
-  /** The tab cap is reached and every tab is pinned or dirty, so nothing was opened. */
+  /** The tab cap is reached and no tab may make room (for the owner: every tab is pinned, dirty or Claude's; for
+   *  Claude: no hidden tab and none of Claude's own), so nothing was opened. */
   refused: boolean
   /** A tab Claude opened was closed to make room for another one Claude asked for. */
   closedClaudeTab?: string
@@ -56,12 +57,14 @@ export const isUnder = (root: string, p: string) => (root === '/' ? p.startsWith
 const touch = (recent: string[], path: string) => [...recent.filter((p) => p !== path), path]
 
 /** Opens `path`: activates its tab, promoting it when `permanent`, or adds one. A new preview replaces the old preview.
- * A tab `source` marks is only set on a new tab; opening an existing file again just activates it, and shows it when hidden. */
+ * A tab `source` marks is only set on a new tab; opening an existing file again just activates it, and shows it when hidden.
+ * The owner opening a Claude tab's file deliberately (`permanent`, no `source`) makes the tab theirs. */
 export function openTab(t: Tabs, path: string, permanent: boolean, keep: Protected, source?: 'claude'): OpenResult {
   const at = t.tabs.findIndex((x) => x.path === path)
   if (at >= 0) {
     const was = t.tabs[at]
     let next = isHiddenTab(was) ? shown(was) : was
+    if (permanent && !source && isClaudeTab(next)) next = { path: next.path, permanent: true }
     if (permanent && !next.permanent) next = { ...next, permanent }
     const tabs = next === was ? t.tabs : t.tabs.map((x, i) => (i === at ? next : x))
     return { tabs: { tabs, active: path, recent: touch(t.recent, path) }, refused: false }
@@ -78,13 +81,12 @@ export function openTab(t: Tabs, path: string, permanent: boolean, keep: Protect
   let tabs = [...t.tabs, fresh]
   let recent = touch(t.recent, path)
   if (tabs.length > MAX_TABS) {
-    // A hidden tab goes first, so hidden tabs never hold the cap shut.
+    // A hidden tab goes first, so hidden tabs never hold the cap shut. A file Claude asks for may replace only the
+    // oldest tab Claude opened: the owner's tabs are never closed for Claude.
     const hidden = t.tabs.find((x) => isHiddenTab(x) && !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path))?.path ?? null
-    const victim = hidden ?? evictable(t, keep)
-    // A file Claude asks for replaces the oldest tab Claude opened rather than failing out of sight.
-    const claudeVictim = victim === null && source === 'claude' ? oldestClaudeTab(t, keep) : null
-    if (victim === null && claudeVictim === null) return { tabs: t, refused: true }
-    const gone = victim ?? claudeVictim
+    const claudeVictim = hidden === null && source === 'claude' ? oldestClaudeTab(t, keep) : null
+    const gone = hidden ?? (source === 'claude' ? claudeVictim : evictable(t, keep))
+    if (gone === null) return { tabs: t, refused: true }
     tabs = tabs.filter((x) => x.path !== gone)
     recent = recent.filter((p) => p !== gone)
     if (hidden) return { tabs: { tabs, active: path, recent }, refused: false, closedHiddenTab: hidden }
@@ -93,10 +95,27 @@ export function openTab(t: Tabs, path: string, permanent: boolean, keep: Protect
   return { tabs: { tabs, active: path, recent }, refused: false }
 }
 
-/** The least recently shown tab Claude opened that is neither pinned nor dirty. */
+/** Adds `path` as a permanent tab and leaves the active tab in front: a bridge open while the owner types in a note
+ * with unsaved edits. A new tab goes first in `recent` (shown least recently); an existing one only stops being hidden. */
+export function openTabInBackground(t: Tabs, path: string, keep: Protected, source?: 'claude'): OpenResult {
+  const at = t.tabs.findIndex((x) => x.path === path)
+  if (at >= 0) {
+    const was = t.tabs[at]
+    if (!isHiddenTab(was)) return { tabs: t, refused: false }
+    return { tabs: { ...t, tabs: t.tabs.map((x, i) => (i === at ? shown(was) : x)), recent: [path, ...t.recent] }, refused: false }
+  }
+  const opened = openTab(t, path, true, keep, source)
+  if (opened.refused) return opened
+  const stays = t.active !== null && opened.tabs.tabs.some((x) => x.path === t.active)
+  if (!stays) return opened
+  const recent = [path, ...opened.tabs.recent.filter((p) => p !== path)]
+  return { ...opened, tabs: { ...opened.tabs, active: t.active, recent } }
+}
+
+/** The least recently shown tab Claude opened that is not in front, pinned or dirty. */
 function oldestClaudeTab(t: Tabs, keep: Protected): string | null {
   const order = [...t.tabs].sort((a, b) => t.recent.indexOf(a.path) - t.recent.indexOf(b.path))
-  return order.find((x) => isClaudeTab(x) && !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path))?.path ?? null
+  return order.find((x) => isClaudeTab(x) && x.path !== t.active && !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path))?.path ?? null
 }
 
 /** The tab the cap closes: a preview tab first, otherwise the least recently shown permanent tab; never pinned or dirty. */
@@ -105,6 +124,12 @@ function evictable(t: Tabs, keep: Protected): string | null {
   const free = order.filter((x) => !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path) && !isClaudeTab(x))
   return (free.find((x) => !x.permanent) ?? free[0])?.path ?? null
 }
+
+/** Makes a tab the owner's: the Claude mark and any hiding go and it becomes permanent (a double click on it). */
+export const claimTab = (t: Tabs, path: string): Tabs =>
+  t.tabs.some((x) => x.path === path && (isClaudeTab(x) || !x.permanent))
+    ? { ...t, tabs: t.tabs.map((x) => (x.path === path ? { path: x.path, permanent: true } : x)) }
+    : t
 
 /** Makes an open tab permanent without changing the active one. */
 export const promoteTab = (t: Tabs, path: string): Tabs =>
