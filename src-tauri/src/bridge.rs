@@ -840,7 +840,7 @@ fn close_action(path: &str, ui: &UiState) -> Result<Display, String> {
 
 /// A path for `margin_close_my_tab`, checked by its text only, so a tab whose file was deleted can still close:
 /// the length and control-character checks, no `..`, inside `root` once joined. It must still match a reported tab.
-fn lexical_path(root: &Path, input: &str) -> Result<String, String> {
+pub(crate) fn lexical_path(root: &Path, input: &str) -> Result<String, String> {
     if input.len() > MAX_PATH_BYTES {
         return Err(format!("path: longer than {MAX_PATH_BYTES} bytes"));
     }

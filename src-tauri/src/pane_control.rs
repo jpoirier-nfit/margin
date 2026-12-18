@@ -10,10 +10,10 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, VecDeque},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -57,6 +57,18 @@ const RESULT_NOTE: &str = "The result is the pane model after the operations ran
 const STATUSES: [&str; 7] = ["applied", "replaced", "cleared", "clamped", "not_shown", "refused", "skipped"];
 /// Where line highlights and line-anchored shapes draw, in the highlight and draw descriptions.
 const LINE_ROWS_NOTE: &str = "Line overlays draw only over the file's own lines (view source); in rendered Markdown (how a Markdown file opens, until the owner clicks Source), a table, formatted text or hex they are kept but not drawn and the status is not_shown, while pane-anchored shapes still draw.";
+
+/// Characters into a line that column math expands tabs for (`MAX_CELL_CHARS` in `PaneOverlay.tsx`, the same number).
+pub const MAX_CELL_CHARS: usize = 10_000;
+/// How columns are drawn, in the highlight and draw descriptions.
+fn column_note() -> String {
+    let n = MAX_CELL_CHARS;
+    format!(
+        "A column is a character, a tab drawn to the next multiple of 8; past the first {},{:03} characters of a line each counts one cell and tabs are not expanded.",
+        n / 1000,
+        n % 1000
+    )
+}
 
 const TOOL_NAMES: [&str; 5] = ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch", "margin_pane_read"];
 
@@ -165,7 +177,7 @@ fn choice(obj: &Obj, key: &str, allowed: &[&'static str]) -> Result<Option<&'sta
         .transpose()
 }
 
-/// Plain text for a note or a label: 1 to `MAX_TEXT_CHARS` characters, no control, zero-width or text-direction
+/// Plain text for a note or a label: 1 to `MAX_TEXT_CHARS` characters, no control or format (`is_invisible`)
 /// characters. The UI shows it as text, never as markup.
 fn plain_text(obj: &Obj, key: &str) -> Result<Option<String>, String> {
     field(obj, key)
@@ -179,16 +191,21 @@ fn plain_text(obj: &Obj, key: &str) -> Result<Option<String>, String> {
                 return Err(format!("{key}: contains control characters; plain text on one line only"));
             }
             if s.chars().any(is_invisible) {
-                return Err(format!("{key}: contains a zero-width or text-direction character (U+200B-200F, U+202A-202E, U+2066-2069, U+FEFF)"));
+                return Err(format!("{key}: contains an invisible format character (zero-width, text-direction, soft hyphen or tag)"));
             }
             Ok(s.to_string())
         })
         .transpose()
 }
 
-/// A zero-width or text-direction character, which could hide or reorder what a note or label shows.
+/// A Unicode format character (general category Cf, Unicode 15.1): zero-width, text-direction, soft hyphen, tag and
+/// other invisible characters, which could hide or reorder what a note or label shows.
 fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    matches!(c,
+        '\u{00AD}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}' | '\u{0890}'..='\u{0891}' | '\u{08E2}'
+        | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}'
+        | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}' | '\u{110BD}' | '\u{110CD}' | '\u{13430}'..='\u{1343F}'
+        | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E007F}')
 }
 
 /// A caller id: 1 to `MAX_ID_CHARS` of ASCII letters, digits and `_.:-`. Ids are unique per pane across highlights and
@@ -401,6 +418,13 @@ impl PaneBudget {
         Ok(())
     }
 
+    /// Gives back `n` operations a call counted but no window carried out (it did not answer in time).
+    pub fn refund(&mut self, n: usize) {
+        for _ in 0..n {
+            self.recent.pop_back();
+        }
+    }
+
     pub fn remaining(&mut self, now: Instant) -> usize {
         self.expire(now);
         PANE_ACTIONS_PER_MINUTE.saturating_sub(self.recent.len())
@@ -430,11 +454,14 @@ pub struct PaneChannel {
     pending: Mutex<HashMap<u64, Option<PaneReply>>>,
     ready: Condvar,
     sender: Mutex<Option<Sender>>,
+    /// The window's `bridge-pane` listener is up (`bridge_panes_ready`); cleared when the page goes away.
+    ui_ready: AtomicBool,
 }
 
 impl PaneChannel {
+    /// A request can reach a window that listens for it: the sender is set and the UI said it is ready.
     fn connected(&self) -> bool {
-        self.sender.lock().is_ok_and(|s| s.is_some())
+        self.ui_ready.load(Ordering::SeqCst) && self.sender.lock().is_ok_and(|s| s.is_some())
     }
 
     fn ask(&self, path: &str, ops: Vec<PaneOp>, stop_on_error: bool, timeout: Duration) -> Result<PaneReply, String> {
@@ -452,7 +479,7 @@ impl PaneChannel {
             if now >= deadline {
                 pending.remove(&id);
                 return Err(format!(
-                    "Margin did not answer within {} s; the operations may still apply, so read margin_get_state",
+                    "Margin did not answer within {} s, so the operations count against no budget; they may still apply, so read margin_get_state",
                     timeout.as_secs()
                 ));
             }
@@ -615,7 +642,8 @@ pub struct PaneState {
     fingerprints: Mutex<HashMap<String, (FileStamp, Fingerprint)>>,
 }
 
-type FileStamp = (u64, Option<SystemTime>);
+/// Size, modification time, inode and change time: a file replaced by a rename keeps none of the last two.
+type FileStamp = (u64, Option<SystemTime>, u64, i64, i64);
 
 impl PaneState {
     /// Sets how requests reach the UI (the `bridge-pane` event).
@@ -623,6 +651,11 @@ impl PaneState {
         if let Ok(mut s) = self.channel.sender.lock() {
             *s = Some(sender);
         }
+    }
+
+    /// The window's `bridge-pane` listener came up (`true`) or its page is going away (`false`).
+    pub fn set_ui_ready(&self, ready: bool) {
+        self.channel.ui_ready.store(ready, Ordering::SeqCst);
     }
 
     /// Hands the UI's answer to the call waiting for `id`; false when nobody waits for it.
@@ -661,7 +694,8 @@ impl PaneState {
     /// The file's fingerprint, read again only when its size or modification time changed since the last read.
     fn fingerprint(&self, root: &Path, path: &str) -> Option<Fingerprint> {
         let md = fs::metadata(bridge::checked_file(root, path).ok()?).ok()?;
-        let stamp: FileStamp = (md.len(), md.modified().ok());
+        use std::os::unix::fs::MetadataExt;
+        let stamp: FileStamp = (md.len(), md.modified().ok(), md.ino(), md.ctime(), md.ctime_nsec());
         if let Some((seen, fp)) = self.fingerprints.lock().ok()?.get(path)
             && *seen == stamp
         {
@@ -792,11 +826,10 @@ fn owned_pane(root: &Path, args: &Value, ui: &UiState) -> Result<(String, bool),
     let checked = match bridge::checked_file(root, &input) {
         Ok(real) => real.to_string_lossy().into_owned(),
         Err(e) => {
-            let named = if Path::new(&input).is_absolute() { PathBuf::from(&input) } else { root.join(&input) };
-            let named_str = named.to_string_lossy();
-            let inside = named.starts_with(root) && !named.components().any(|c| c == std::path::Component::ParentDir);
-            if inside && fs::symlink_metadata(&named).is_err() && ai_panes(ui).any(|p| p == named_str) {
-                return Ok((named_str.into_owned(), true));
+            let Ok(named) = bridge::lexical_path(root, &input) else { return Err(e) };
+            let in_git = Path::new(&named).strip_prefix(root).is_ok_and(|rel| rel.components().any(|c| c.as_os_str() == ".git"));
+            if !in_git && fs::symlink_metadata(&named).is_err() && ai_panes(ui).any(|p| p == named) {
+                return Ok((named, true));
             }
             return Err(e);
         }
@@ -847,7 +880,12 @@ pub fn call(name: &str, args: &Value, ui: &UiState, shared: &Shared) -> Result<V
             return Err(NOT_READY.into());
         }
         shared.panes.budget.lock().map_err(|e| e.to_string())?.take(send.len(), Instant::now())?;
-        shared.panes.channel.ask(&path, send, stop_on_error, REPLY_TIMEOUT)?
+        let n = send.len();
+        shared.panes.channel.ask(&path, send, stop_on_error, REPLY_TIMEOUT).inspect_err(|_| {
+            if let Ok(mut budget) = shared.panes.budget.lock() {
+                budget.refund(n);
+            }
+        })?
     };
     if let Some(e) = reply.error {
         return Err(format!("pane closed: {}", clip(&e, MAX_REASON_CHARS)));
@@ -952,7 +990,9 @@ pub fn tool_definitions() -> Vec<Value> {
     let limit = format!(
         "At most {PANE_ACTIONS_PER_MINUTE} pane actions a minute, counted apart from the display actions; margin_get_state says how many are left."
     );
-    let drive = |when: &str, what: &str| format!("{} {when} {what} Only a split pane the AI opened can be driven. {limit} {RESULT_NOTE}", bridge::DISPLAY_NOTE);
+    let drive = |when: &str, what: &str| {
+        format!("{} {when} {what} Only a split pane the AI opened can be driven; when its file was deleted only clearing works and the result says file_gone. {limit} {RESULT_NOTE}", bridge::DISPLAY_NOTE)
+    };
     let hand = json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false});
     let palette = json!({"type": "string", "enum": PALETTE, "description": "A colour from Margin's palette"});
     let id = json!({"type": "string", "description": format!("Your id for it, 1 to {MAX_ID_CHARS} letters, digits or _.:-; unique per pane, and adding with an id that exists replaces it")});
@@ -1004,14 +1044,14 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "margin_pane_highlight",
             "title": "Highlight lines in the AI's pane",
-            "description": drive("Use it to mark the lines or the part of a line you mean in your split pane.", &format!("Adds a highlight of a line range, or of a span within one line, with an optional note, or clears one by id or all of them. The pane holds at most a fixed number (caps in the pane model); highlights follow their line numbers and are dropped, with a notice, when the file reloads without those lines. Highlights are never saved. {LINE_ROWS_NOTE}")),
+            "description": drive("Use it to mark the lines or the part of a line you mean in your split pane.", &format!("Adds a highlight of a line range, or of a span within one line, with an optional note, or clears one by id or all of them. The pane holds at most a fixed number (caps in the pane model); highlights follow their line numbers and are dropped, with a notice, when the file reloads without those lines. Highlights are never saved. {LINE_ROWS_NOTE} {}", column_note())),
             "inputSchema": with_path(&highlight_props, &["path"]),
             "annotations": hand
         }),
         json!({
             "name": "margin_pane_draw",
             "title": "Draw over the AI's pane",
-            "description": drive("Use it to point at something in your split pane with an arrow, a box, an underline, a freehand line or a text label.", &format!("Adds a shape anchored to lines or to the pane, or clears one by id or all of them. Labels are plain text. Drawings are never saved. {LINE_ROWS_NOTE}")),
+            "description": drive("Use it to point at something in your split pane with an arrow, a box, an underline, a freehand line or a text label.", &format!("Adds a shape anchored to lines or to the pane, or clears one by id or all of them. Labels are plain text. Drawings are never saved. {LINE_ROWS_NOTE} {}", column_note())),
             "inputSchema": with_path(&draw_props, &["path"]),
             "annotations": hand
         }),
@@ -1035,7 +1075,7 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "margin_pane_read",
             "title": "Read the AI's pane",
-            "description": format!("Read-only. Use it to see what your split pane shows before you point at it. Returns the lines the pane shows, numbered (or from_line to to_line), read from disk like margin_read_file (binary refused, at most max_bytes of text, default {}, at most {}), with the pane model: total lines, visible range, scroll, highlights, drawings, the file's fingerprint and stale when the file changed and the pane has not reloaded yet. {MODEL_NOTE}", bridge::DEFAULT_READ_BYTES, bridge::HARD_READ_BYTES),
+            "description": format!("Read-only. Use it to see what your split pane shows before you point at it. Returns the lines the pane shows, numbered (or from_line to to_line), read from disk like margin_read_file (binary refused, at most max_bytes of text, default {}, at most {}), with the pane model: total lines, visible range, scroll, highlights, drawings, the file's fingerprint and stale when the file changed and the pane has not reloaded yet. When the file was deleted the error starts with file gone. {MODEL_NOTE}", bridge::DEFAULT_READ_BYTES, bridge::HARD_READ_BYTES),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1059,6 +1099,13 @@ pub fn bridge_pane_reply(state: State<BridgeState>, id: u64, reply: PaneReply) -
     state.shared.panes.deliver(id, reply)
 }
 
+/// The window's `bridge-pane` listener is up (`true`), or its page is going away (`false`). Until it is up a drive call
+/// fails at once with "not ready" and spends nothing.
+#[tauri::command]
+pub fn bridge_panes_ready(state: State<BridgeState>, ready: bool) {
+    state.shared.panes.set_ui_ready(ready);
+}
+
 /// The UI's models of its AI panes, pushed whenever one changes.
 #[tauri::command]
 pub fn bridge_report_panes(state: State<BridgeState>, models: Vec<PaneModel>) {
@@ -1070,6 +1117,7 @@ mod tests {
     use super::*;
     use crate::bridge::{Config, Display, PaneInfo, Request, TabInfo, handle};
     use tempfile::tempdir;
+    use std::path::PathBuf;
 
     const TOKEN: &str = "p4ne-p4ne-p4ne-p4ne-p4ne-p4ne-p4ne-p4ne-p4ne-p4ne-p4ne-p4ne-abcd";
 
@@ -1170,6 +1218,7 @@ mod tests {
                 s.panes.deliver(req.id, reply);
             }
         }));
+        shared.panes.set_ui_ready(true);
         Rig { _dir: d, _outside: outside, root, shared, ui }
     }
 
@@ -1714,21 +1763,36 @@ mod tests {
     }
 
     #[test]
-    fn notes_and_labels_refuse_zero_width_and_text_direction_characters() {
+    fn notes_and_labels_refuse_every_format_character() {
         let rig = rig();
         let a = rig.at("a.txt");
-        for c in ['\u{200B}', '\u{200F}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}', '\u{FEFF}'] {
+        let ranges: [(u32, u32); 21] = [
+            (0xAD, 0xAD), (0x600, 0x605), (0x61C, 0x61C), (0x6DD, 0x6DD), (0x70F, 0x70F), (0x890, 0x891), (0x8E2, 0x8E2),
+            (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064), (0x2066, 0x206F), (0xFEFF, 0xFEFF),
+            (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD), (0x13430, 0x1343F), (0x1BCA0, 0x1BCA3),
+            (0x1D173, 0x1D17A), (0xE0000, 0xE007F), (0xE0041, 0xE0041),
+        ];
+        let mut refused = vec![];
+        for (lo, hi) in ranges {
+            for n in [lo, lo + (hi - lo) / 2, hi] {
+                let c = char::from_u32(n).unwrap();
+                assert!(is_invisible(c), "U+{n:04X}");
+                refused.push(c);
+            }
+        }
+        for c in ['\u{200C}', '\u{202C}', '\u{2061}', '\u{2068}', '\u{206A}', '\u{061C}', '\u{E0020}'] {
             let text = format!("ok{c}ok");
             let note = call(&rig, "margin_pane_highlight", json!({"path": a, "id": "n", "line": 1, "note": text}));
-            assert!(error_text(&note).contains("zero-width or text-direction"), "{c:?}: {note}");
+            assert!(error_text(&note).contains("invisible format character"), "{c:?}: {note}");
             let label = call(&rig, "margin_pane_draw", json!({"path": a, "id": "l", "shape": "label", "points": [{"line": 1}], "text": text}));
-            assert!(error_text(&label).contains("zero-width or text-direction"), "{c:?}: {label}");
+            assert!(error_text(&label).contains("invisible format character"), "{c:?}: {label}");
         }
-        for fine in ["\u{2010}dash", "\u{2065}", "\u{2030}", "\u{2070}"] {
-            assert!(!is_error(&call(&rig, "margin_pane_highlight", json!({"path": a, "id": "n", "line": 1, "note": fine}))), "{fine:?}");
+        let neighbours = ['\u{AC}', '\u{AE}', '\u{5FF}', '\u{606}', '\u{61B}', '\u{61D}', '\u{200A}', '\u{2010}', '\u{2029}', '\u{202F}', '\u{205F}', '\u{2065}', '\u{2070}', '\u{FEFE}', '\u{FFF8}', '\u{FFFC}', '\u{E0080}', '\u{E9}'];
+        for c in neighbours {
+            assert!(!is_invisible(c), "{c:?}");
         }
-        assert!(rig.sent().iter().all(|r| r.ops.iter().all(|o| matches!(o, PaneOp::Highlight { .. }))));
-        assert_eq!(rig.sent().len(), 4);
+        assert!(!is_error(&call(&rig, "margin_pane_highlight", json!({"path": a, "id": "n", "line": 1, "note": "\u{2010}dash \u{E9}"}))));
+        assert_eq!(rig.sent().len(), 1, "a refused note reaches no UI");
     }
 
     #[test]
@@ -1738,6 +1802,32 @@ mod tests {
         let reply = raw_call(&unwired, "margin_pane_scroll", json!({"path": rig.at("a.txt"), "edge": "top"})).0;
         assert!(error_text(&reply).contains("not ready for pane actions"), "{reply}");
         assert_eq!(unwired.panes.actions_left(), PANE_ACTIONS_PER_MINUTE);
+
+        // Wired, but the window's listener is not up (not yet, or the page went away): refused at once, nothing spent.
+        let a = rig.at("a.txt");
+        rig.shared.panes.set_ui_ready(false);
+        let reply = call(&rig, "margin_pane_scroll", json!({"path": a, "edge": "top"}));
+        assert!(error_text(&reply).contains("not ready for pane actions"), "{reply}");
+        assert!(rig.sent().is_empty());
+        assert_eq!(rig.left(), PANE_ACTIONS_PER_MINUTE);
+        rig.shared.panes.set_ui_ready(true);
+        assert!(!is_error(&call(&rig, "margin_pane_scroll", json!({"path": a, "edge": "top"}))));
+        assert_eq!(rig.left(), PANE_ACTIONS_PER_MINUTE - 1);
+
+        // A window that never answers: the call gives up after REPLY_TIMEOUT and the operations are given back.
+        rig.answer(|_| None);
+        let started = Instant::now();
+        let reply = call(&rig, "margin_pane_batch", json!({"path": a, "ops": [{"op": "scroll", "edge": "top"}, {"op": "scroll", "edge": "bottom"}]}));
+        assert!(started.elapsed() >= REPLY_TIMEOUT);
+        assert!(error_text(&reply).contains("count against no budget"), "{reply}");
+        assert_eq!(rig.left(), PANE_ACTIONS_PER_MINUTE - 1, "only the answered call counts");
+        let mut b = PaneBudget::default();
+        let t = Instant::now();
+        b.take(5, t).unwrap();
+        b.refund(2);
+        assert_eq!(b.remaining(t), PANE_ACTIONS_PER_MINUTE - 3);
+        b.refund(10);
+        assert_eq!(b.remaining(t), PANE_ACTIONS_PER_MINUTE);
     }
 
     #[test]
@@ -1775,30 +1865,72 @@ mod tests {
         let sent = rig.sent().len();
         assert!(is_error(&call(&rig, "margin_pane_highlight", json!({"path": outside, "action": "clear"}))));
         assert_eq!(rig.sent().len(), sent);
+        // Nor a gone path under .git, or the folder itself, even when a forged report names it.
+        let root = rig.root.to_string_lossy().into_owned();
+        for forged in [rig.at(".git/gone"), root.clone(), format!("{root}/")] {
+            rig.shared.ui.lock().unwrap().panes.push(PaneInfo { id: "split:8".into(), kind: "split".into(), path: Some(forged.clone()), opened_by: "ai".into(), ..Default::default() });
+        }
+        for path in [rig.at(".git/gone"), root.clone(), ".git/gone".into()] {
+            let reply = call(&rig, "margin_pane_highlight", json!({"path": path, "action": "clear"}));
+            assert!(is_error(&reply) && !error_text(&reply).contains("file gone"), "{path}: {reply}");
+        }
+        assert_eq!(rig.sent().len(), sent);
         let s = out(&call(&rig, "margin_get_state", json!({})));
         assert!(s["pane_models"][0]["fingerprint"].is_null());
     }
 
     #[test]
-    fn the_fingerprint_is_read_again_only_when_the_size_or_modification_time_changes() {
+    fn the_fingerprint_is_read_again_only_when_the_file_s_stamp_changes() {
         let rig = rig();
         let a = rig.at("a.txt");
         let panes = &rig.shared.panes;
         let first = panes.fingerprint(&rig.root, &a).unwrap();
+        // While the stamp holds, the cached fingerprint is what comes back, whatever it says.
+        let planted = Fingerprint { hash: "planted".into(), ..first.clone() };
+        panes.fingerprints.lock().unwrap().get_mut(&a).unwrap().1 = planted.clone();
+        assert_eq!(panes.fingerprint(&rig.root, &a).unwrap(), planted);
+        // A file put in its place by a rename, with the same size and modification time, is read again.
         let mtime = fs::metadata(&a).unwrap().modified().unwrap();
         let same_size = fs::read_to_string(&a).unwrap().replace("line 1\n", "LINE 1\n");
-        fs::write(&a, &same_size).unwrap();
-        fs::File::options().write(true).open(&a).unwrap().set_modified(mtime).unwrap();
-        assert_eq!(panes.fingerprint(&rig.root, &a).unwrap(), first, "same size and time: the cached fingerprint");
-        fs::File::options().write(true).open(&a).unwrap().set_modified(mtime + Duration::from_secs(1)).unwrap();
+        let tmp = rig.at("a.txt.new");
+        fs::write(&tmp, &same_size).unwrap();
+        fs::File::options().write(true).open(&tmp).unwrap().set_modified(mtime).unwrap();
+        fs::rename(&tmp, &a).unwrap();
+        assert_eq!(fs::metadata(&a).unwrap().modified().unwrap(), mtime);
         let again = panes.fingerprint(&rig.root, &a).unwrap();
-        assert_eq!(again.hash, fnv1a32(same_size.as_bytes()));
+        assert_eq!((again.size, again.hash), (first.size, fnv1a32(same_size.as_bytes())));
         fs::remove_file(&a).unwrap();
         assert!(panes.fingerprint(&rig.root, &a).is_none());
+        // The cache keeps at most two entries per reportable pane.
+        for i in 0..=2 * MAX_REPORTED_PANES {
+            let p = rig.at(&format!("f{i}.txt"));
+            fs::write(&p, "x").unwrap();
+            panes.fingerprint(&rig.root, &p).unwrap();
+            assert!(panes.fingerprints.lock().unwrap().len() <= 2 * MAX_REPORTED_PANES, "{i}");
+        }
+        assert_eq!(2 * MAX_REPORTED_PANES, 16);
         let read = tool_definitions().into_iter().find(|t| t["name"] == "margin_pane_read").unwrap();
         let props = &read["inputSchema"]["properties"];
         assert!(props["to_line"]["description"].as_str().unwrap().ends_with("or from_line plus 199 when only from_line is given"));
         assert!(props["from_line"]["description"].as_str().unwrap().ends_with("or to_line minus 199 when only to_line is given"));
+    }
+
+    #[test]
+    fn the_descriptions_name_file_gone_and_the_column_limit_the_ui_uses() {
+        let tools = tool_definitions();
+        let text = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["description"].as_str().unwrap().to_string();
+        for name in ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch"] {
+            assert!(text(name).contains("only clearing works and the result says file_gone"), "{name}");
+        }
+        assert!(text("margin_pane_read").contains("the error starts with file gone"));
+        for name in ["margin_pane_highlight", "margin_pane_draw"] {
+            assert!(text(name).contains(&column_note()) && text(name).contains(LINE_ROWS_NOTE), "{name}");
+        }
+        let thousands = format!("{},{:03}", MAX_CELL_CHARS / 1000, MAX_CELL_CHARS % 1000);
+        assert!(column_note().contains(&format!("past the first {thousands} characters")));
+        assert!(column_note().contains("past the first 10,000 characters"));
+        let ui = include_str!("../../src/panes/PaneOverlay.tsx");
+        assert!(ui.contains(&format!("export const MAX_CELL_CHARS = {}_{:03}\n", MAX_CELL_CHARS / 1000, MAX_CELL_CHARS % 1000)), "the UI's MAX_CELL_CHARS");
     }
 
     #[test]

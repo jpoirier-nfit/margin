@@ -325,15 +325,19 @@ root, selection or note path over 4096 bytes is dropped). A tool's text content 
 
 AI pane control. The pane tools (`pane_control.rs`) work only on a split pane the AI opened: the path goes through
 `checked_file` (like a display action) and must equal a reported pane with `kind: split` and `opened_by: ai`, else the
-error starts "pane closed:". A path that no longer exists but is exactly such a pane's path, inside the folder, is that
-pane with its file gone: the result says `file_gone`, clearing still works so an overlay cannot be trapped, and
+error starts "pane closed:". A path that no longer exists but is exactly such a pane's path, checked by its text
+(`lexical_path`: inside the folder, not the folder itself, no `..`) and not under `.git`, is that pane with its file
+gone: the result says `file_gone`, clearing still works so an overlay cannot be trapped, and
 every other operation, and `margin_pane_read`, is refused with "file gone:". Nothing about the owner's tabs, panes, selection or editor can be driven. Arguments are
 checked field by field before anything is sent or counted: whole numbers in range (`MAX_LINE` 10,000,000, `MAX_COL`
 100,000), finite fractions 0 to 1, colours only from `PALETTE` (yellow, green, blue, red, purple, grey; the UI maps
 each name to its own value, so no CSS reaches it), stroke width 1 to 8, ids of 1 to 64 `[A-Za-z0-9_.:-]`, notes and
-labels of 1 to 200 characters without control, zero-width or text-direction characters (U+200B-200F, U+202A-202E,
-U+2066-2069, U+FEFF), at most 2,000 points a shape and 50 operations a batch, and
-unknown keys refused. A refused call, or one that finds no window to send to, reaches no UI and uses no budget. The operations then count against the pane
+labels of 1 to 200 characters without control characters or Unicode format characters (category Cf: zero-width,
+text-direction, soft hyphen, tag characters; `is_invisible`), at most 2,000 points a shape and 50 operations a batch, and
+unknown keys refused. A refused call reaches no UI and uses no budget. Neither does a call made while no window listens: the
+frontend reports `bridge_panes_ready` true once its `bridge-pane` listener is up and false when the bridge stops or
+the page goes away (`pagehide`), and until then a drive call fails at once with "not ready". A call whose window does
+not answer within `REPLY_TIMEOUT` gives its operations back to the budget (`PaneBudget::refund`). The operations then count against the pane
 budget, `PANE_ACTIONS_PER_MINUTE` (600, a sliding minute, apart from the 60 display actions, which stay for open,
 focus, diff, split and close; a batch counts each operation it sends and is refused whole when too few are left), and
 go to the UI as the `bridge-pane` event (`{id, path, ops, stopOnError}`). The call waits up to `REPLY_TIMEOUT` (2 s)
@@ -349,7 +353,8 @@ by id (no note text or coordinates), counts and caps (100 highlights, 200 drawin
 in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carries once: they clear when `bridge_pane_reply` says a call
 took the answer, and stay for the next call when it had stopped waiting. The backend
 adds `fingerprint` (size, mtime, FNV-1a hash of the first 2 MiB of text, the same `fnv1a32` on both sides; read again
-only when the file's size or modification time changed, `PaneState::fingerprint`) and
+only when the file's size, modification time, inode or change time changed, `PaneState::fingerprint`; at most 16
+cached) and
 `stale`: the file on disk is not what the pane loaded and the pane has not reloaded yet. The size, the modification
 time (the pane reports `mtime_ms` from `read_text`'s `TextFile`, or from a stat for media; more than 1 ms apart, and
 not when it is 0) and the hash are compared; an image, video, audio or PDF pane reports no hash, and a framed PDF
@@ -368,7 +373,8 @@ between where the AI's scroll started and where it lands, within `AI_SCROLL_WIND
 the AI's. `PaneOverlay` measures the code view (`.src[data-file-lines]`: the file's own lines,
 never wrapped, so line N is one row at `lineTop + (N - 1) * lineHeight`) on the next frame or 100 ms later after a
 resize, a reload, a font size change or a scroll, and draws SVG with `pointer-events: none`: line-anchored shapes
-inside the scrolled body, pane-anchored ones over it. A column is a character, drawn in monospace cells (a tab to the
+inside the scrolled body, pane-anchored ones over it. A column is a character (the highlight and draw descriptions say so, and give the 10,000-character limit below),
+drawn in monospace cells (a tab to the
 next multiple of 8); each line's cell offsets are worked out once per load (`cellOffsets`), and only for its first
 `MAX_CELL_CHARS` (10,000) characters: past that, and past the end of the line, a column counts one cell. `SplitPane`
 lays the overlay out once per model and measurement (`usePaneLayout`) and hands each layer its shapes. In rendered Markdown, a table or media there are no line rows, so line anchors are kept but not

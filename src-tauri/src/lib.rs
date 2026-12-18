@@ -643,6 +643,7 @@ pub fn run() {
             bridge::bridge_connect_command,
             bridge::bridge_agent_prompt,
             pane_control::bridge_pane_reply,
+            pane_control::bridge_panes_ready,
             pane_control::bridge_report_panes,
             search_names,
             search_contents,

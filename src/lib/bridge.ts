@@ -190,6 +190,12 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
     const root = getApp().root
     handlePaneRequest(e.payload, isAiPaneIn(root, splitPaths()))
   })
+  // The bridge sends pane requests only while this listener is up, so a call made with no window, or while the page
+  // reloads, fails at once instead of waiting and spending pane actions.
+  const panesReady = (ready: boolean) => void invoke('bridge_panes_ready', { ready }).catch(() => {})
+  void offPane.then(() => panesReady(true))
+  const pageGone = () => panesReady(false)
+  globalThis.addEventListener?.('pagehide', pageGone)
   void refreshActivity()
   return () => {
     clearTimeout(timer)
@@ -197,6 +203,8 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
     unsubscribe()
     unsubscribePanes()
     void off.then((f) => f())
+    globalThis.removeEventListener?.('pagehide', pageGone)
+    panesReady(false)
     void offPane.then((f) => f())
     void offActivity.then((f) => f())
   }
