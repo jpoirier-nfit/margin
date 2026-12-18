@@ -9,6 +9,7 @@ mod notes_ops;
 mod release_sys;
 mod release_update;
 mod search_ops;
+mod web_pane;
 
 use file_ops::{Conflict, OpRecord};
 use fs_ops::{Entry, Recent, TextFile};
@@ -499,8 +500,27 @@ fn start_update_check(script: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Where the window may navigate: the app itself, the asset protocol (the PDF frame) and blank
-/// frames. Anything else, such as a link clicked in rendered Markdown, is refused.
+/// Where the window or a frame in it may navigate: the app itself, the asset protocol (the PDF frame), blank frames and
+/// an address a web pane may show (`web_pane::check_url`). Anything else, such as a link clicked in rendered Markdown or
+/// a web pane's redirect to another host, is refused.
+fn may_navigate(url: &tauri::Url, dev: bool) -> bool {
+    is_app_url(url, dev) || web_pane::check_url(url.as_str()).is_ok()
+}
+
+/// The longest address a `web-pane-blocked` event carries.
+const BLOCKED_URL_CHARS: usize = 300;
+
+/// Runs a refused navigation past the UI, which shows it in the web panes on screen.
+fn blocked_notice(url: &tauri::Url) -> String {
+    url.as_str().chars().take(BLOCKED_URL_CHARS).collect()
+}
+
+/// Whether a server is listening at an address a web pane may show; refused for any other address.
+#[tauri::command]
+async fn web_pane_probe(url: String) -> Result<bool, String> {
+    blocking(move || web_pane::probe(&url)).await
+}
+
 fn is_app_url(url: &tauri::Url, dev: bool) -> bool {
     let host = url.host_str();
     match url.scheme() {
@@ -590,7 +610,13 @@ pub fn run() {
         )
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
-                .on_navigation(|_, url| is_app_url(url, tauri::is_dev()))
+                .on_navigation(|webview, url| {
+                    let ok = may_navigate(url, tauri::is_dev());
+                    if !ok {
+                        let _ = webview.emit("web-pane-blocked", blocked_notice(url));
+                    }
+                    ok
+                })
                 .build(),
         )
         .manage(WatchState::default())
@@ -645,6 +671,7 @@ pub fn run() {
             bridge::bridge_connect_command,
             search_names,
             search_contents,
+            web_pane_probe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -652,7 +679,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileOpsFlags, is_app_url, is_noise, mode_for, start_update_check};
+    use super::{FileOpsFlags, blocked_notice, is_app_url, is_noise, may_navigate, mode_for, start_update_check};
 
     #[test]
     fn file_ops_flags_refuse_when_the_master_or_the_feature_switch_is_off() {
@@ -730,6 +757,32 @@ mod tests {
         assert!(!ok("https://localhost.example.com/", false));
         assert!(!ok("file:///etc/passwd", false));
         assert!(!ok("tauri://evil.example/", false));
+    }
+
+    #[test]
+    fn frames_may_go_only_to_the_app_or_an_allowed_web_pane_address() {
+        let ok = |u: &str| may_navigate(&tauri::Url::parse(u).unwrap(), false);
+        assert!(ok("tauri://localhost/"));
+        assert!(ok("http://127.0.0.1:8080/"));
+        assert!(ok("http://localhost:3000/a?b#c"));
+        assert!(ok("https://[::1]:8443/"));
+        // WebKit hands the guard a parsed URL, so another spelling of 127.0.0.1 arrives as 127.0.0.1.
+        assert!(ok("http://0x7f.1:8080/"));
+        assert!(!ok("http://127.0.0.2:8080/"));
+        assert!(!ok("http://127.0.0.1@example.com/"));
+        assert!(!ok("http://user@localhost:8080/"));
+        assert!(!ok("http://localhost.example.com/"));
+        assert!(!ok("https://example.com/"));
+        assert!(!ok("file:///etc/passwd"));
+        assert!(!ok("data:text/html,hi"));
+        assert!(!ok("blob:http://localhost:8080/x"));
+        assert!(!ok("ws://localhost:8080/"));
+    }
+
+    #[test]
+    fn a_blocked_notice_is_cut_to_its_cap() {
+        let long = format!("https://example.com/{}", "a".repeat(1000));
+        assert_eq!(blocked_notice(&tauri::Url::parse(&long).unwrap()).len(), super::BLOCKED_URL_CHARS);
     }
 
     #[test]
