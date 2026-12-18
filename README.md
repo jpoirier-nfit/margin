@@ -63,6 +63,12 @@ folder as the root.
 One click on *Connect Claude* gives Claude Code a way to see which file and note you have open, read any text
 file in the open folder (files like `.env` included), and bring up a file for you. It cannot change anything.
 
+**Several views of your folders.**
+Each Files tab is a view with its own folder, titled with its path (`~/dev`, `~/dev/personal/margin`). The *+* at
+the end of the tabs makes a new view here (Cmd-T), opens another folder (Cmd-O) or one of your recent roots, and you
+can drag a folder from the tree onto the tabs. The *...* button next to the folder box holds *Browse...*, recent
+roots and the filters (respect `.gitignore`, hide system files), which apply to every view.
+
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
 Preview always stay. Clutter like `.DS_Store` is dimmed and kept out of your lists. Dark and light themes.
