@@ -2,8 +2,8 @@ name: release
 
 # Builds a universal macOS app for a version tag on a commit in main's first-parent history and attaches
 # the .dmg to a DRAFT GitHub Release. Publish the draft by hand when it looks right.
-# It runs for a pushed v* tag, and when cut-release.yml calls it with the tag it just created (a tag
-# made with the workflow token does not start other workflows).
+# It runs for a pushed v* tag, and when cut-release.yml calls it with the tag it just created and that
+# tag's commit (a tag made with the workflow token does not start other workflows).
 # The build job runs project code with a read-only token; the release job can write but runs
 # no project code.
 on:
@@ -13,6 +13,10 @@ on:
     inputs:
       tag:
         description: The vX.Y.Z tag to build, already on GitHub
+        required: true
+        type: string
+      sha:
+        description: The commit the tag points at, a commit on main
         required: true
         type: string
     outputs:
@@ -40,15 +44,20 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           TAG: ${{ inputs.tag || github.ref_name }}
+          SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
           fail() { echo "$1" >&2; exit 1; }
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag ${TAG} is not vX.Y.Z"
-          # Pushed: the run is for the tag. Called by cut-release: the run is for main, which the tag points at.
+          # Pushed: the run is for the tag and its commit. Called by cut-release: the run is for main, and the
+          # tag points at the commit cut-release passes, which is main's tip or its release commit on top of it.
           if [[ "$EVENT" == push ]]; then
             [[ "$GITHUB_REF" == "refs/tags/${TAG}" ]] || fail "not a tag push: ${GITHUB_REF}"
+            want="$GITHUB_SHA"
           else
             [[ "$GITHUB_REF" == refs/heads/main ]] || fail "called from ${GITHUB_REF}, not main"
+            [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "bad commit from cut-release: ${SHA}"
+            want="$SHA"
           fi
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main \
             || fail "cannot fetch main"
@@ -56,10 +65,10 @@ jobs:
             || fail "cannot resolve origin/main"
           tagged="$(git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}")" \
             || fail "cannot resolve tag ${TAG}"
-          [[ "$tagged" == "$GITHUB_SHA" ]] || fail "tag ${TAG} is ${tagged}, the run is for ${GITHUB_SHA}"
-          git rev-list --first-parent "$main" | grep -x "$GITHUB_SHA" >/dev/null \
-            || fail "tag ${TAG} points at ${GITHUB_SHA}, which is not a commit on main's first-parent history"
-          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || fail "checked out $(git rev-parse HEAD), not ${GITHUB_SHA}"
+          [[ "$tagged" == "$want" ]] || fail "tag ${TAG} is ${tagged}, the run is for ${want}"
+          git rev-list --first-parent "$main" | grep -x "$want" >/dev/null \
+            || fail "tag ${TAG} points at ${want}, which is not a commit on main's first-parent history"
+          [[ "$(git rev-parse HEAD)" == "$want" ]] || fail "checked out $(git rev-parse HEAD), not ${want}"
           source scripts/release-lib.sh
           release_check_versions . "${TAG#v}" || fail "tag ${TAG} does not match every version file"
 

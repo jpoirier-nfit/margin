@@ -82,4 +82,4 @@ done=1
 
 echo "Set version ${current} -> ${new} in:"
 printf '  %s\n' "${files[@]}"
-echo "Next: commit these on a branch, open a PR and merge it to main, then run Cut release with ${new}."
+echo "Next: commit these on a branch, open a PR and merge it to main, then run Cut release with bump current to release ${new}."
