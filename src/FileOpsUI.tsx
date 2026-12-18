@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { MenuReplacement } from './lib/closeTab'
 import { dismissToast, getFileOps, redo, setSelection, undo, useFileOps } from './lib/fileOpsStore'
-import { isTextEntry } from './lib/keys'
+import { isTextEntry, isWebContent } from './lib/keys'
 import { getSettings, useSettings } from './lib/settingsStore'
 import { undoKey } from './lib/treeMenu'
 import { nameOf, selectAll } from './lib/treeSelection'
@@ -27,8 +27,10 @@ function once(cmd: string, run: () => void) {
   run()
 }
 
-/** Undo, Redo and Select All from the Edit menu: a text field keeps its own, the tree gets file undo and its rows. */
-function editCommand(cmd: 'undo' | 'redo' | 'selectAll') {
+/** Undo, Redo and Select All from the Edit menu: a text field keeps its own, the tree gets file undo and its rows, and
+ *  a web pane with focus gets nothing, so no file operation is undone while a page is in use. */
+export function editCommand(cmd: 'undo' | 'redo' | 'selectAll') {
+  if (isWebContent(document.activeElement)) return
   const inText = isTextEntry(document.activeElement)
   if (inText || !getSettings().fileOps.master) return void document.execCommand(cmd)
   if (cmd === 'selectAll') {

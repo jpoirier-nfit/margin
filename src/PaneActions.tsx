@@ -2,9 +2,12 @@ import { DockviewDefaultTab, type IDockviewHeaderActionsProps, type IDockviewPan
 import { useEffect, useState } from 'react'
 import { dockGroup, floatPane } from './lib/dock'
 import { AiMark } from './AiPresence'
-import { isCloseablePane, isSplitPane, isTreePane } from './lib/panes'
+import { isCloseablePane, isSplitPane, isTreePane, isWebPane } from './lib/panes'
+import { getSettings, useSettings } from './lib/settingsStore'
 import { paneView, useApp } from './lib/store'
 import { treePaneTitle } from './lib/treePanes'
+import { closeWebPane, lockedBookmark } from './lib/webPanes'
+import { confirmCloseLocked, LockMark } from './panes/WebPane'
 
 /** Header buttons of every pane group: float or dock, and maximize or restore. */
 export function PaneActions({ api, containerApi, group, activePanel }: IDockviewHeaderActionsProps) {
@@ -54,7 +57,26 @@ export function PaneTab(props: IDockviewPanelHeaderProps) {
     if (api.isMaximized()) api.exitMaximized()
     else api.maximize()
   }
-  const tab = <DockviewDefaultTab {...props} onDoubleClick={onDoubleClick} title={root || undefined} hideClose={!isCloseablePane(api.id)} />
+  const { webBookmarks } = useSettings()
+  const web = isWebPane(api.id)
+  const locked = web && lockedBookmark(props.params, webBookmarks) !== null
+  const closeWeb = () => void closeWebPane({ id: api.id, params: props.params, api }, getSettings().webBookmarks, confirmCloseLocked)
+  const tab = (
+    <DockviewDefaultTab
+      {...props}
+      onDoubleClick={onDoubleClick}
+      title={root || undefined}
+      hideClose={!isCloseablePane(api.id)}
+      closeActionOverride={web ? closeWeb : undefined}
+    />
+  )
+  if (locked)
+    return (
+      <span className="pane-tab-ai" title="Locked: closing it asks first">
+        <LockMark />
+        {tab}
+      </span>
+    )
   if (!isSplitPane(api.id)) return tab
   return (
     <span className="pane-tab-ai" title={`Opened by the AI\n${String(props.params?.path ?? '')}`}>

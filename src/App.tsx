@@ -26,9 +26,12 @@ import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import { SplitPane } from './panes/SplitPane'
-import { addPane, addFilesPane, capSplitPanes, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
+import { WebPane } from './panes/WebPane'
+import { WebPaneMenu } from './WebPaneSettings'
+import { getSettings } from './lib/settingsStore'
+import { addFilesPane, balanceAtSash, balanceLayout, dockAllFloating, resetLayout, restoreLayout, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
-import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, SPLIT_PANE, TREE_PANE, withoutPanels } from './lib/panes'
+import { isLockedPane, isTreePane, paneStatuses, PANE_TITLES, SPLIT_PANE, TREE_PANE, WEB_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
@@ -46,7 +49,7 @@ type PaneId = keyof typeof PANES
 const PANE_IDS = Object.keys(PANES) as PaneId[]
 const REMOVED_PANES = ['search']
 
-const components = { ...PANES, [SPLIT_PANE]: SplitPane } as unknown as Record<string, React.FunctionComponent<IDockviewPanelProps>>
+const components = { ...PANES, [SPLIT_PANE]: SplitPane, [WEB_PANE]: WebPane } as unknown as Record<string, React.FunctionComponent<IDockviewPanelProps>>
 
 export default function App() {
   const app = useApp()
@@ -114,21 +117,7 @@ export default function App() {
   const onReady = (e: DockviewReadyEvent) => {
     dock.current = e.api
     setDock(e.api)
-    try {
-      const saved = localStorage.getItem(LAYOUT_KEY)
-      const layout = saved && withoutPanels(JSON.parse(saved), REMOVED_PANES)
-      if (layout && !isBrokenLayout(layout)) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
-      else {
-        defaultLayout(e.api)
-        savedTreePanes(layout).forEach((id) => addPane(e.api, id))
-      }
-    } catch {
-      defaultLayout(e.api)
-    }
-    capSplitPanes(e.api)
-    ensureLockedPanes(e.api)
-    guardLockedPanes(e.api)
-    applyMinimums(e.api)
+    restoreLayout(e.api, () => localStorage.getItem(LAYOUT_KEY), REMOVED_PANES)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     // A sash drag fires this on every frame: the save waits for a pause, and the View menu re-renders
@@ -245,7 +234,7 @@ export default function App() {
                   <button
                     onClick={() => {
                       setViewOpen(false)
-                      if (dock.current) defaultLayout(dock.current)
+                      if (dock.current) resetLayout(dock.current, getSettings().webBookmarks)
                     }}
                   >
                     <span className="menu-check" />
@@ -255,6 +244,7 @@ export default function App() {
                     <span className="menu-check" />
                     Git sign-in...
                   </button>
+                  <WebPaneMenu onOpen={() => setViewOpen(false)} />
                   <HiddenMenu />
                 </div>
               </>

@@ -1,11 +1,14 @@
 import type { DockviewApi, DockviewGroupPanel, DockviewOptions, IDockviewPanel } from 'dockview-react'
 import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox, type Box } from './dockLayout'
 import {
-  type Direction, homePosition, isLockedPane, isSplitPane, isTreePane, MAX_SPLIT_PANES, missingLockedPanes, nextSplitPaneId, PANE_TITLES,
-  PANE_WIDTHS, SPLIT_PANE,
+  type Direction, homePosition, isBrokenLayout, isLockedPane, isSplitPane, isTreePane, isWebPane, MAX_SPLIT_PANES, MAX_WEB_PANES, missingLockedPanes,
+  nextSplitPaneId, nextWebPaneId, PANE_TITLES, PANE_WIDTHS, savedTreePanes, SPLIT_PANE, WEB_PANE, withoutPanels,
 } from './panes'
 import { baseName } from './pins'
 import { addTreePane } from './store'
+import type { WebBookmark } from './webBookmarks'
+import { appOrigin, lockedBookmark, webPaneShowing } from './webPanes'
+import { checkWebUrl } from './webUrl'
 
 const DEFAULT_ORDER = ['tree', 'viewer', 'recent', 'git', 'changes'] as const
 let dock: DockviewApi | null = null
@@ -33,6 +36,36 @@ export function defaultLayout(api: DockviewApi) {
   // Each split redistributes the columns, so the widths are set again once every pane is placed.
   for (const [id, width] of Object.entries(PANE_WIDTHS)) api.getPanel(id)?.api.setSize({ width })
   api.getPanel('recent')?.api.setActive()
+}
+
+/**
+ * Shows the saved layout (`margin.layout.v1`, read by `read`), or the default one when there is none or it cannot be
+ * restored, without the `removed` panes; then applies the pane caps, the always-open panes and the minimum sizes.
+ */
+export function restoreLayout(api: DockviewApi, read: () => string | null, removed: readonly string[]) {
+  try {
+    const saved = read()
+    const layout = saved && withoutPanels(JSON.parse(saved), removed)
+    if (layout && !isBrokenLayout(layout)) api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
+    else {
+      defaultLayout(api)
+      savedTreePanes(layout).forEach((id) => addPane(api, id))
+    }
+  } catch {
+    defaultLayout(api)
+  }
+  capSplitPanes(api)
+  capWebPanes(api)
+  ensureLockedPanes(api)
+  guardLockedPanes(api)
+  applyMinimums(api)
+}
+
+/** Reset layout: the default panes, plus every locked web pane that was open. */
+export function resetLayout(api: DockviewApi, bookmarks: readonly WebBookmark[]) {
+  const locked = api.panels.map((p) => lockedBookmark(p.params, bookmarks)).filter((b): b is WebBookmark => b !== null)
+  defaultLayout(api)
+  locked.forEach((b) => addWebPane(api, b, true))
 }
 
 /** Puts back any locked pane a saved layout lacks, at its home position. */
@@ -83,6 +116,37 @@ export function openSplitPane(path: string, direction: 'right' | 'below', backgr
   const position = dock.getPanel('viewer') ? { referencePanel: 'viewer', direction } : { direction: 'right' as const }
   dock.addPanel({ id, component: SPLIT_PANE, title: baseName(path), params: { path }, position, inactive: background, ...minimumsFor(id) })
   return 'opened'
+}
+
+function addWebPane(api: DockviewApi, bookmark: WebBookmark, background: boolean) {
+  const id = nextWebPaneId(api.panels.map((p) => p.id))
+  const position = homePosition(id, api.panels.map((p) => p.id))
+  api.addPanel({ id, component: WEB_PANE, title: bookmark.name, params: { bookmark: bookmark.id }, inactive: background, ...minimumsFor(id), ...(position && { position }) })
+}
+
+/**
+ * Opens a bookmark in a web pane, or shows the pane already open at its address. Nothing opens for an address
+ * `checkWebUrl` refuses, a bookmark that is gone, or at `MAX_WEB_PANES`.
+ */
+export function openWebPane(id: string, bookmarks: readonly WebBookmark[]): 'opened' | 'shown' | 'full' | 'unknown' | 'refused' | 'no-dock' {
+  if (!dock) return 'no-dock'
+  const bookmark = bookmarks.find((b) => b.id === id)
+  if (!bookmark) return 'unknown'
+  const check = checkWebUrl(bookmark.url, appOrigin())
+  if (!check.ok) return 'refused'
+  const open = webPaneShowing(dock.panels, bookmarks, check.url)
+  if (open) {
+    open.api.setActive()
+    return 'shown'
+  }
+  if (dock.panels.filter((p) => isWebPane(p.id)).length >= MAX_WEB_PANES) return 'full'
+  addWebPane(dock, bookmark, false)
+  return 'opened'
+}
+
+/** Closes the web panes past the first `MAX_WEB_PANES` in the layout. */
+export function capWebPanes(api: Pick<DockviewApi, 'panels' | 'removePanel'>) {
+  api.panels.filter((p) => isWebPane(p.id)).slice(MAX_WEB_PANES).forEach((p) => api.removePanel(p))
 }
 
 /** Closes the split panes past the first `MAX_SPLIT_PANES` in the layout: a restored layout never holds more than the cap. */
