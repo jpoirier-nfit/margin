@@ -44,16 +44,10 @@ async fn canonicalize_path(path: String) -> Result<String, String> {
     fs_ops::canonicalize(&path)
 }
 
-/// The home folder, canonical; empty when `HOME` is unset or does not resolve.
+/// The home folder path only, for showing paths in `~` form.
 #[tauri::command]
-async fn home_dir() -> String {
-    canonical_home(std::env::var_os("HOME"))
-}
-
-fn canonical_home(home: Option<std::ffi::OsString>) -> String {
-    home.and_then(|h| std::fs::canonicalize(h).ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default()
+async fn home_dir() -> Option<String> {
+    fs_ops::home_dir()
 }
 
 #[tauri::command]
@@ -668,23 +662,6 @@ mod tests {
         assert_eq!(off.require(true, "").unwrap_err(), "File operations are disabled in Settings.");
         let missing: FileOpsFlags = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(missing.require(true, "").is_err(), "missing flags count as off");
-    }
-
-    #[test]
-    fn home_dir_is_the_canonical_home_folder() {
-        let want = std::fs::canonicalize(std::env::var_os("HOME").expect("HOME is set in tests")).unwrap();
-        assert_eq!(tauri::async_runtime::block_on(super::home_dir()), want.to_string_lossy());
-    }
-
-    #[test]
-    fn home_dir_resolves_a_home_given_through_a_symlink_and_is_empty_without_one() {
-        // macOS's temp dir sits under /var, a symlink to /private/var.
-        let dir = std::env::temp_dir();
-        let canon = std::fs::canonicalize(&dir).unwrap();
-        assert_ne!(dir, canon, "the temp dir path goes through a symlink");
-        assert_eq!(super::canonical_home(Some(dir.into_os_string())), canon.to_string_lossy());
-        assert_eq!(super::canonical_home(None), "");
-        assert_eq!(super::canonical_home(Some("/no/such/home-folder".into())), "");
     }
 
     #[test]

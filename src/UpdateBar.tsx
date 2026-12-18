@@ -126,7 +126,7 @@ export function UpdateBar() {
 }
 
 /** Asks before installing a newer release, with a link to its release notes. */
-function ReleaseConfirm({ check, onInstall, onCancel }: { check: ReleaseCheck; onInstall: () => void; onCancel: () => void }) {
+export function ReleaseConfirm({ check, onInstall, onCancel }: { check: ReleaseCheck; onInstall: () => void; onCancel: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCancel()
     window.addEventListener('keydown', onKey)
@@ -134,7 +134,7 @@ function ReleaseConfirm({ check, onInstall, onCancel }: { check: ReleaseCheck; o
   }, [onCancel])
   return createPortal(
     <div className="modal-center">
-      <div className="conflict" role="dialog" aria-label="Install update">
+      <div className="conflict" role="dialog" aria-modal="true" aria-label="Install update">
         <div className="conflict-title">Install Margin {check.latest}?</div>
         <div className="dim conflict-help">
           You have {check.current}. Margin downloads {check.tag} from GitHub, checks it against the checksum published
