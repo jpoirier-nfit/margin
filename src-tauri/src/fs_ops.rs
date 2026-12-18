@@ -465,6 +465,16 @@ mod tests {
     }
 
     #[test]
+    fn read_text_carries_the_file_s_modification_time_in_milliseconds() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("t.txt");
+        fs::write(&p, "x").unwrap();
+        let at = UNIX_EPOCH + Duration::from_millis(1_700_000_000_123);
+        File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
+        assert_eq!(read_text(p.to_str().unwrap(), 10).unwrap().mtime_ms, 1_700_000_000_123);
+    }
+
+    #[test]
     fn read_text_flags_invalid_utf8_but_not_a_character_cut_by_the_limit() {
         let d = tempdir().unwrap();
         let bad = d.path().join("latin1.txt");
