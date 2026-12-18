@@ -130,9 +130,7 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
           }}
         />
         {isMarkdown && preview && (
-          <div className="markdown note-preview">
-            <MarkdownView text={text} />
-          </div>
+          <MarkdownView text={text} path={path} root={root} className="markdown note-preview" />
         )}
       </div>
     </div>

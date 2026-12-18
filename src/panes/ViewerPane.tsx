@@ -2,6 +2,7 @@ import hljs from 'highlight.js/lib/common'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
+import { dropLinkRequests } from '../lib/followLink'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
@@ -86,10 +87,15 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   const [hex, setHex] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [raw, setRaw] = useState(false)
-  const { jumpTo } = useApp()
+  const { jumpTo, anchorTo, root } = useApp()
   useEffect(() => {
     if (jumpTo?.path === path) setRaw(true)
   }, [jumpTo, path])
+  // Runs after the preview's own effect, which takes a heading request it can show.
+  useEffect(() => {
+    if (err !== null || file?.binary) return dropLinkRequests(path, { line: false, heading: false })
+    if (file) dropLinkRequests(path, { line: kind !== 'csv', heading: kind === 'markdown' && !raw })
+  }, [err, file, raw, kind, path, jumpTo, anchorTo])
 
   useEffect(() => {
     let live = true
@@ -130,9 +136,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
         {raw ? (
           <Code text={file.content} path={path} />
         ) : (
-          <div className="markdown">
-            <MarkdownView text={file.content} />
-          </div>
+          <MarkdownView text={file.content} path={path} root={root} />
         )}
       </>
     )

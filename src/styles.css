@@ -83,6 +83,7 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown code { font-family: ui-monospace, Menlo, monospace; font-size: var(--preview-font, 12px); }
 .markdown table { border-collapse: collapse; } .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
 .markdown a { color: var(--accent); }
+.markdown a.md-link { cursor: pointer; text-decoration: underline; }
 .markdown .remote-image { color: var(--dim); font-size: 12px; border-style: dashed; }
 .csv { border-collapse: collapse; margin: 8px; font-size: var(--preview-font, 12px); }
 .csv th, .csv td { border: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
