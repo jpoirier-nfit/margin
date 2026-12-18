@@ -186,6 +186,27 @@ describe('told-apart titles stay short', () => {
   })
 })
 
+describe('counters', () => {
+  const long = (mid: string) => `/Users/demo/a-very-long-folder-name-${mid}-that-goes-on-and-on`
+
+  it('tell apart long roots that differ only in the part the cut removes, within MAX_TITLE', () => {
+    const roots = [long('one'), long('two')]
+    expect(treePaneTitle(roots[0], HOME)).toBe(treePaneTitle(roots[1], HOME))
+    const titles = treePaneTitles(roots, HOME)
+    expect(titles[0]).not.toContain('(')
+    expect(titles[1].endsWith(' (2)')).toBe(true)
+    expect(titles[0]).not.toBe(titles[1])
+    for (const t of titles) expect([...t].length).toBeLessThanOrEqual(MAX_TITLE)
+  })
+
+  it('leave room for themselves on a long root opened again', () => {
+    const titles = treePaneTitles([long('one'), long('one'), long('one')], HOME)
+    expect(titles[1].endsWith(' (2)')).toBe(true)
+    expect(titles[2].endsWith(' (3)')).toBe(true)
+    for (const t of titles) expect([...t].length).toBe(MAX_TITLE)
+  })
+})
+
 describe('treePaneTitles answers', () => {
   it('are copies: changing one does not change the next answer for the same roots', () => {
     const first = treePaneTitles(['/Users/demo/dev'], HOME)

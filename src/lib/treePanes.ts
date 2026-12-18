@@ -67,17 +67,17 @@ function middleCut(s: string, max: number): string {
   return `${c.slice(0, front).join('')}${ELLIPSIS}${c.slice(c.length - (keep - front)).join('')}`
 }
 
-/** A path shortened to MAX_TITLE: the head (`~` or `/` and the first folder) and the last folder whole, then
- *  the head alone, then the last folder cut in its own middle. */
-function shorten(path: string): string {
-  if (chars(path).length <= MAX_TITLE) return path
+/** A path shortened to `max` characters: the head (`~` or `/` and the first folder) and the last folder whole,
+ *  then the head alone, then the last folder cut in its own middle. */
+function shorten(path: string, max = MAX_TITLE): string {
+  if (chars(path).length <= max) return path
   const parts = path.split('/')
   const last = parts.pop() ?? ''
   const heads = parts.length > 2 ? [`${parts[0]}/${parts[1]}/${ELLIPSIS}/`, `${parts[0]}/${ELLIPSIS}/`] : [`${parts.join('/')}/`]
-  const fit = heads.find((h) => chars(h + last).length <= MAX_TITLE)
+  const fit = heads.find((h) => chars(h + last).length <= max)
   if (fit) return fit + last
   const head = heads[heads.length - 1]
-  return head + middleCut(last, MAX_TITLE - chars(head).length)
+  return head + middleCut(last, max - chars(head).length)
 }
 
 /** The path a root is shown as, in `~` form and without a trailing slash; null for no root. */
@@ -95,26 +95,27 @@ function tail(shown: string, n: number): string {
   return n >= parts.length - 1 ? shown : `${parts[0]}/${ELLIPSIS}/${parts.slice(-n).join('/')}`
 }
 
-/** `tail(shown, n)` cut to MAX_TITLE: the folder where the paths differ and the last folder each get a share,
- *  each cut in its own middle, so the part that tells the titles apart stays. */
-function fitTail(shown: string, n: number): string {
+/** `tail(shown, n)` cut to `max` characters: the folder where the paths differ and the last folder each get a
+ *  share, each cut in its own middle, so the part that tells the titles apart stays. */
+function fitTail(shown: string, n: number, max: number): string {
   const whole = tail(shown, n)
-  if (chars(whole).length <= MAX_TITLE) return whole
+  if (chars(whole).length <= max) return whole
   const parts = shown.split('/')
   const last = parts[parts.length - 1]
   const head = `${parts[0]}/${ELLIPSIS}/`
-  if (n === 1) return head + middleCut(last, MAX_TITLE - chars(head).length)
+  if (n === 1) return head + middleCut(last, max - chars(head).length)
   const between = n > 2 ? `/${ELLIPSIS}/` : '/'
-  const room = MAX_TITLE - chars(head + between).length
+  const room = max - chars(head + between).length
   const lastRoom = Math.min(chars(last).length, Math.floor(room / 2))
   return head + middleCut(parts[parts.length - n], room - lastRoom) + between + middleCut(last, lastRoom)
 }
 
 /**
- * Titles for every files pane, in order. Panes whose titles would be equal are told apart: different roots
- * show folders back from the end until the first one where they differ, and the same root opened again gets a
- * counter, "(2)", "(3)". A told-apart title longer than MAX_TITLE keeps the folder that differs and the last one, both cut. Panes with no root stay
- * "Files".
+ * Titles for every files pane, in order, none longer than MAX_TITLE. Panes whose titles would be equal are told
+ * apart: different roots show folders back from the end until the first one where they differ, and a told-apart
+ * title too long keeps the folder that differs and the last one, both cut. A title that is still equal, for the same
+ * root opened again or roots that differ only in a part that was cut, gets a counter, "(2)", "(3)", with the title
+ * cut to leave it room. Panes with no root stay "Files".
  */
 export function treePaneTitles(roots: (string | null)[], home: string | null): string[] {
   const key = JSON.stringify([home, roots])
@@ -133,19 +134,22 @@ function computeTitles(roots: (string | null)[], home: string | null): string[] 
   for (const group of byTitle.values()) {
     if (group.length < 2) continue
     const distinct = [...new Set(group.map((i) => shown[i]!))]
-    const label = new Map<string, string>()
+    const depth = new Map<string, number>()
     for (const s of distinct) {
       const others = distinct.filter((o) => o !== s)
       let n = 1
       while (others.some((o) => tail(o, n) === tail(s, n)) && n < s.split('/').length) n++
-      label.set(s, distinct.length > 1 ? fitTail(s, n) : titles[group[0]])
+      depth.set(s, n)
     }
+    const label = (s: string, max: number) => (distinct.length > 1 ? fitTail(s, depth.get(s)!, max) : shorten(s, max))
     const seen = new Map<string, number>()
     for (const i of group) {
       const s = shown[i]!
-      const count = (seen.get(s) ?? 0) + 1
-      seen.set(s, count)
-      titles[i] = count > 1 ? `${label.get(s)} (${count})` : label.get(s)!
+      const title = label(s, MAX_TITLE)
+      const count = (seen.get(title) ?? 0) + 1
+      seen.set(title, count)
+      const counter = ` (${count})`
+      titles[i] = count > 1 ? label(s, MAX_TITLE - counter.length) + counter : title
     }
   }
   return titles
