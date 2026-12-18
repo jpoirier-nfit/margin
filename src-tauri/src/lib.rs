@@ -640,6 +640,7 @@ pub fn run() {
             bridge::bridge_status,
             bridge::bridge_activity,
             bridge::bridge_connect_command,
+            bridge::bridge_agent_prompt,
             search_names,
             search_contents,
         ])
