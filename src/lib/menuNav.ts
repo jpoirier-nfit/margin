@@ -87,6 +87,17 @@ export function choose(nav: MenuNav, entries: MenuEntry[], path: number[]): Menu
   return { nav: closedNav, run: path, focusButton: true }
 }
 
+/** Removing the row at `path`: the focus stays at the same place, or on the row before when the last one goes, so the
+ *  menu keeps the keyboard. Nothing happens for a row that cannot be removed or when no row is focused. */
+export function removeAt(nav: MenuNav, entries: MenuEntry[], path: number[]): MenuOutcome {
+  const it = path.every((i) => i >= 0) ? itemAt(entries, path) : undefined
+  if (!it?.onRemove) return { nav }
+  const level = path.length === 1 ? itemsOf(entries) : itemsOf(itemsOf(entries)[path[0]]?.sub ?? [])
+  const at = Math.min(path[path.length - 1], level.length - 2)
+  const next = path.length === 1 ? { ...nav, index: at } : { ...nav, subIndex: at }
+  return { nav: next, remove: path }
+}
+
 /** One key press in an open menu. Arrows move, Home and End jump, Right opens a submenu and Left or Esc leaves it,
  *  Enter or Space chooses, Delete removes, Esc closes and Tab closes without taking focus back. */
 export function menuKey(nav: MenuNav, entries: MenuEntry[], key: string): MenuOutcome | null {
@@ -104,7 +115,7 @@ export function menuKey(nav: MenuNav, entries: MenuEntry[], key: string): MenuOu
       case 'Enter':
       case ' ': return nav.subIndex < 0 ? { nav } : choose(nav, entries, [nav.sub, nav.subIndex])
       case 'Delete':
-      case 'Backspace': return sub[nav.subIndex]?.onRemove ? { nav, remove: [nav.sub, nav.subIndex] } : { nav }
+      case 'Backspace': return removeAt(nav, entries, [nav.sub, nav.subIndex])
       case 'Tab': return { nav: closedNav }
       default: return null
     }
@@ -118,7 +129,7 @@ export function menuKey(nav: MenuNav, entries: MenuEntry[], key: string): MenuOu
     case 'Enter':
     case ' ': return nav.index < 0 ? { nav } : choose(nav, entries, [nav.index])
     case 'Delete':
-    case 'Backspace': return top[nav.index]?.onRemove ? { nav, remove: [nav.index] } : { nav }
+    case 'Backspace': return removeAt(nav, entries, [nav.index])
     case 'Escape': return { nav: closedNav, focusButton: true }
     case 'Tab': return { nav: closedNav }
     default: return null

@@ -99,9 +99,41 @@ describe('submenus', () => {
   })
 
   it('Delete removes a row that can be removed, and nothing else', () => {
-    expect(key(inSub(2), 'Delete')).toEqual({ nav: inSub(2), remove: [2, 2] })
+    expect(key(inSub(2), 'Delete')?.remove).toEqual([2, 2])
     expect(key(inSub(0), 'Backspace')).toEqual({ nav: inSub(0) })
     expect(key(open, 'Delete')).toEqual({ nav: open })
+  })
+
+  it('removing the last row moves focus to the row before it, as a new state so the menu redraws focus', () => {
+    const before = inSub(2)
+    const out = key(before, 'Delete')!
+    expect(out.nav).not.toBe(before)
+    expect(out.nav).toEqual(inSub(1))
+  })
+
+  it('removing a row that is not the last keeps focus at the same place', () => {
+    const rows: MenuEntry[] = [item('m', { sub: [item('x', { onRemove: () => undefined }), item('y'), item('z')] })]
+    const nav: MenuNav = { open: true, index: 0, sub: 0, subIndex: 0 }
+    expect(menuKey(nav, rows, 'Delete')).toEqual({ nav: { ...nav, subIndex: 0 }, remove: [0, 0] })
+  })
+
+  it('removing the only row leaves nothing focused, so focus goes to the panel', () => {
+    const rows: MenuEntry[] = [item('m', { sub: [item('only', { onRemove: () => undefined })] })]
+    const nav: MenuNav = { open: true, index: 0, sub: 0, subIndex: 0 }
+    expect(menuKey(nav, rows, 'Delete')).toEqual({ nav: { ...nav, subIndex: -1 }, remove: [0, 0] })
+  })
+
+  it('Delete with no row focused removes nothing', () => {
+    const rows: MenuEntry[] = [item('r', { onRemove: () => undefined }), item('m', { sub: [item('s', { onRemove: () => undefined })] })]
+    expect(menuKey({ open: true, index: -1, sub: null, subIndex: -1 }, rows, 'Delete')?.remove).toBeUndefined()
+    expect(menuKey({ open: true, index: 1, sub: 1, subIndex: -1 }, rows, 'Backspace')?.remove).toBeUndefined()
+  })
+
+  it('a top-level removable row clamps the same way', () => {
+    const rows: MenuEntry[] = [item('a'), item('r', { onRemove: () => undefined })]
+    expect(menuKey({ open: true, index: 1, sub: null, subIndex: -1 }, rows, 'Delete')).toEqual({
+      nav: { open: true, index: 0, sub: null, subIndex: -1 }, remove: [1],
+    })
   })
 
   it('Tab closes from inside a submenu too', () => {

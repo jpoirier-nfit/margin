@@ -164,3 +164,37 @@ describe('treePaneTitles', () => {
     expect(treePaneTitles([null, null], HOME)).toEqual(['Files', 'Files'])
   })
 })
+
+describe('titles with a home of "/"', () => {
+  it('never shows the disk root or anything under it as ~', () => {
+    expect(homeForm('/', '/')).toBe('/')
+    expect(treePaneTitle('/', '/')).toBe('/')
+    expect(treePaneTitle('/tmp', '/')).toBe('/tmp')
+  })
+})
+
+describe('told-apart titles stay short', () => {
+  it('cuts a told-apart title longer than MAX_TITLE in its middle and keeps the folder that differs', () => {
+    const roots = [
+      '/Users/demo/dev/worktrees/a-rather-long-branch-name-one/margin/src/components',
+      '/Users/demo/dev/worktrees/a-rather-long-branch-name-two/margin/src/components',
+    ]
+    const titles = treePaneTitles(roots, HOME)
+    for (const t of titles) expect([...t].length).toBeLessThanOrEqual(MAX_TITLE)
+    expect(titles[0]).not.toBe(titles[1])
+    expect(titles[0].endsWith('components')).toBe(true)
+  })
+})
+
+describe('treePaneTitles answers', () => {
+  it('are copies: changing one does not change the next answer for the same roots', () => {
+    const first = treePaneTitles(['/Users/demo/dev'], HOME)
+    first[0] = 'changed'
+    expect(treePaneTitles(['/Users/demo/dev'], HOME)).toEqual(['~/dev'])
+  })
+
+  it('follow a change of home for the same roots', () => {
+    expect(treePaneTitles(['/Users/demo/dev'], null)).toEqual(['/Users/demo/dev'])
+    expect(treePaneTitles(['/Users/demo/dev'], HOME)).toEqual(['~/dev'])
+  })
+})

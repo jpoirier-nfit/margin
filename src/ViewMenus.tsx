@@ -1,13 +1,12 @@
 import type { IDockviewHeaderActionsProps } from 'dockview-react'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { openViews } from './lib/dock'
-import { isTextEntry } from './lib/keys'
-import { choose, closedNav, itemAt, itemsOf, menuKey, openNav, openSub, type MenuEntry, type MenuItem, type MenuNav, type MenuOutcome } from './lib/menuNav'
+import { choose, closedNav, itemAt, itemsOf, menuKey, openNav, openSub, removeAt, type MenuEntry, type MenuItem, type MenuNav, type MenuOutcome } from './lib/menuNav'
 import { isTreePane } from './lib/panes'
 import { paneView, setRoot, useApp } from './lib/store'
 import { homeForm } from './lib/treePanes'
-import { handleViewKey, optionsMenu, plusMenu } from './lib/viewMenus'
+import { handleViewKey, keyContextOf, optionsMenu, plusMenu } from './lib/viewMenus'
 
 const navKey = (path: number[]) => path.join('.')
 
@@ -66,12 +65,21 @@ function Rows({ entries, nav, prefix, label, onChoose, onRemove, onHover }: {
   onHover: (path: number[]) => void
 }) {
   let n = -1
+  const id = useId()
+  const notes = entries.flatMap((e, k) => (e.kind === 'note' ? [`${id}n${k}`] : []))
+  // A menu may hold only items, groups and separators: headings and notes are hidden from screen readers, and the
+  // notes describe the menu instead.
   return (
-    <div role="menu" aria-label={label} className={prefix.length ? 'menu-list view-menu view-submenu' : undefined}>
+    <div
+      role="menu"
+      aria-label={label}
+      aria-describedby={notes.length ? notes.join(' ') : undefined}
+      className={prefix.length ? 'menu-list view-menu view-submenu' : undefined}
+    >
       {entries.map((e, k) => {
         if (e.kind === 'sep') return <div key={`sep${k}`} role="separator" className="menu-sep" />
-        if (e.kind === 'heading') return <div key={`h${k}`} role="presentation" className="menu-heading">{e.text}</div>
-        if (e.kind === 'note') return <div key={`n${k}`} role="note" className="menu-note">{e.text}</div>
+        if (e.kind === 'heading') return <div key={`h${k}`} role="none" aria-hidden="true" className="menu-heading">{e.text}</div>
+        if (e.kind === 'note') return <div key={`n${k}`} id={`${id}n${k}`} role="none" aria-hidden="true" className="menu-note">{e.text}</div>
         n++
         const path = [...prefix, n]
         const open = prefix.length === 0 && e.sub && nav.sub === n
@@ -98,6 +106,20 @@ export function MenuPanel({ entries, nav, label, onChoose = () => undefined, onR
   onHover?: (path: number[]) => void
 }) {
   return <Rows entries={entries} nav={nav} prefix={[]} label={label} onChoose={onChoose} onRemove={onRemove} onHover={onHover} />
+}
+
+/** Moves an open menu back inside the window, and opens its submenu to the left when there is no room on the right. */
+function keepInWindow(el: HTMLElement, fixed: boolean) {
+  const margin = 4
+  const r = el.getBoundingClientRect()
+  if (fixed) {
+    if (r.right > window.innerWidth - margin) el.style.left = `${Math.max(margin, window.innerWidth - r.width - margin)}px`
+    if (r.bottom > window.innerHeight - margin) el.style.top = `${Math.max(margin, window.innerHeight - r.height - margin)}px`
+  } else if (r.right > window.innerWidth - margin) el.style.left = `${window.innerWidth - margin - r.right}px`
+  const sub = el.querySelector<HTMLElement>('.view-submenu')
+  if (!sub) return
+  sub.classList.remove('flip')
+  if (sub.getBoundingClientRect().right > window.innerWidth - margin) sub.classList.add('flip')
 }
 
 /**
@@ -130,13 +152,15 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
     setNav(openNav(entries))
   }
 
-  // Focus follows the highlighted item.
+  // Focus follows the highlighted item; the menu and its submenu stay inside the window.
   useLayoutEffect(() => {
-    if (!nav.open) return
+    const el = panelRef.current
+    if (!nav.open || !el) return
+    keepInWindow(el, portal)
     const path = nav.sub === null ? [nav.index] : [nav.sub, nav.subIndex]
-    if (path.some((i) => i < 0)) return void panelRef.current?.focus()
-    panelRef.current?.querySelector<HTMLElement>(`[data-nav="${navKey(path)}"]`)?.focus()
-  }, [nav])
+    if (path.some((i) => i < 0)) return void el.focus()
+    el.querySelector<HTMLElement>(`[data-nav="${navKey(path)}"]`)?.focus()
+  }, [nav, portal])
 
   // A click anywhere outside closes the menu.
   useEffect(() => {
@@ -176,7 +200,7 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
       style={portal && at ? { position: 'fixed', left: at.left, top: at.top } : undefined}
       onKeyDown={onKeyDown}
     >
-      <MenuPanel entries={entries} nav={nav} label={ariaLabel} onChoose={onChoose} onRemove={(p) => apply({ nav, remove: p })} onHover={onHover} />
+      <MenuPanel entries={entries} nav={nav} label={ariaLabel} onChoose={onChoose} onRemove={(p) => apply(removeAt(nav, entries, p))} onHover={onHover} />
     </div>
   )
   return (
@@ -235,7 +259,7 @@ export function RootBar({ onShowHidden }: { onShowHidden: () => void }) {
   )
 }
 
-/** The "+" at the end of a tab strip that holds a files view. */
+/** The "+" at the end of a tab strip whose shown tab is a files view; what it opens lands in that strip. */
 export function FilesStripActions({ group, containerApi }: IDockviewHeaderActionsProps) {
   const app = useApp()
   const [, force] = useState(0)
@@ -244,25 +268,24 @@ export function FilesStripActions({ group, containerApi }: IDockviewHeaderAction
     const sub = containerApi.onDidLayoutChange(redraw)
     return () => sub.dispose()
   }, [containerApi])
-  if (!group.panels.some((p) => isTreePane(p.id))) return null
   const active = group.activePanel?.id
-  const here = active && isTreePane(active) ? paneView(app, active).root : app.root
+  if (!active || !isTreePane(active)) return null
   return (
     <DropMenu
       label="+"
       ariaLabel="New files view"
       title="New view here, open a folder, recent roots"
       className="strip-plus"
-      entries={plusMenu(app, openViews().map((v) => v.root), here)}
+      entries={plusMenu(app, openViews().map((v) => v.root), paneView(app, active).root, { group })}
       portal
     />
   )
 }
 
-/** Cmd-T and Cmd-O, outside text fields and the note editor. */
+/** Cmd-T and Cmd-O, outside text fields, the note editor and dialogs. */
 export function useViewShortcuts() {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => void handleViewKey(e, isTextEntry(e.target) || isTextEntry(document.activeElement))
+    const onKey = (e: KeyboardEvent) => void handleViewKey(e, keyContextOf(e.target, document.activeElement, document))
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])

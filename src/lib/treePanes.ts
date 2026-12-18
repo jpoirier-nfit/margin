@@ -95,12 +95,37 @@ function tail(shown: string, n: number): string {
   return n >= parts.length - 1 ? shown : `${parts[0]}/${ELLIPSIS}/${parts.slice(-n).join('/')}`
 }
 
+/** `tail(shown, n)` cut to MAX_TITLE: the folder where the paths differ and the last folder each get a share,
+ *  each cut in its own middle, so the part that tells the titles apart stays. */
+function fitTail(shown: string, n: number): string {
+  const whole = tail(shown, n)
+  if (chars(whole).length <= MAX_TITLE) return whole
+  const parts = shown.split('/')
+  const last = parts[parts.length - 1]
+  const head = `${parts[0]}/${ELLIPSIS}/`
+  if (n === 1) return head + middleCut(last, MAX_TITLE - chars(head).length)
+  const between = n > 2 ? `/${ELLIPSIS}/` : '/'
+  const room = MAX_TITLE - chars(head + between).length
+  const lastRoom = Math.min(chars(last).length, Math.floor(room / 2))
+  return head + middleCut(parts[parts.length - n], room - lastRoom) + between + middleCut(last, lastRoom)
+}
+
 /**
  * Titles for every files pane, in order. Panes whose titles would be equal are told apart: different roots
  * show folders back from the end until the first one where they differ, and the same root opened again gets a
- * counter, "(2)", "(3)". Panes with no root stay "Files".
+ * counter, "(2)", "(3)". A told-apart title longer than MAX_TITLE keeps the folder that differs and the last one, both cut. Panes with no root stay
+ * "Files".
  */
 export function treePaneTitles(roots: (string | null)[], home: string | null): string[] {
+  const key = JSON.stringify([home, roots])
+  if (key !== lastTitles.key) lastTitles = { key, titles: computeTitles(roots, home) }
+  return [...lastTitles.titles]
+}
+
+/** Every files tab asks for all titles on each render; the last answer is kept. */
+let lastTitles: { key: string; titles: string[] } = { key: '', titles: [] }
+
+function computeTitles(roots: (string | null)[], home: string | null): string[] {
   const shown = roots.map((r) => shownPath(r, home))
   const titles = roots.map((r) => treePaneTitle(r, home))
   const byTitle = new Map<string, number[]>()
@@ -113,7 +138,7 @@ export function treePaneTitles(roots: (string | null)[], home: string | null): s
       const others = distinct.filter((o) => o !== s)
       let n = 1
       while (others.some((o) => tail(o, n) === tail(s, n)) && n < s.split('/').length) n++
-      label.set(s, distinct.length > 1 ? tail(s, n) : titles[group[0]])
+      label.set(s, distinct.length > 1 ? fitTail(s, n) : titles[group[0]])
     }
     const seen = new Map<string, number>()
     for (const i of group) {

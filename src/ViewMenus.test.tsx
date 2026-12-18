@@ -36,8 +36,8 @@ beforeEach(async () => {
   await s.loadHome()
 })
 
-const strip = (ids: string[]) => {
-  const group = { panels: ids.map((id) => ({ id })), activePanel: { id: ids[0] } }
+const strip = (ids: string[], active = ids[0]) => {
+  const group = { panels: ids.map((id) => ({ id })), activePanel: { id: active } }
   const containerApi = { onDidLayoutChange: () => ({ dispose: () => undefined }) }
   const props = { group, containerApi } as unknown as Parameters<typeof ui.FilesStripActions>[0]
   return renderToStaticMarkup(<ui.FilesStripActions {...props} />)
@@ -54,6 +54,11 @@ describe('the "+" on the tab strip', () => {
 
   it('is absent from groups without a files view', () => {
     expect(strip(['viewer', 'recent'])).toBe('')
+  })
+
+  it('is absent while the shown tab of the group is not a files view', () => {
+    expect(strip(['tree', 'viewer'], 'viewer')).toBe('')
+    expect(strip(['viewer', 'tree:2'], 'tree:2')).toContain('aria-label="New files view"')
   })
 })
 
@@ -99,6 +104,12 @@ describe('the toolbar', () => {
     for (const gone of ['Browse', 'Recent roots', 'respect .gitignore', 'setRespectIgnore', 'forgetRecentRoot']) expect(app).not.toContain(gone)
   })
 
+  it('App.tsx wires the folder drop, the view keys, the home folder and tab following', async () => {
+    const app = (await import('./App.tsx?raw')).default
+    for (const call of ['bindFolderDrop(e.api)', 'followActiveTab(e.api)', 'useViewShortcuts()', 'void loadHome()', 'leftHeaderActionsComponent={FilesStripActions}'])
+      expect(app).toContain(call)
+  })
+
   it('the options menu is a labelled menu with a checkbox item, a Filters heading and the footer', () => {
     const entries = views.optionsMenu(s.getApp(), ['/Users/demo/dev'], () => undefined)
     const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={nav.openSub(nav.openNav(entries), entries, 1)} label="Files options" />)
@@ -108,5 +119,17 @@ describe('the toolbar', () => {
     expect(html).toContain('Filters apply to all views')
     expect(html).toContain('aria-label="Remove ~/dev from recent roots"')
     expect(html).toContain('<div class="menu-row current" role="none">')
+  })
+})
+
+describe('menu accessibility', () => {
+  it('holds only items, separators and hidden decoration inside role=menu, and the notes describe the menu', () => {
+    const entries = views.optionsMenu(s.getApp(), [], () => undefined)
+    const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={nav.openNav(entries)} label="Files options" />)
+    expect(html).not.toMatch(/role="(note|presentation)"/)
+    expect(html).toContain('<div role="none" aria-hidden="true" class="menu-heading">Filters</div>')
+    const id = /<div id="([^"]+)" role="none" aria-hidden="true" class="menu-note">Filters apply to all views<\/div>/.exec(html)?.[1]
+    expect(id).toBeTruthy()
+    expect(html).toContain(`role="menu" aria-label="Files options" aria-describedby="${id}"`)
   })
 })

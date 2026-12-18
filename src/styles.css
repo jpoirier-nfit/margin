@@ -286,6 +286,7 @@ label { color: var(--dim); white-space: nowrap; }
 .menu-sep { margin: 4px 2px; border-top: 1px solid var(--line); }
 .menu-sub-wrap { position: relative; }
 .view-submenu { left: calc(100% + 6px); top: -5px; max-width: 420px; }
+.view-submenu.flip { left: auto; right: calc(100% + 6px); }
 /* drag to dock, floating panes, sashes */
 .shell .dock {
   --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 24%, transparent);

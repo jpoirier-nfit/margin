@@ -23,7 +23,7 @@ import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
-import { addPane, addFilesPane, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
+import { addPane, addFilesPane, ensureLockedPanes, followActiveTab, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
 import { bindFolderDrop } from './lib/viewMenus'
@@ -127,6 +127,7 @@ export default function App() {
     bindFolderDrop(e.api)
     applyMinimums(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
+    followActiveTab(e.api)
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     // A sash drag fires this on every frame: the save waits for a pause, and the View menu re-renders
     // only when the set of open panes changes.
@@ -172,7 +173,7 @@ export default function App() {
                   ))}
                   <button onClick={() => addFilesPane(app.root)}>
                     <span className="menu-check" />
-                    Add files pane
+                    New Files view
                   </button>
                   <button onClick={() => dock.current && balanceLayout(dock.current)}>
                     <span className="menu-check" />
