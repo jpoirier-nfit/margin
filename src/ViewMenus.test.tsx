@@ -1,0 +1,82 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.mock('./lib/api', () => ({
+  api: {
+    stat: async () => ({ size: 1 }),
+    canonicalize: async (p: string) => p,
+    homeDir: async () => '/Users/demo',
+    listDir: async () => [],
+    watchRoot: async () => undefined,
+    gitStatus: async () => ({}),
+    gitRepoRoot: async () => null,
+    gitReposUnder: async () => ({ repos: [], truncated: false }),
+    gitCancelRepoScan: async () => undefined,
+  },
+}))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: async () => null }))
+vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+
+let s: typeof import('./lib/store')
+let d: typeof import('./lib/dock')
+let ui: typeof import('./ViewMenus')
+let views: typeof import('./lib/viewMenus')
+let nav: typeof import('./lib/menuNav')
+
+beforeEach(async () => {
+  vi.resetModules()
+  s = await import('./lib/store')
+  d = await import('./lib/dock')
+  ui = await import('./ViewMenus')
+  views = await import('./lib/viewMenus')
+  nav = await import('./lib/menuNav')
+  d.setDock({ panels: [{ id: 'tree' }, { id: 'viewer' }], addPanel: () => undefined, getPanel: () => undefined } as never)
+  await s.setRoot('/Users/demo/dev/personal/margin')
+  await s.setRoot('/Users/demo/dev')
+  await s.loadHome()
+})
+
+const strip = (ids: string[]) => {
+  const group = { panels: ids.map((id) => ({ id })), activePanel: { id: ids[0] } }
+  const containerApi = { onDidLayoutChange: () => ({ dispose: () => undefined }) }
+  const props = { group, containerApi } as unknown as Parameters<typeof ui.FilesStripActions>[0]
+  return renderToStaticMarkup(<ui.FilesStripActions {...props} />)
+}
+
+describe('the "+" on the tab strip', () => {
+  it('shows on a group with a files view, as a labelled menu button', () => {
+    const html = strip(['tree', 'viewer'])
+    expect(html).toContain('aria-label="New files view"')
+    expect(html).toContain('aria-haspopup="menu"')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('>+</button>')
+  })
+
+  it('is absent from groups without a files view', () => {
+    expect(strip(['viewer', 'recent'])).toBe('')
+  })
+})
+
+describe('the "+" menu markup', () => {
+  it('is a labelled menu with keyboard hints and a Recent roots submenu that tags open roots', () => {
+    const entries = views.plusMenu(s.getApp(), ['/Users/demo/dev'], '/Users/demo/dev')
+    const open = nav.openSub(nav.openNav(entries), entries, 2)
+    const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={open} label="New files view" />)
+    expect(html).toContain('role="menu" aria-label="New files view"')
+    expect(html).toContain('New view here</span><kbd class="menu-hint">Cmd-T</kbd>')
+    expect(html).toContain('Open folder...</span><kbd class="menu-hint">Cmd-O</kbd>')
+    expect(html).toContain('aria-haspopup="menu" aria-expanded="true"')
+    expect(html).toContain('role="menu" aria-label="Recent roots"')
+    expect(html).toMatch(/<span class="menu-label">~\/dev<\/span><span class="menu-tag">open<\/span>/)
+    expect(html).toContain('<span class="menu-label">~/dev/personal/margin</span></button>')
+    expect(html).toContain('Or drag a folder onto the tab strip')
+    expect((html.match(/role="menuitem"/g) ?? []).length).toBe(5)
+  })
+
+  it('gives the focused item the only tab stop', () => {
+    const entries = views.plusMenu(s.getApp(), [], null)
+    const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={{ ...nav.openNav(entries), index: 1 }} label="m" />)
+    expect((html.match(/tabindex="0"/g) ?? []).length).toBe(1)
+    expect(html).toMatch(/tabindex="0" data-nav="1"/)
+  })
+})

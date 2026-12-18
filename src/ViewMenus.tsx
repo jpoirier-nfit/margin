@@ -1,0 +1,236 @@
+import type { IDockviewHeaderActionsProps } from 'dockview-react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { openViews } from './lib/dock'
+import { isTextEntry } from './lib/keys'
+import { choose, closedNav, itemAt, itemsOf, menuKey, openNav, openSub, type MenuEntry, type MenuItem, type MenuNav, type MenuOutcome } from './lib/menuNav'
+import { isTreePane } from './lib/panes'
+import { paneView, useApp } from './lib/store'
+import { handleViewKey, plusMenu } from './lib/viewMenus'
+
+const navKey = (path: number[]) => path.join('.')
+
+/** One row of a menu: a menu item, or a checkbox item for a toggle. */
+function Row({ it, path, nav, onChoose, onRemove, onHover }: {
+  it: MenuItem
+  path: number[]
+  nav: MenuNav
+  onChoose: (path: number[], alt: boolean) => void
+  onRemove: (path: number[]) => void
+  onHover: (path: number[]) => void
+}) {
+  const focused = path.length === 1 ? nav.sub === null && nav.index === path[0] : nav.sub === path[0] && nav.subIndex === path[1]
+  const toggle = it.checked !== undefined
+  const button = (
+    <button
+      type="button"
+      role={toggle ? 'menuitemcheckbox' : 'menuitem'}
+      aria-checked={toggle ? it.checked : undefined}
+      aria-haspopup={it.sub ? 'menu' : undefined}
+      aria-expanded={it.sub ? nav.sub === path[0] : undefined}
+      aria-disabled={it.disabled || undefined}
+      tabIndex={focused ? 0 : -1}
+      data-nav={navKey(path)}
+      title={it.title}
+      className={`${it.current ? 'current' : ''}${focused ? ' focus' : ''}`.trim() || undefined}
+      onClick={(e) => onChoose(path, e.altKey)}
+      onMouseEnter={() => onHover(path)}
+    >
+      <span className="menu-check">{it.checked ? '\u2713' : ''}</span>
+      <span className="menu-label">{it.label}</span>
+      {it.tag && <span className="menu-tag">{it.tag}</span>}
+      {it.hint && <kbd className="menu-hint">{it.hint}</kbd>}
+      {it.sub && <span className="menu-caret" aria-hidden="true">{'\u203A'}</span>}
+    </button>
+  )
+  if (!it.onRemove) return button
+  return (
+    <div className={`menu-row${it.current ? ' current' : ''}`} role="none">
+      {button}
+      <button type="button" className="menu-x" tabIndex={-1} aria-label={it.removeLabel} title={it.removeLabel} onClick={() => onRemove(path)}>
+        x
+      </button>
+    </div>
+  )
+}
+
+/** The rows of one menu level; headings, notes and separators are not focusable. */
+function Rows({ entries, nav, prefix, label, onChoose, onRemove, onHover }: {
+  entries: MenuEntry[]
+  nav: MenuNav
+  prefix: number[]
+  label: string
+  onChoose: (path: number[], alt: boolean) => void
+  onRemove: (path: number[]) => void
+  onHover: (path: number[]) => void
+}) {
+  let n = -1
+  return (
+    <div role="menu" aria-label={label} className={prefix.length ? 'menu-list view-menu view-submenu' : undefined}>
+      {entries.map((e, k) => {
+        if (e.kind === 'sep') return <div key={`sep${k}`} role="separator" className="menu-sep" />
+        if (e.kind === 'heading') return <div key={`h${k}`} role="presentation" className="menu-heading">{e.text}</div>
+        if (e.kind === 'note') return <div key={`n${k}`} role="note" className="menu-note">{e.text}</div>
+        n++
+        const path = [...prefix, n]
+        const open = prefix.length === 0 && e.sub && nav.sub === n
+        return (
+          <div key={e.id} className={e.sub ? 'menu-sub-wrap' : undefined} role="none">
+            <Row it={e} path={path} nav={nav} onChoose={onChoose} onRemove={onRemove} onHover={onHover} />
+            {open && (
+              <Rows entries={e.sub!} nav={nav} prefix={[n]} label={e.label} onChoose={onChoose} onRemove={onRemove} onHover={onHover} />
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+/** An open menu's panel, without the button: rendered by `DropMenu`, and on its own for markup tests. */
+export function MenuPanel({ entries, nav, label, onChoose = () => undefined, onRemove = () => undefined, onHover = () => undefined }: {
+  entries: MenuEntry[]
+  nav: MenuNav
+  label: string
+  onChoose?: (path: number[], alt: boolean) => void
+  onRemove?: (path: number[]) => void
+  onHover?: (path: number[]) => void
+}) {
+  return <Rows entries={entries} nav={nav} prefix={[]} label={label} onChoose={onChoose} onRemove={onRemove} onHover={onHover} />
+}
+
+/**
+ * A button that opens a menu. Arrow keys move, Right and Left enter and leave a submenu, Enter or Space chooses,
+ * Esc closes and puts focus back on the button. `portal` draws the menu on the page body, for buttons inside a pane
+ * header whose box would clip it.
+ */
+export function DropMenu({ label, ariaLabel, title, className, entries, portal = false }: {
+  label: string
+  ariaLabel: string
+  title: string
+  className?: string
+  entries: MenuEntry[]
+  portal?: boolean
+}) {
+  const [nav, setNav] = useState<MenuNav>(closedNav)
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  const apply = (out: MenuOutcome) => {
+    setNav(out.nav)
+    if (out.run) itemAt(entries, out.run)?.onSelect?.({ alt: false })
+    if (out.remove) itemAt(entries, out.remove)?.onRemove?.()
+    if (out.focusButton) buttonRef.current?.focus()
+  }
+  const show = () => {
+    const r = buttonRef.current?.getBoundingClientRect()
+    setAt(r ? { left: r.left, top: r.bottom + 4 } : null)
+    setNav(openNav(entries))
+  }
+
+  // Focus follows the highlighted item.
+  useLayoutEffect(() => {
+    if (!nav.open) return
+    const path = nav.sub === null ? [nav.index] : [nav.sub, nav.subIndex]
+    if (path.some((i) => i < 0)) return void panelRef.current?.focus()
+    panelRef.current?.querySelector<HTMLElement>(`[data-nav="${navKey(path)}"]`)?.focus()
+  }, [nav])
+
+  // A click anywhere outside closes the menu.
+  useEffect(() => {
+    if (!nav.open) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (!panelRef.current?.contains(t) && !buttonRef.current?.contains(t)) setNav(closedNav)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [nav.open])
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    const out = menuKey(nav, entries, e.key)
+    if (!out) return
+    if (e.key !== 'Tab') e.preventDefault()
+    e.stopPropagation()
+    apply(out)
+  }
+  const onChoose = (path: number[], alt: boolean) => {
+    const out = choose(nav, entries, path)
+    setNav(out.nav)
+    if (out.run) itemAt(entries, out.run)?.onSelect?.({ alt })
+    if (out.focusButton) buttonRef.current?.focus()
+  }
+  const onHover = (path: number[]) => {
+    if (path.length > 1) return setNav((n) => ({ ...n, sub: path[0], subIndex: path[1] }))
+    const it = itemsOf(entries)[path[0]]
+    setNav((n) => (it?.sub && !it.disabled ? openSub(n, entries, path[0]) : { ...n, index: path[0], sub: null, subIndex: -1 }))
+  }
+
+  const panel = nav.open && (
+    <div
+      ref={panelRef}
+      className="menu-list view-menu"
+      tabIndex={-1}
+      style={portal && at ? { position: 'fixed', left: at.left, top: at.top } : undefined}
+      onKeyDown={onKeyDown}
+    >
+      <MenuPanel entries={entries} nav={nav} label={ariaLabel} onChoose={onChoose} onRemove={(p) => apply({ nav, remove: p })} onHover={onHover} />
+    </div>
+  )
+  return (
+    <span className={`shortcuts-wrap${className ? ` ${className}` : ''}`}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={nav.open ? 'on' : undefined}
+        aria-haspopup="menu"
+        aria-expanded={nav.open}
+        aria-label={ariaLabel}
+        title={title}
+        onClick={() => (nav.open ? setNav(closedNav) : show())}
+        onKeyDown={(e) => {
+          if (nav.open || (e.key !== 'ArrowDown' && e.key !== 'Enter' && e.key !== ' ')) return
+          e.preventDefault()
+          show()
+        }}
+      >
+        {label}
+      </button>
+      {panel && (portal ? createPortal(panel, document.body) : panel)}
+    </span>
+  )
+}
+
+/** The "+" at the end of a tab strip that holds a files view. */
+export function FilesStripActions({ group, containerApi }: IDockviewHeaderActionsProps) {
+  const app = useApp()
+  const [, force] = useState(0)
+  useEffect(() => {
+    const redraw = () => force((n) => n + 1)
+    const sub = containerApi.onDidLayoutChange(redraw)
+    return () => sub.dispose()
+  }, [containerApi])
+  if (!group.panels.some((p) => isTreePane(p.id))) return null
+  const active = group.activePanel?.id
+  const here = active && isTreePane(active) ? paneView(app, active).root : app.root
+  return (
+    <DropMenu
+      label="+"
+      ariaLabel="New files view"
+      title="New view here, open a folder, recent roots"
+      className="strip-plus"
+      entries={plusMenu(app, openViews().map((v) => v.root), here)}
+      portal
+    />
+  )
+}
+
+/** Cmd-T and Cmd-O, outside text fields and the note editor. */
+export function useViewShortcuts() {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => void handleViewKey(e, isTextEntry(e.target) || isTextEntry(document.activeElement))
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+}

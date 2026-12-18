@@ -272,6 +272,20 @@ label { color: var(--dim); white-space: nowrap; }
 .menu-row > button:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .menu-row .menu-x { width: auto; color: var(--dim); }
 .menu-row .menu-x:hover { color: var(--del); }
+/* The Files options menu and the strip's "+" menu (ViewMenus.tsx): hints, tags, headings, submenus, keyboard focus. */
+.view-menu { min-width: 230px; outline: none; }
+.view-menu button { align-items: center; gap: 4px; white-space: nowrap; }
+.view-menu button.focus, .view-menu button:focus-visible { background: var(--sel); outline: none; }
+.view-menu button.current .menu-label { color: var(--accent); }
+.view-menu .menu-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.menu-hint { margin-left: 16px; font: 11px ui-monospace, Menlo, monospace; color: var(--dim); }
+.menu-caret { margin-left: 12px; color: var(--dim); }
+.menu-tag { flex: none; font-size: 10px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; color: var(--dim); }
+.menu-heading { padding: 6px 8px 2px; font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); }
+.menu-note { padding: 4px 8px; font-size: 11px; font-style: italic; color: var(--dim); white-space: nowrap; }
+.menu-sep { margin: 4px 2px; border-top: 1px solid var(--line); }
+.menu-sub-wrap { position: relative; }
+.view-submenu { left: calc(100% + 6px); top: -5px; max-width: 420px; }
 /* drag to dock, floating panes, sashes */
 .shell .dock {
   --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 24%, transparent);

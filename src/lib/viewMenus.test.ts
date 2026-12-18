@@ -1,0 +1,266 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const fs = vi.hoisted(() => ({ files: new Set<string>(), dialog: null as string | null, picked: [] as unknown[] }))
+
+vi.mock('./api', () => ({
+  api: {
+    stat: async () => ({ size: 1 }),
+    canonicalize: async (p: string) => p.replace(/\/+$/, ''),
+    homeDir: async () => '/Users/demo',
+    listDir: async (p: string) => {
+      if (fs.files.has(p)) throw new Error(`${p}: not a directory`)
+      return []
+    },
+    watchRoot: async () => undefined,
+    gitStatus: async () => ({}),
+    gitRepoRoot: async () => null,
+    gitReposUnder: async () => ({ repos: [], truncated: false }),
+    gitCancelRepoScan: async () => undefined,
+  },
+}))
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+  open: async (o: unknown) => (fs.picked.push(o), fs.dialog),
+}))
+vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+
+type Store = typeof import('./store')
+type Dock = typeof import('./dock')
+type Views = typeof import('./viewMenus')
+let s: Store
+let d: Dock
+let v: Views
+
+/** A dock that records panels the way dockview does for what these paths use. */
+function fakeDock() {
+  const panels: { id: string; active: boolean; api: { setSize: () => void; setActive: () => void } }[] = []
+  const add = (id: string) => {
+    const p = { id, active: false, api: { setSize: () => undefined, setActive: () => panels.forEach((x) => (x.active = x === p)) } }
+    panels.push(p)
+  }
+  add('tree')
+  add('viewer')
+  return {
+    panels,
+    addPanel: (o: { id: string }) => add(o.id),
+    getPanel: (id: string) => panels.find((p) => p.id === id),
+  }
+}
+let dock: ReturnType<typeof fakeDock>
+const treeIds = () => dock.panels.map((p) => p.id).filter((id) => id.startsWith('tree'))
+const flush = () => new Promise((r) => setTimeout(r, 0))
+const keyEvent = (key: string, mods: Partial<Record<'metaKey' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'repeat', boolean>> = { metaKey: true }) => {
+  const e = { key, metaKey: false, shiftKey: false, altKey: false, ctrlKey: false, repeat: false, ...mods, prevented: false, preventDefault: () => (e.prevented = true) }
+  return e
+}
+
+beforeEach(async () => {
+  fs.files.clear()
+  fs.dialog = null
+  fs.picked = []
+  vi.resetModules()
+  s = await import('./store')
+  d = await import('./dock')
+  v = await import('./viewMenus')
+  dock = fakeDock()
+  d.setDock(dock as never)
+  await s.setRoot('/Users/demo/dev')
+})
+
+describe('viewKey', () => {
+  it.each([
+    ['Cmd-T', keyEvent('t'), false, 'newView'],
+    ['Cmd-T with caps lock', keyEvent('T'), false, 'newView'],
+    ['Cmd-O', keyEvent('o'), false, 'openFolder'],
+    ['Cmd-T in a text field', keyEvent('t'), true, null],
+    ['Cmd-O in a text field', keyEvent('o'), true, null],
+    ['T without Cmd', keyEvent('t', {}), false, null],
+    ['Cmd-Shift-T', keyEvent('t', { metaKey: true, shiftKey: true }), false, null],
+    ['Cmd-Option-T', keyEvent('t', { metaKey: true, altKey: true }), false, null],
+    ['Cmd-Ctrl-T', keyEvent('t', { metaKey: true, ctrlKey: true }), false, null],
+    ['a held-down Cmd-T repeating', keyEvent('t', { metaKey: true, repeat: true }), false, null],
+    ['Cmd-K, which is search', keyEvent('k'), false, null],
+    ['Cmd-W, which closes a tab', keyEvent('w'), false, null],
+  ])('%s', (_what, e, inText, want) => expect(v.viewKey(e, inText)).toBe(want))
+})
+
+describe('Cmd-T on the real store', () => {
+  it('opens a new view at the active root and makes it active', () => {
+    const e = keyEvent('t')
+    expect(v.handleViewKey(e, false)).toBe(true)
+    expect(e.prevented).toBe(true)
+    expect(treeIds()).toEqual(['tree', 'tree:2'])
+    expect(s.getApp().activePane).toBe('tree:2')
+    expect(s.getApp().root).toBe('/Users/demo/dev')
+    expect(s.paneView(s.getApp(), 'tree').root).toBe('/Users/demo/dev')
+  })
+
+  it('does nothing and leaves the key to the field while a text field has focus', () => {
+    const e = keyEvent('t')
+    expect(v.handleViewKey(e, true)).toBe(false)
+    expect(e.prevented).toBe(false)
+    expect(treeIds()).toEqual(['tree'])
+    expect(s.getApp().activePane).toBe('tree')
+  })
+
+  it('Cmd-O opens the folder picker at the active root and opens the choice as a view', async () => {
+    fs.dialog = '/Users/demo/notes'
+    expect(v.handleViewKey(keyEvent('o'), false)).toBe(true)
+    await flush()
+    expect(fs.picked).toEqual([{ directory: true, defaultPath: '/Users/demo/dev' }])
+    expect(s.getApp().root).toBe('/Users/demo/notes')
+    expect(s.paneView(s.getApp(), 'tree').root).toBe('/Users/demo/dev')
+  })
+
+  it('a cancelled picker opens nothing', async () => {
+    v.handleViewKey(keyEvent('o'), false)
+    await flush()
+    expect(treeIds()).toEqual(['tree'])
+  })
+})
+
+describe('the "+" menu', () => {
+  const items = (here: string | null = s.getApp().root) => v.plusMenu(s.getApp(), d.openViews().map((x) => x.root), here)
+  const byId = (id: string, list = items()) => list.find((e) => e.kind === 'item' && e.id === id) as import('./menuNav').MenuItem
+
+  it('lists New view here, Open folder... and Recent roots with their keys, and the drag hint', () => {
+    const list = items()
+    expect(list.map((e) => (e.kind === 'item' ? `${e.label}${e.hint ? ` [${e.hint}]` : ''}` : e.kind === 'note' ? e.text : e.kind))).toEqual([
+      'New view here [Cmd-T]', 'Open folder... [Cmd-O]', 'Recent roots', 'sep', 'Or drag a folder onto the tab strip',
+    ])
+  })
+
+  it('New view here opens a view at the root of the view the menu belongs to', () => {
+    byId('newView', items('/Users/demo/other')).onSelect!({ alt: false })
+    expect(s.getApp().activePane).toBe('tree:2')
+    expect(s.getApp().root).toBe('/Users/demo/other')
+  })
+
+  it('Open folder... goes through the picker and opens a view', async () => {
+    fs.dialog = '/Volumes/Work'
+    byId('openFolder').onSelect!({ alt: false })
+    await flush()
+    expect(s.getApp().root).toBe('/Volumes/Work')
+    expect(treeIds()).toHaveLength(2)
+  })
+
+  it('Recent roots shows each root in ~ form and tags the ones a view shows as open', async () => {
+    await s.setRoot('/Users/demo/notes')
+    await s.loadHome()
+    const sub = byId('recent').sub!.filter((e) => e.kind === 'item') as import('./menuNav').MenuItem[]
+    expect(sub.map((e) => [e.label, e.tag ?? '', e.current])).toEqual([
+      ['~/notes', 'open', true],
+      ['~/dev', '', false],
+    ])
+  })
+
+  it('choosing a recent root that a view shows switches to that view; Option opens another', async () => {
+    d.newViewHere('/Users/demo/a')
+    expect(s.getApp().activePane).toBe('tree:2')
+    const pick = (alt: boolean) => (byId('recent').sub!.find((e) => e.kind === 'item' && e.id === 'recent:/Users/demo/dev') as import('./menuNav').MenuItem).onSelect!({ alt })
+    pick(false)
+    expect(s.getApp().activePane).toBe('tree')
+    expect(dock.getPanel('tree')!.active).toBe(true)
+    expect(treeIds()).toHaveLength(2)
+    pick(true)
+    await flush()
+    expect(treeIds()).toHaveLength(3)
+    expect(s.getApp().root).toBe('/Users/demo/dev')
+  })
+
+  it('choosing a recent root that no view shows opens a view of it', async () => {
+    await s.setRoot('/Users/demo/b')
+    const r = byId('recent').sub!.find((e) => e.kind === 'item' && e.id === 'recent:/Users/demo/dev') as import('./menuNav').MenuItem
+    r.onSelect!({ alt: false })
+    await flush()
+    expect(treeIds()).toHaveLength(2)
+    expect(s.getApp().root).toBe('/Users/demo/dev')
+  })
+
+  it('says so when there are no recent roots', () => {
+    expect(v.recentRootEntries({ recents: [], root: null, home: null }, [], () => undefined)).toEqual([{ kind: 'note', text: 'No recent roots yet.' }])
+  })
+})
+
+describe('opening a folder as a view', () => {
+  it('refuses a path that is not a folder: no view, and the reason shows', async () => {
+    fs.files.add('/Users/demo/dev/readme.md')
+    await d.openFolderAsView('/Users/demo/dev/readme.md')
+    expect(treeIds()).toEqual(['tree'])
+    expect(s.getApp().error).toContain('not a directory')
+  })
+
+  it('opens the canonical path', async () => {
+    await d.openFolderAsView('/Users/demo/x/')
+    expect(s.getApp().root).toBe('/Users/demo/x')
+  })
+})
+
+describe('dropping a tree folder on the tab strip', () => {
+  it.each([
+    ['one folder', ['/r/a'], { path: '/r/a', is_dir: true }, '/r/a'],
+    ['one file', ['/r/f.md'], { path: '/r/f.md', is_dir: false }, null],
+    ['several items', ['/r/a', '/r/b'], { path: '/r/a', is_dir: true }, null],
+    ['a selection the grabbed row is not the one of', ['/r/b'], { path: '/r/a', is_dir: true }, null],
+  ])('%s', (_what, paths, entry, want) => {
+    v.startFolderDrag(paths, entry)
+    expect(v.draggedFolder()).toBe(want)
+    v.endFolderDrag()
+    expect(v.draggedFolder()).toBeNull()
+  })
+
+  it.each([
+    ['a tab of a files group', 'tab', ['tree', 'viewer'], '/r/a', true],
+    ['the empty strip of a files group', 'header_space', ['tree:2'], '/r/a', true],
+    ['pane content', 'content', ['tree'], '/r/a', false],
+    ['a layout edge', 'edge', ['tree'], '/r/a', false],
+    ['a group without a files view', 'tab', ['viewer', 'recent'], '/r/a', false],
+    ['no folder being dragged', 'tab', ['tree'], null, false],
+  ])('accepts a drop on %s: %s', (_what, target, panels, folder, want) => {
+    expect(v.acceptsFolderDrop(target, panels, folder)).toBe(want)
+  })
+
+  /** The two dockview events, fired by hand. */
+  function fakeDnd() {
+    let over: (e: unknown) => void = () => undefined
+    let drop: (e: unknown) => void = () => undefined
+    const api = {
+      onUnhandledDragOver: (f: (e: unknown) => void) => ((over = f), { dispose: () => undefined }),
+      onDidDrop: (f: (e: unknown) => void) => ((drop = f), { dispose: () => undefined }),
+    }
+    v.bindFolderDrop(api as never)
+    const group = (ids: string[]) => ({ panels: ids.map((id) => ({ id })) })
+    return {
+      over: (target: string, ids: string[]) => {
+        let accepted = false
+        over({ target, group: group(ids), accept: () => (accepted = true) })
+        return accepted
+      },
+      drop: (ids: string[], index: number | undefined) => drop({ group: group(ids), index }),
+    }
+  }
+
+  it('opens the dragged folder as a view when dropped on a files strip', async () => {
+    const dnd = fakeDnd()
+    v.startFolderDrag(['/Users/demo/dev/src'], { path: '/Users/demo/dev/src', is_dir: true })
+    expect(dnd.over('tab', ['tree'])).toBe(true)
+    expect(dnd.over('content', ['tree'])).toBe(false)
+    dnd.drop(['tree'], 1)
+    await flush()
+    expect(treeIds()).toEqual(['tree', 'tree:2'])
+    expect(s.getApp().root).toBe('/Users/demo/dev/src')
+    expect(v.draggedFolder()).toBeNull()
+  })
+
+  it('opens nothing for a dragged file, a drop on content or a drop on another group', async () => {
+    const dnd = fakeDnd()
+    v.startFolderDrag(['/Users/demo/dev/a.md'], { path: '/Users/demo/dev/a.md', is_dir: false })
+    expect(dnd.over('tab', ['tree'])).toBe(false)
+    dnd.drop(['tree'], 0)
+    v.startFolderDrag(['/Users/demo/dev/src'], { path: '/Users/demo/dev/src', is_dir: true })
+    dnd.drop(['tree'], undefined)
+    v.startFolderDrag(['/Users/demo/dev/src'], { path: '/Users/demo/dev/src', is_dir: true })
+    dnd.drop(['viewer'], 0)
+    await flush()
+    expect(treeIds()).toEqual(['tree'])
+  })
+})

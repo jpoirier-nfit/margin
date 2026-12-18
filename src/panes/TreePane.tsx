@@ -11,6 +11,7 @@ import {
 } from '../lib/fileOpsStore'
 import type { FileAction } from '../lib/fileOps'
 import { isTextEntry } from '../lib/keys'
+import { endFolderDrag, startFolderDrag } from '../lib/viewMenus'
 import { baseNameRange, nameError } from '../lib/names'
 import { errorText } from '../lib/opText'
 import { useSettings } from '../lib/settingsStore'
@@ -387,6 +388,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
       const paths = sel.paths.includes(entry.path) ? topLevel(sel.paths) : [entry.path]
       if (!sel.paths.includes(entry.path)) setSelection(paneId, { paths, anchor: entry.path })
       dragging = paths
+      startFolderDrag(paths, entry)
       e.dataTransfer.effectAllowed = flags.move && flags.copy ? 'copyMove' : flags.move ? 'move' : 'copy'
       e.dataTransfer.setData('text/plain', paths.join('\n'))
       dragGhost(e, paths)
@@ -510,6 +512,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
         onDrop={ctx.onDrop}
         onDragEnd={() => {
           dragging = null
+          endFolderDrag()
           clearDrop()
         }}
       >

@@ -1,7 +1,8 @@
 import type { DockviewApi, DockviewGroupPanel, DockviewOptions, IDockviewPanel } from 'dockview-react'
 import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox, type Box } from './dockLayout'
-import { type Direction, homePosition, isLockedPane, isTreePane, missingLockedPanes, PANE_TITLES, PANE_WIDTHS } from './panes'
-import { addTreePane } from './store'
+import { api as backend } from './api'
+import { type Direction, homePosition, isLockedPane, isTreePane, missingLockedPanes, orderTreePanes, PANE_TITLES, PANE_WIDTHS } from './panes'
+import { activatePane, addTreePane, getApp, paneView, showError } from './store'
 
 const DEFAULT_ORDER = ['tree', 'viewer', 'recent', 'git', 'changes'] as const
 let dock: DockviewApi | null = null
@@ -56,6 +57,39 @@ export function addFilesPane(root: string | null) {
   if (!dock) return
   const id = addTreePane(root)
   addPane(dock, id)
+}
+
+/** The open files views in title order, with the root each one shows. */
+export const openViews = (): { id: string; root: string | null }[] =>
+  orderTreePanes(dock?.panels.map((p) => p.id) ?? []).map((id) => ({ id, root: paneView(getApp(), id).root }))
+
+/** A new files view at `root`, by default the active view's root. */
+export const newViewHere = (root: string | null = getApp().root) => addFilesPane(root)
+
+/** Opens `path` as a new files view once the backend confirms it is a folder. The view's pane registers it as an
+ *  open root, as for any root. */
+export async function openFolderAsView(path: string) {
+  try {
+    const root = await backend.canonicalize(path.trim())
+    await backend.listDir(root, true) // fails if not a directory
+    addFilesPane(root)
+  } catch (e) {
+    showError(e)
+  }
+}
+
+/** Shows the files view `id` and makes it the active one. */
+export function focusView(id: string) {
+  dock?.getPanel(id)?.api.setActive()
+  activatePane(id)
+}
+
+/** A recent root from the "+" menu: switches to a view that already shows it, or opens one. `another` opens a new
+ *  view even when one is open. */
+export function openRecentAsView(root: string, another = false) {
+  const open = openViews().find((v) => v.root === root)
+  if (open && !another) focusView(open.id)
+  else void openFolderAsView(root)
 }
 
 /** Applies each pane's minimum size; saved layouts from before the minimums existed get them too. */

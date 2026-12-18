@@ -26,6 +26,8 @@ import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import { addPane, addFilesPane, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
+import { FilesStripActions, useViewShortcuts } from './ViewMenus'
+import { bindFolderDrop } from './lib/viewMenus'
 import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import { homeForm } from './lib/treePanes'
@@ -58,6 +60,7 @@ export default function App() {
   const theme = useTheme()
   useGlobalShortcuts()
   useFileOpsShortcuts()
+  useViewShortcuts()
 
   useEffect(() => setInput(homeForm(app.root ?? '', app.home)), [app.root, app.home])
   useGitRefresh(app.repo, app.tick)
@@ -126,6 +129,7 @@ export default function App() {
     }
     ensureLockedPanes(e.api)
     guardLockedPanes(e.api)
+    bindFolderDrop(e.api)
     applyMinimums(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
@@ -281,6 +285,7 @@ export default function App() {
         onReady={onReady}
         components={components}
         defaultTabComponent={PaneTab}
+        leftHeaderActionsComponent={FilesStripActions}
         rightHeaderActionsComponent={PaneActions}
         floatingGroupBounds="boundedWithinViewport"
         transformFloatingGroupDrag={snapFloatingDrag}

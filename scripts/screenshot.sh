@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders docs/screenshot.png (or the path given) from the real UI and a fake project (src/screenshot/fake.ts).
 # SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|authdialog|repos|float|balance|maximize|minimums|dragover|dragover-light|ops|hidden|popups
-# |files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast
+# |files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast|views-plus
 # renders that state instead. WIDTH and HEIGHT set the window size in pixels (default 1560x940).
 set -euo pipefail
 

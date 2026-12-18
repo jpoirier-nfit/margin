@@ -53,6 +53,8 @@ const SHORTCUTS: [string, string][] = [
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
   ['Cmd-W', 'Close the open file tab (not while typing in a field)'],
+  ['Cmd-T', 'New Files view at the current root (not while typing in a field)'],
+  ['Cmd-O', 'Open a folder as a new Files view (not while typing in a field)'],
   ['Cmd-[', 'Back to the previous file, folder or root'],
   ['Cmd-]', 'Forward to the next file, folder or root'],
   ['Cmd-S', 'Save the note being edited'],

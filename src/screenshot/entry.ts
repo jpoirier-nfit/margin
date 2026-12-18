@@ -134,6 +134,20 @@ async function filesScene(name: string) {
 }
 
 localStorage.clear()
+/** Files views: two more views (one of the same root) and the strip's "+" menu with Recent roots open. */
+async function viewsScene(name: string) {
+  const dock = await import('../lib/dock')
+  dock.addFilesPane(`${ROOT}/src`)
+  dock.addFilesPane(ROOT)
+  await new Promise((r) => setTimeout(r, 300))
+  if (name === 'views-plus') {
+    const plus = document.querySelector<HTMLButtonElement>('[aria-label="New files view"]')
+    plus?.click()
+    await new Promise((r) => setTimeout(r, 100))
+    document.querySelector('[data-nav="2"]')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+  }
+}
+
 localStorage.setItem('margin.theme.v1', scene === 'light' || scene === 'dragover-light' || scene === 'files-settings-light' ? 'light' : 'dark')
 const tab = (rel: string, permanent: boolean) => ({ path: `${ROOT}/${rel}`, permanent })
 const docTabs = {
@@ -145,7 +159,7 @@ const docTabs = {
 }
 localStorage.setItem(
   'margin.state.v1',
-  JSON.stringify({ root: ROOT, recents: [ROOT], selected: scene === 'notes' ? NOTE : scene === 'doctabs' ? NOTE : scene === 'repos' ? null : SELECTED, respectIgnore: true, expanded: EXPANDED,
+  JSON.stringify({ root: ROOT, recents: scene?.startsWith('views-') ? [ROOT, `${ROOT}/src`, '/Users/demo/notes', '/Volumes/Archive/clients'] : [ROOT], selected: scene === 'notes' ? NOTE : scene === 'doctabs' ? NOTE : scene === 'repos' ? null : SELECTED, respectIgnore: true, expanded: EXPANDED,
     pinsByRoot: scene === 'pins' || scene === 'light' ? { [ROOT]: PINNED } : scene === 'doctabs' ? { [ROOT]: [SELECTED] } : {},
     tabsByRoot: scene === 'doctabs' ? { [ROOT]: docTabs } : {} }),
 )
@@ -206,6 +220,7 @@ void import('../main').then(async () => {
   }
   if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
   if (scene?.startsWith('files-')) return void setTimeout(() => filesScene(scene), 800)
+  if (scene?.startsWith('views-')) return void setTimeout(() => viewsScene(scene), 800)
   if (scene !== 'notes' && scene !== 'create' && scene !== 'search' && scene !== 'doctabs') return
   const store = await import('../lib/store')
   if (scene === 'doctabs') {
