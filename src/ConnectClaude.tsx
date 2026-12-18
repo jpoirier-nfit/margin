@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { bridgeConnectCommand, bridgeStatus, copyAgentPrompt, copyText } from './lib/bridge'
 import { bridgeMovedNotice, type BridgeStatus } from './lib/bridgeNotice'
 
@@ -55,15 +55,20 @@ export const AGENT_PROMPT_HELP =
 /** The Settings section with the copyable agent prompt. The prompt comes from the backend and is never rendered. */
 export function AgentPromptSection() {
   const [note, setNote] = useState<string | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current)
+  }, [])
 
   const copy = async () => {
+    if (timer.current) clearTimeout(timer.current)
     try {
       await copyAgentPrompt()
       setNote('Copied. Paste it to your agent.')
     } catch {
       setNote('Could not copy the prompt.')
     }
-    setTimeout(() => setNote(null), 6000)
+    timer.current = setTimeout(() => setNote(null), 6000)
   }
 
   return (
