@@ -46,7 +46,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
 | `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/lib.rs` | Tauri commands, the fs watcher, updater status commands |
-| `scripts/` | self-update pipeline (see below), `screenshot.sh`, and the release scripts: `bump-version.sh`, `release-lib.sh` (version checks shared with the workflows) and its tests `test-release-lib.sh` |
+| `scripts/` | self-update pipeline (see below), `screenshot.sh`, and the release scripts: `bump-version.sh`, `release-lib.sh` (version checks shared with the workflows) and its tests `test-release-lib.sh`, plus `test-cut-release.sh`, which runs the Cut release and release workflow steps against temporary repositories with `test-fake-gh.py` standing in for the GitHub API |
 | `.github/workflows/cut-release.yml` | Cut release, run from the Actions tab: picks the version from a bump, checks, commits the bump to `main`, tags it and calls `release.yml` |
 | `.github/workflows/release.yml` | builds the universal .dmg into a draft Release for a version tag on `main` (pushed, or from Cut release) |
 | `docs/` | `PLAN.md` and the README screenshots (`screenshot*.png`) |
@@ -122,21 +122,27 @@ Releases are built from `main` only, and a release is never published automatica
 2. In the Actions tab, run **cut release** on `main` and pick a **bump**: `major`, `minor`, `patch` (the default)
    or `current`. `major`, `minor` and `patch` take the version the version files on `main` say and bump it
    (`0.9.9` gives `1.0.0`, `0.10.0` or `0.9.10`). `current` releases the version the files already say, with no
-   commit; use it when the files already say a version that has no tag yet.
+   commit. While the files say a version that has no tag and is greater than every `v*` tag, a bump is
+   refused: release that version with `current` first.
 3. The `check` job refuses a run that is not on `main`, a commit that is not `main`'s tip, version files that
    do not all say the same version, and a release version that is not greater than the highest `v*` tag or
    whose tag already exists. For a bump it runs `scripts/bump-version.sh` on the runner, which sets the
    version in `package.json`, `package-lock.json` (root and `packages[""]`), `src-tauri/Cargo.toml`,
-   `src-tauri/Cargo.lock` (the `margin` entry) and `src-tauri/tauri.conf.json`. Then, on that tree, it runs
-   `bash scripts/test-release-lib.sh` (the same as `task test:scripts`), the typecheck, the frontend tests,
-   clippy and the Rust tests, and uploads the five version files as an artifact.
-4. The `tag` job, for a bump, checks that the artifact holds exactly those five files, that each differs from
-   `main` only in its version lines, and that `main` has not moved. It commits them to `main` through the
-   GitHub API as `chore: release vX.Y.Z` by `github-actions[bot]` (unsigned), moving `main` only as a fast-forward.
-   This is a direct push to `main`, so it works only while `main` has no branch protection or ruleset that
-   requires pull requests. Then it creates the annotated tag `vX.Y.Z` on the release commit (for `current`,
-   on the checked commit) and never replaces an existing tag. Then `release.yml` builds the .dmg into a
-   draft Release.
+   `src-tauri/Cargo.lock` (the `margin` entry) and `src-tauri/tauri.conf.json`, and uploads those five files
+   as an artifact before anything else runs project code. Then, on that tree, it runs
+   `bash scripts/test-release-lib.sh` and `bash scripts/test-cut-release.sh` (together `task test:scripts`),
+   the typecheck, the frontend tests, clippy and the Rust tests, and fails if the version files are no longer
+   the bytes it uploaded.
+4. The `tag` job runs no project code. For a bump it works out the version again from `package.json` in the
+   checked commit and the bump, and refuses it unless it matches the `check` job's, is greater than the
+   highest `v*` tag and has no tag. It rebuilds the five files from the checked commit the way
+   `bump-version.sh` writes them, refuses an artifact that is not exactly those bytes, and commits them to
+   `main` through the GitHub API as `chore: release vX.Y.Z` by `github-actions[bot]` (unsigned), with the
+   checked commit as the only parent, moving `main` only as a fast-forward and only while `main` is still the
+   checked commit. This is a direct push to `main`, so it works only while `main` has no branch protection or
+   ruleset that requires pull requests. Then it creates the annotated tag `vX.Y.Z` on the release commit
+   (for `current`, on the checked commit) and never replaces an existing tag. Then `release.yml` builds the
+   .dmg into a draft Release.
 5. The run's summary shows the bump, the old and new version, the commit and tag, and links the draft.
    Review it, then publish it in GitHub.
 
@@ -152,8 +158,10 @@ Pushing a tag by hand (`git tag vX.Y.Z && git push origin vX.Y.Z`) also runs `re
 checks on the tag: `vX.Y.Z`, a commit in `main`'s first-parent history, and every version file.
 
 If the `tag` job fails before `main` moves, nothing changed: run cut release again. If it fails after the
-release commit is on `main`, the version files there already say the new version: delete any partial tag,
-then run cut release with `current` to tag and build it.
+release commit is on `main`, use **Re-run failed jobs** on that run: the `tag` job finds its own release
+commit on `main` (and its own tag, if it made one) and carries on. Running cut release with `current` also
+finishes the release, since the version files on `main` already say the new version. If a tag `vX.Y.Z` is
+in the way, check what it points at before you delete it.
 
 If the build or the draft fails after the tag exists: for a flaky failure, use **Re-run failed jobs** on that
 run (the checks, the commit and the tag are not repeated). If a draft for the tag was already created, delete
