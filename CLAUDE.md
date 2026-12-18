@@ -119,10 +119,12 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   `default-src 'none'` (no `sandbox`: WebKit then shows nothing, CSP or attribute). Tauri counts a custom scheme as a local origin for
   commands, so `margin-pdf:` must never send anything but checked PDF bytes. Both commands return the canonical path
   and the UI names that path: Tauri's scope check follows one symlink step without resolving a relative target, so a
-  symlink's own path never matches. A PDF over `PDF_MAX_BYTES` is refused, at most `PDF_READS` are read at once,
-  and a link clicked in a PDF is not followed (`pdfFrameLeft`). Neither serves the state folder
+  symlink's own path never matches. A PDF over `PDF_MAX_BYTES` is refused, at most `PDF_READS` are read at once.
+  The PDF frame has no sandbox attribute, and `may_navigate` allows loopback for every frame, so the preview frames it
+  inside a script-free `srcdoc` wrapper whose policy is `frame-src margin-pdf:` (`pdfWrapper`): that policy is what
+  stops a link in the PDF loading a page there. Links in a PDF do nothing. Neither serves the state folder
   (`keep_state_out`). Do not widen the scope to folders, and do not frame a file through `asset:`. Media files
-  Tauri types as `text/html` (CRC or MPEG-2.5 MP3, BigTIFF, empty files) do not preview.
+  Tauri types as `text/html` (MPEG-1 Layer III with a CRC `FF FA` or MPEG-2.5 `FF E3`, BigTIFF, empty files) do not preview.
 - **Network.** Margin reaches the network in four places only: `git_ops::fetch` (and the sign-in test), the
   bridge (127.0.0.1 only), the release updater, and the web pane probe (`web_pane::probe`, a TCP connect to
   127.0.0.1, or ::1 for `localhost`, on an address `check_url` allows, closed at once with nothing sent, at most `MAX_PROBES` (4) at

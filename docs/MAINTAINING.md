@@ -209,6 +209,8 @@ Web panes:
 - [ ] `checkWebUrl` and `web_pane::check_url` change together, and a new case goes in `webUrlCases.json`.
 - [ ] The frame's sandbox gains no `allow-top-navigation*`, `allow-popups*`, `allow-downloads` or `allow-modals`; no
       capability names a remote URL; `withGlobalTauri` stays off; `frame-src` stays `margin-pdf:` and the loopback hosts.
+- [ ] The PDF preview frames `margin-pdf:` only inside `pdfWrapper`, whose policy stays `frame-src margin-pdf:` with
+      no script: the PDF frame has no sandbox attribute, so that policy is what stops a link in the PDF.
 - [ ] The navigation guard refuses every `asset:` URL, the asset scope stays empty in `tauri.conf.json`, and
       `frameGuard` stays the first import in `main.tsx`.
 - [ ] Every frame `src` comes from `resolveWebPane`, which checks the address again.
