@@ -16,7 +16,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/App.tsx` | toolbar (root picker, search, View menu, Settings, Connect Claude), dockview pane layout (saved to localStorage) |
 | `src/ViewMenus.tsx`, `src/lib/viewMenus.ts`, `menuNav.ts` | the toolbar root box and its "..." options menu (Browse..., recent roots, the global filters), the "+" menu after the Files tabs (new view, open folder, recent roots), Cmd-T and Cmd-O, a tree folder dropped on the strip; the menus as data and their keyboard rules (unit tested) |
 | `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
-| `src/panes/` | one dockview panel each: `TreePane` (the files tree, under a breadcrumb of its root (`Breadcrumb`, with the pure path logic in `lib/crumbs.ts` and the navigation in `lib/paneNav.ts`) and a `..` row (`UpRow`), with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/panes/` | one dockview panel each: `TreePane` (the files tree, under a breadcrumb of its root (`Breadcrumb`, with the pure path logic in `lib/crumbs.ts` and the navigation in `lib/paneNav.ts`) and a `..` row (`UpRow`), with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview, with the AI's overlay from `PaneOverlay`); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
 | `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
@@ -25,6 +25,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`, and pinning it clears the mark), its pure list logic and cap of 20, Cmd-W |
 | `src/AiPresence.tsx`, `src/lib/presence.ts` | the toolbar's AI indicator and its popover, the "Hidden AI tabs" chip strip, the AI tab mark; the activity store, the state rules and `aiActive` (unit tested with a fake clock) |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server (the UI report it reads and the display actions it sends) |
+| `src/lib/paneControl.ts`, `paneControlStore.ts`, `src/panes/PaneOverlay.tsx` | AI pane control in the UI: the pure overlay model and its rules (caps, replace by id, clamping, stop-on-error, dropping on reload, the report), the in-memory models and the `bridge-pane` handler, and the measuring hook and SVG overlay (unit tested, the overlay by server render) |
 | `src/lib/selection.ts`, `selectionDom.ts` | the owner's text selection for the bridge: the in-memory selection, its lines and send cap, clearing it when its file leaves the screen (unit tested); reading it from the DOM |
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; the other stores are `gitStore.ts`, `theme.ts`, `hiddenStore.ts`, `settingsStore.ts`, `gitAuth.ts` and `fileOpsStore.ts` (in memory only) |
 | `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
@@ -48,6 +49,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read files and what Margin shows, and change what it displays (read-only for files) |
+| `src-tauri/src/pane_control.rs` | the bridge's pane tools: argument checks, the AI-pane check, the pane budget, the `bridge-pane` round trip to the UI, pane models with fingerprints, `margin_pane_read` (unit tested) |
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
 | `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/release_update.rs` | updating a downloaded build from the latest published GitHub release: version, release JSON, asset, URL, redirect, checksum and Info.plist checks, and the install with its atomic swap (unit tested against fakes and temp folders) |
@@ -63,7 +65,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 - **Reviewing is read-only.** Two modules write into a reviewed tree, plus `git_ops::fetch` (remote-tracking
   refs, when the owner fetches or turns on auto-sync, which is off by default). `bridge.rs` writes
   `bridge.json` in the state dir and reaches neither write module; its tools stay read-only for files. Besides
-  `bridge.json` it changes only its in-memory activity record, selection and rate limit, and its display actions only
+  `bridge.json` it changes only its in-memory activity record, selection, rate limit, pane models and pane budget, and its display actions only
   change what the UI shows (a test runs every tool call, valid and refused, and checks the tree did not move).
   - `src-tauri/src/notes_ops.rs` edits text: create a folder, create a note, save a note. Notes are `.md`,
     `.markdown` and `.txt` only; saves are atomic, never overwrite on create, refuse a file that changed on
@@ -248,16 +250,21 @@ reports the port and the move, and `BridgeMovedBanner` in `ConnectClaude.tsx` wa
 Connect Claude command removes any existing `margin` server first, so it can be pasted again.
 No tool writes a file. The tool list is pinned by `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks`
 (`PINNED_TOOLS`): a new tool goes there on purpose. A read-only tool's description starts with "Read-only.", a display
-action's with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, never a file.").
+action's (the pane drive tools included) with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, never a file.").
 
 | tool | kind | what it does |
 |---|---|---|
-| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left, `truncated`. Selection lines in the note editor refer to the editor's text, which may be unsaved; `margin_read_file` returns the disk text |
+| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left, `pane_actions` left, `pane_models` (one per AI split pane, see "AI pane control"), `truncated`. Selection lines in the note editor refer to the editor's text, which may be unsaved; `margin_read_file` returns the disk text |
 | `margin_read_file` | read | any regular text file inside the root, `.env` included; refuses `.git/`, binary files and anything not a regular file: `open_regular` opens with `O_NONBLOCK \| O_NOFOLLOW` and checks the open handle, so a path swapped for a FIFO, device or symlink after `confine` is refused without blocking. Cuts at 200 KiB (at most 2 MiB) |
 | `margin_list_notes` | read | notes in the root or a subfolder, newest first, up to 200 |
 | `margin_open_file`, `margin_focus_file` | display | opens the file in a tab marked `source: 'claude'` and selects it in the tree |
 | `margin_open_diff` | display | `{path, base?}`: opens the file's tab on its Diff tab. The event carries the repository holding the file (`git_ops::find_repo_root`). Without `base` the tab shows the Changes pane's comparison (`showDiff`); with `base` (letters, digits, `._/@^~-`, at most 200, not starting with `-`) `showAiDiff` in `gitStore.ts` sets `aiDiff`, and that file's Diff tab compares `base` with that repository's working tree. `aiDiff` is in memory only and the owner's saved `selections` never change for it; an unknown base shows git's error on the tab, and a media or PDF file (`hasNoTextDiff` in `fileKind.ts`, through `aiDiffFile`) shows the binary notice. The owner driving the diff view (`openDiff`, `showDiff`, `setViewMode`) drops `aiDiff`, and so does closing or hiding its tab (`dropAiDiffUnlessOpen`, run on every store change by `startBridge`). Refused outside a git repository |
 | `margin_split_file` | display | `{path, direction: right\|below}`: opens a `SplitPane` beside the preview (`openSplitPane` in `dock.ts`); a file already split is shown again; refused at `MAX_SPLIT_PANES` (3, `panes.ts`, sent to the backend as `splitCap`); a restored layout keeps the first 3 (`capSplitPanes`) |
+| `margin_pane_scroll` | pane | `{path, line \| fraction \| edge: top\|bottom, smooth?}`: scrolls the AI's split pane; exactly one target; a line past the end of the file or of the scroll range is clamped and the result says `clamped` |
+| `margin_pane_highlight` | pane | `{path, action?: add\|clear, id, line, to_line?, start_col?, end_col?, colour?, note?}`: a line range, or a span within one line (1-based columns, end inclusive), with an optional plain-text note; `clear` with an id removes that one, without one all highlights |
+| `margin_pane_draw` | pane | `{path, action?, id, shape: arrow\|box\|underline\|polyline\|label, anchor?: lines\|pane, points, colour?, width?, text?}`: points are `{line, col?}` (they move with the text) or `{x, y}` fractions of the pane (they stay put); arrow, box and underline take 2 points (an underline's on one line), a polyline 2 to 2000, a label 1 plus `text` |
+| `margin_pane_batch` | pane | `{path, ops: [{op: scroll\|highlight\|draw, ...}], stop_on_error?}`: 1 to 50 operations in order, one UI change; each counts against the pane budget; with `stop_on_error` (the default) the first refused one skips the rest |
+| `margin_pane_read` | read | `{path, from_line?, to_line?, max_bytes?}`: the pane's visible lines (or the range) numbered, read through `open_text`, the same open path, caps and binary refusal as `margin_read_file`, plus the pane model |
 | `margin_close_my_tab` | display | closes the AI's split panes of the file, always, and its tab (shown or hidden, `closeAiTab` in `store.ts`) unless that is a note with unsaved edits or the note in the editor (`editPath`); never a tab the owner opened or pinned. The path is checked by its text only (`lexical_path`: no `..`, inside the root), so a tab whose file is gone still closes; it must match a reported AI tab or split pane |
 
 Every display action except close checks its path like `margin_read_file` (`confine`: inside the root, symlinks
@@ -283,6 +290,43 @@ until it fits and sets `truncated`), and `MAX_REPORTED_ITEMS` (64 tabs, panes, p
 `MAX_LABEL_BYTES` (256), which `UiState::bounded` applies to every UI report before it is stored (`report_state`; a
 root, selection or note path over 4096 bytes is dropped). A tool's text content is the compact JSON of its
 `structuredContent`.
+
+AI pane control. The pane tools (`pane_control.rs`) work only on a split pane the AI opened: the path goes through
+`checked_file` (like a display action) and must equal a reported pane with `kind: split` and `opened_by: ai`, else the
+error starts "pane closed:". Nothing about the owner's tabs, panes, selection or editor can be driven. Arguments are
+checked field by field before anything is sent or counted: whole numbers in range (`MAX_LINE` 10,000,000, `MAX_COL`
+100,000), finite fractions 0 to 1, colours only from `PALETTE` (yellow, green, blue, red, purple, grey; the UI maps
+each name to its own value, so no CSS reaches it), stroke width 1 to 8, ids of 1 to 64 `[A-Za-z0-9_.:-]`, notes and
+labels of 1 to 200 characters without control characters, at most 2,000 points a shape and 50 operations a batch, and
+unknown keys refused. A refused call reaches no UI and uses no budget. The operations then count against the pane
+budget, `PANE_ACTIONS_PER_MINUTE` (600, a sliding minute, apart from the 60 display actions, which stay for open,
+focus, diff, split and close; a batch counts each operation it sends and is refused whole when too few are left), and
+go to the UI as the `bridge-pane` event (`{id, path, ops, stopOnError}`). The call waits up to `REPLY_TIMEOUT` (2 s)
+for `bridge_pane_reply`; an answer for an id nobody waits for is dropped. `handlePaneRequest` in
+`paneControlStore.ts` checks again that the path is a split pane in the dock under the root, applies the operations
+with `applyOps` (`paneControl.ts`) as one model change, scrolls the pane, and answers with the model after them and
+one status per operation (`applied`, `replaced`, `cleared`, `clamped`, `refused`, `skipped`, with a reason).
+
+The pane model is Margin's own model, never pixels: `view` (`source`, `rendered` Markdown, `other` or `loading`),
+`total_lines`, `visible` lines (`approximate` outside the source view), `scroll_fraction`, the highlights and drawings
+by id (no note text or coordinates), counts and caps (100 highlights, 200 drawings, 2,000 points in all, `PANE_CAPS`
+in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carries once and then clears. The backend
+adds `fingerprint` (size, mtime, FNV-1a hash of the first 2 MiB of text, the same `fnv1a32` on both sides) and
+`stale`: the file on disk is not what the pane loaded and the pane has not reloaded yet (an image, video or audio pane
+reports no hash and compares size only). A model is cut to `MAX_MODEL_BYTES` (16 KiB) by halving its lists, with
+exact counts and `overlay_truncated`. The UI pushes its models with `bridge_report_panes` (with a growing `seq`, so an
+older report never replaces a newer answer); a pane missing from a report is gone.
+
+Overlays live in memory only, never in localStorage, the layout or `bridge.json`, and go when the pane leaves the
+dock (`prunePanes`). The file watcher reloads the pane; `reload` keeps every overlay by its line numbers and drops,
+with a notice, a highlight or line-anchored drawing whose lines are gone. The owner can scroll the pane: a scroll the
+AI did not ask for (more than 250 ms after an instant scroll, 1.2 s after a smooth one) sets `owner_scrolled` and a
+notice, and `visible` follows it. `PaneOverlay` measures the code view (`.src[data-file-lines]`: the file's own lines,
+never wrapped, so line N is one row at `lineTop + (N - 1) * lineHeight`) on the next frame or 100 ms later after a
+resize, a reload, a font size change or a scroll, and draws SVG with `pointer-events: none`: line-anchored shapes
+inside the scrolled body, pane-anchored ones over it. A column is a character, drawn in monospace cells (a tab to the
+next multiple of 8). In rendered Markdown, a table or media there are no line rows, so line anchors are kept but not
+drawn and a scroll to a line is estimated and says so. Notes and labels are React text, never markup.
 
 Background opens. The frontend reports `editingNote`: the shown file is the note in the editor, saved or not
 (`editingNote` in `store.ts`; autosave saves about a second after typing stops, so unsaved edits are not the test).
@@ -339,8 +383,8 @@ tabs belong to their root, so another root's chips appear when that root is open
 ## Screenshots
 
 `task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
-(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|authdialog|repos|float|balance|maximize|minimums|dragover|dragover-light|ops|hidden|popups|files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast bash scripts/screenshot.sh <out.png>` renders
-other states. Sample data is fictional by design; never put real paths or file names in it.
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|authdialog|repos|float|balance|maximize|minimums|dragover|dragover-light|ops|hidden|popups|files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast|panectl bash scripts/screenshot.sh <out.png>` renders
+other states (`panectl`: the AI's split pane with a highlight, a span and note, a box, a label and an arrow). Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas
 

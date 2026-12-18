@@ -41,6 +41,7 @@ it in writing.
 | `notes_ops.rs` | write path 1: create folder, create note, save note |
 | `file_ops.rs` | write path 2: move, copy, duplicate, rename, new folder/file, Trash, put back, `OpenRoots` |
 | `bridge.rs` | the local MCP server: auth, tools, `bridge.json`, the activity record |
+| `pane_control.rs` | the pane tools for the AI's own split pane: argument checks, the AI-pane check, the 600-a-minute pane budget, the `bridge-pane` / `bridge_pane_reply` round trip, pane models, fingerprints and `stale`, `margin_pane_read` |
 | `release_update.rs` | release check and install logic behind the `Net` and `Tools` traits |
 | `release_sys.rs` | the real HTTPS client and system tools (`hdiutil`, `ditto`, `codesign`, `xattr`) |
 | `main.rs` | entry point, calls `lib::run` |
@@ -56,6 +57,7 @@ it in writing.
 | state | `lib/store.ts` (app store), `lib/gitStore.ts`, `lib/fileOpsStore.ts`, `lib/settingsStore.ts`, `lib/hiddenStore.ts`; `lib/persisted.ts` validates every saved key |
 | tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `PinBar.tsx` |
 | bridge and AI presence | `lib/bridge.ts`, `lib/presence.ts`, `AiPresence.tsx` |
+| AI pane control | `lib/paneControl.ts` (pure reducer: apply, caps, clamping, reload drops, report), `lib/paneControlStore.ts` (models in memory, `handlePaneRequest`, reports), `panes/PaneOverlay.tsx` (measuring hook, layout, SVG), wired in `panes/SplitPane.tsx` and `lib/bridge.ts` |
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |
 | Tauri command wrappers | `lib/api.ts` (every command, typed) |
 | screenshots | `src/screenshot/` (fake project), `scripts/screenshot.sh` |
@@ -65,6 +67,7 @@ it in writing.
 | change | read, in order |
 |---|---|
 | add or change a bridge tool | section 1 table; `bridge.rs` `handle`, `tool_definitions`, `call_tool`, `confine`; the pin test `tools_list_has_five_read_only_tools_with_schemas`; `lib/bridge.ts` if the UI reacts. A tool that writes is out of scope without the owner. |
+| change a pane tool | CLAUDE.md "AI pane control"; `pane_control.rs` (`plan`, `parse_*`, `owned_pane`, `call`, `read`, `tool_definitions`) and its tests; `lib/paneControl.ts` (`applyOps`, `reload`, `paneReport`) and its tests; the pin in `bridge.rs` (`PINNED_TOOLS`, `PANE_DRIVE_TOOLS`). An operation's fields are named the same in the Rust `PaneOp` (camelCase on the event) and the TS `PaneOp`; a report's in `PaneModel` and `paneReport` |
 | add a pane | `lib/panes.ts` (ids, layout repair), `lib/dock.ts` (View menu), an existing pane such as `panes/RecentPane.tsx`; panes share state through stores, never directly |
 | add a filesystem or git query | CLAUDE.md "Rules": `fs_ops.rs` or `git_ops.rs` (through `Git`) with a test, a thin `async` command in `lib.rs`, a wrapper in `lib/api.ts` |
 | add a persisted setting | CLAUDE.md "Persisted state"; `lib/persisted.ts` and its tests; a reshape needs a new key version |
@@ -181,6 +184,8 @@ Bridge (`bridge.rs`):
 - [ ] No tool writes. Any change to `tool_definitions` updates the pin test deliberately, and the
       every-call test still shows nothing but the activity record and show-file events moved.
 - [ ] The token appears in no response, log, error, event payload or Debug output.
+- [ ] A pane tool drives only a split pane the AI opened (`owned_pane`, and `isAiPane` in the UI), never writes, and
+      counts against the pane budget, not the display one; every new argument has a refusal test.
 
 Write paths (`notes_ops.rs`, `file_ops.rs`):
 
@@ -282,6 +287,13 @@ The unverified rows are owner tasks on a real install. Report each result in an 
 - Docs describe the present: no "used to", "now", "new" or history narration. Rationale goes in the commit
   message or PR.
 - No emoji in docs or logs.
+- The connect-time instructions (`initialize_result`) do not name the pane tools yet. When the single
+  `instructions()` source and its `PINNED_USE` pin land (branch `feat/NO-JIRA-ai-instructions`), its test that the
+  instructions name every tool fails until both mention the five pane tools. Add this line under "Show, do not paste":
+  "- the lines you mean, in a split pane you opened: margin_pane_scroll, margin_pane_highlight and margin_pane_draw
+  (margin_pane_batch runs several in one call), then margin_pane_read to see what it shows; at most
+  {PANE_ACTIONS_PER_MINUTE} pane actions a minute, apart from the display actions", and give each pane tool a
+  `PINNED_USE` row with the when-to-use sentence its description opens with after `DISPLAY_NOTE` or "Read-only.".
 
 ## 7. Testing standards
 
@@ -313,6 +325,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | `.git/index` changes are filtered as noise, so a staging-only change does not refresh the git panes | `src-tauri/src/lib.rs` `is_noise` and its test asserting `/.git/index` is noise |
 | An intermittent cargo test failure is unexplained. The test helper `free_port` picks ports below the ephemeral range to avoid the most likely race; whether that is the cause is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
 | Two mutants in the AI presence work survive because they sit inside a React effect; killing them needs a DOM test dependency | PR #5 |
+| AI pane overlay wiring inside React effects has no test: `usePaneControl`'s observers, its frame-or-100-ms measuring, the scroll listener that tells an owner scroll from the AI's, and `onText` reaching `paneLoaded`. The store functions they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PaneOverlay.tsx`, `src/panes/SplitPane.tsx` |
 | Preview zoom wiring inside React effects and JSX handlers has no test: the `.viewer` `onKeyDown`, the preview body's `tabIndex`, the text wheel hook staying off for images, the `ResizeObserver`, the image `onLoad`, the media listener effect, the `keepMediaZoom` effect, `useKeepReadingPosition`'s effects and the font size on a `.pdf` shown as text (rendered after its byte check). The handlers they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PreviewZoom.tsx`, `src/panes/ViewerPane.tsx` |
 | `margin_get_state` and `margin_list_notes` walk the whole root on every call (`fs_ops::recent_files`); slow on large trees | `bridge.rs` `get_state`, `list_notes`; a speed pass is on branch `perf/NO-JIRA-fast-bridge-reads` (local branch, not a PR; the evidence becomes its PR number once opened) |
 
@@ -330,5 +343,8 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 ### Not verified in a live window
 
 Real drag and drop, native menus, Cmd-W/Cmd-Q handling, the quit guard's prompt, real 1Password and `gh`
-prompts, a real Trash round trip (PR #1); the AI presence layout, live event and Option-click (PR #5).
+prompts, a real Trash round trip (PR #1); the AI presence layout, live event and Option-click (PR #5); the AI pane overlay in a live window: a real
+`bridge-pane` round trip and its 2 s wait, smooth scrolling and the owner-scroll window, the overlay through a preview
+font size change, a pane resize and a file rewritten on disk (branch `feat/NO-JIRA-ai-pane-control`; the `panectl`
+scene renders the overlay in headless Chrome only).
 Agents check layout through `SCENE=... scripts/screenshot.sh` renders only; live behaviour needs the owner.
