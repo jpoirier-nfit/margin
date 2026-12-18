@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
 
 const calls: string[] = []
-const fake = vi.hoisted(() => ({ dump: '', allow: async (): Promise<string> => '/real/d.pdf' }))
+const fake = vi.hoisted(() => ({ dump: '', allow: async (): Promise<string> => '/real/d.pdf', media: async (): Promise<string> => '/real/a.png' }))
 vi.mock('./api', () => ({
   api: {
     readHex: async () => (calls.push('readHex'), fake.dump),
     allowPdf: async (p: string) => (calls.push(`allowPdf ${p}`), fake.allow()),
+    allowMedia: async () => fake.media(),
   },
 }))
 
-const { checkPdf, pdfFrameLeft } = await import('./previewAccess')
+const { checkPdf, mediaPath, pdfFrameLeft } = await import('./previewAccess')
 const isPdf = (d: string) => d === 'pdf'
 
 describe('checkPdf', () => {
@@ -43,4 +44,15 @@ it.each([
   [3, true],
 ])('after %i loads the PDF frame has left the PDF: %s', (loads, left) => {
   expect(pdfFrameLeft(loads)).toBe(left)
+})
+
+describe('mediaPath', () => {
+  it('is the canonical path the backend allowed, or false when it refuses', async () => {
+    fake.media = async () => '/real/a.png'
+    expect(await mediaPath('/r/link.png')).toBe('/real/a.png')
+    fake.media = async () => {
+      throw 'not an image, video or audio file'
+    }
+    expect(await mediaPath('/r/notes.png')).toBe(false)
+  })
 })

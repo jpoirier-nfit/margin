@@ -8,10 +8,7 @@ export function useMediaPath(path: string, media: boolean): string | false | nul
   useEffect(() => {
     if (!media) return
     let live = true
-    api
-      .allowMedia(path)
-      .then((named) => live && setAnswer({ path, named }))
-      .catch(() => live && setAnswer({ path, named: false }))
+    void mediaPath(path).then((named) => live && setAnswer({ path, named }))
     return () => {
       live = false
     }
@@ -19,6 +16,9 @@ export function useMediaPath(path: string, media: boolean): string | false | nul
   if (!media) return path
   return answer?.path === path ? answer.named : null
 }
+
+/** The canonical path `allowMedia` returns for `path`, or false when the backend refuses it. */
+export const mediaPath = (path: string): Promise<string | false> => api.allowMedia(path).catch(() => false)
 
 export type PdfCheck = { kind: 'pdf'; named: string } | { kind: 'text' } | { kind: 'refused'; reason: string }
 
