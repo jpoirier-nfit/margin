@@ -780,6 +780,7 @@ mod tests {
         let hide = defaults();
         assert!(cache.get(&root, &root, hide.clone()).unwrap().stale);
         assert_eq!(cache.walking(), 1);
+        until(|| calls.load(Ordering::SeqCst) == 1);
         std::thread::sleep(Duration::from_millis(150));
         cache.get(&root, &root, hide.clone()).unwrap();
         assert_eq!(cache.walks(), 2, "the hung walk was abandoned and another started");
@@ -846,6 +847,7 @@ mod tests {
         });
         let cache = with_walker(limits(60_000, 0), walker);
         cache.get(&root, &root, defaults()).unwrap();
+        until(|| calls.load(Ordering::SeqCst) == 1);
         let other = Arc::new(Matcher::none());
         cache.get(&root, &root, other.clone()).unwrap();
         until(|| saw_cancel.load(Ordering::SeqCst));
@@ -949,5 +951,41 @@ mod tests {
         until(|| calls.load(Ordering::SeqCst) >= 2);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(calls.load(Ordering::SeqCst), 2, "a check past the timeout no longer blocks one more, and only one");
+    }
+
+    #[test]
+    fn a_cold_waiter_never_gets_a_listing_made_under_other_hide_rules() {
+        let (_d, root) = small_root();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let walker = stand_in({
+            let calls = calls.clone();
+            move |cancel| {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    until(|| cancel.load(Ordering::SeqCst));
+                    return Ok(marked(1));
+                }
+                Ok(marked(2))
+            }
+        });
+        let cache = with_walker(limits(60_000, 3000), walker);
+        let waiter = std::thread::spawn({
+            let (cache, root) = (cache.clone(), root.clone());
+            move || cache.get(&root, &root, defaults()).unwrap()
+        });
+        until(|| calls.load(Ordering::SeqCst) == 1);
+        std::thread::sleep(Duration::from_millis(50));
+        let other = cache.get(&root, &root, Arc::new(Matcher::none())).unwrap();
+        let waited = waiter.join().unwrap();
+        assert_eq!(waited.listing.notes_total, 0, "the waiter's rules were replaced: {waited:?}");
+        assert!(waited.stale);
+        assert_eq!(other.listing.notes_total, 2);
+    }
+
+    #[test]
+    fn a_stamp_ages_by_the_wall_clock_too_so_a_sleep_counts() {
+        let before_sleep = Stamp { mono: Instant::now(), wall: SystemTime::now() - Duration::from_secs(600) };
+        assert!(before_sleep.age() >= Duration::from_secs(600));
+        let clock_moved_back = Stamp { mono: Instant::now() - Duration::from_millis(50), wall: SystemTime::now() + Duration::from_secs(600) };
+        assert!(clock_moved_back.age() >= Duration::from_millis(50), "the monotonic clock still counts");
     }
 }
