@@ -46,13 +46,17 @@ It cannot:
 - call Margin. Tauri puts its scripts and the key every command needs into Margin's own page only, so the frame has
   no `invoke`, no `__TAURI__` and no key, and its address is a different origin from Margin's window, so it cannot
   reach the window's scripts. WebKit still lets every frame post to the `ipc` message handler wry registers
-  (`window.webkit.messageHandlers.ipc`); Tauri drops such a message for its missing key and would refuse the command
-  anyway, since no capability names a remote address. Each dropped message prints the expected key to Margin's
+  (`window.webkit.messageHandlers.ipc`); Tauri drops such a message for its missing key, and would refuse a command
+  from the page's own address anyway, since no capability names a remote address. Tauri counts Margin's own schemes
+  (`tauri:`, `margin-pdf:`) as local, which is why `margin-pdf:` sends nothing but PDF bytes and Margin's page refuses
+  to run in a frame. Each dropped message prints the expected key to Margin's
   standard error. A page cannot read that output (it goes to the terminal running `task dev`, and nowhere for the
   installed app); the key is made at launch and stays the same until Margin quits.
 - read your files. A frame never goes to Tauri's asset protocol (`asset:`), and that protocol serves only the
-  image, video and audio files Margin has shown in a preview this session, one file at a time; a file it would send
-  as anything other than an image, video or audio type is never added. The preview's PDF frame uses its own
+  image, video and audio files Margin has shown in a preview this session, one file at a time, by their real path; a
+  file it would send as anything other than an image, video or audio type when it is shown is never added. The type
+  is picked again on each request, so a shown file that is later rewritten with other contents can be sent as
+  another type, such as `text/html`; it still cannot be put in a frame. The preview's PDF frame uses its own
   `margin-pdf:` address, which answers only PDFs Margin has shown, checks the bytes it sends start with `%PDF-` and
   sends them as `application/pdf` whatever the file is called. Neither ever serves Margin's own folder
   (`~/Library/Application Support/Margin`, where the bridge token is kept), and neither answers a page's own
@@ -62,8 +66,9 @@ It cannot:
 - leave the allowed addresses: each navigation of the frame or a frame inside it, a redirect included, goes through
   Margin's check, and one that fails is cancelled with a notice in the pane. The check also lets a frame go to
   `margin-pdf:` (as above), `about:blank` and Margin's own page (`tauri://localhost`). A page can put Margin's page
-  in a frame of its own; Margin's code refuses to run there (`src/frameGuard.ts`) and clears it, and Tauri gives such
-  a frame no access to Margin's commands.
+  in a frame of its own. That frame has Margin's origin, so only Margin's own code could run there, and it refuses
+  to (`src/frameGuard.ts`) and clears the frame. A link clicked inside a previewed PDF is not followed: the preview
+  puts the PDF back.
 - replace Margin's window, open popups or new windows, download files or show alert dialogs. If the window itself
   ever shows anything but Margin's page, Margin loads its page again.
 
@@ -112,6 +117,9 @@ Notes:
   on that host and port. Do not rely on a web pane to keep a secret apart from other local pages.
 - **Undo and Select All inside the page.** Margin's Edit menu items for Undo, Redo and Select All do nothing while a
   web pane has focus, so Cmd-Z, Cmd-Shift-Z and Cmd-A do not reach a text field in the page. Copy, cut and paste work.
+- **Some media files do not preview.** The asset protocol types a file by its bytes, and a file it cannot place as
+  an image, video or audio type would go out as `text/html`, so Margin does not show it: MP3 files with a CRC
+  (`FF FA`, `FF FB` is fine) or in MPEG-2.5 (`FF E3`), BigTIFF images and empty files.
 - **Hidden tabs are not loaded.** Only the pane in front has a frame. Switching to another tab removes the frame,
   and switching back loads the page again, so a page that polls stops polling while hidden. Keep state you want
   to survive that on the server or in the page's storage.
@@ -144,7 +152,7 @@ Select All do not undo file operations.
 | what you see | why, and what to do |
 |---|---|
 | "Nothing is answering at ..." with Retry | No server listens on that port. Start it, check the port, then Retry. |
-| "Blocked a page in a web pane from going to ..." (shown in the web pane in front, or the only one on screen) | The page or its server tried to go to an address outside the allowed hosts, often a redirect to a login page or to `0.0.0.0`. Change the server to stay on 127.0.0.1 or localhost. Open in browser shows the page outside Margin. |
+| "Blocked a page from going to ..." (shown in the web pane in front, or the only one on screen) | The page or its server tried to go to an address outside the allowed hosts, often a redirect to a login page or to `0.0.0.0`. Change the server to stay on 127.0.0.1 or localhost. Open in browser shows the page outside Margin. |
 | "This address is not allowed" | The bookmark's address no longer passes the check, or it is Margin's own address. Edit the bookmark. |
 | "This bookmark was removed" | The pane's bookmark was deleted. Close the pane, or add the bookmark again. |
 | The page loads but scripts or styles are missing | An `https://` page that loads `http://` resources from another host is blocked as mixed content, as in a browser. Serve the page and its resources over the same scheme. |

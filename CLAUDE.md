@@ -116,8 +116,13 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   adds one previewed file at a time, and only one `MimeType::parse` would send as `image/`, `video/` or `audio/`
   (`media_file`). PDFs go through `margin-pdf:` only: `allow_pdf` records a previewed PDF, and `pdf_response` reads
   it once, checks those bytes start with `%PDF-` and sends them as `application/pdf` with `nosniff` and
-  `default-src 'none'` (no `sandbox`: WebKit then shows nothing). Neither serves the state folder. Do not widen the
-  scope to folders, and do not frame a file through `asset:`.
+  `default-src 'none'` (no `sandbox`: WebKit then shows nothing, CSP or attribute). Tauri counts a custom scheme as a local origin for
+  commands, so `margin-pdf:` must never send anything but checked PDF bytes. Both commands return the canonical path
+  and the UI names that path: Tauri's scope check follows one symlink step without resolving a relative target, so a
+  symlink's own path never matches. A PDF over `PDF_MAX_BYTES` is refused, at most `PDF_READS` are read at once,
+  and a link clicked in a PDF is not followed (`pdfFrameLeft`). Neither serves the state folder
+  (`keep_state_out`). Do not widen the scope to folders, and do not frame a file through `asset:`. Media files
+  Tauri types as `text/html` (CRC or MPEG-2.5 MP3, BigTIFF, empty files) do not preview.
 - **Network.** Margin reaches the network in four places only: `git_ops::fetch` (and the sign-in test), the
   bridge (127.0.0.1 only), the release updater, and the web pane probe (`web_pane::probe`, a TCP connect to
   127.0.0.1, or ::1 for `localhost`, on an address `check_url` allows, closed at once with nothing sent, at most `MAX_PROBES` (4) at
