@@ -44,6 +44,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
+| `src-tauri/src/recent_cache.rs` | the bridge's short-lived cache of each folder's newest files and notes, and of the git branch |
+| `src-tauri/src/perf_tree.rs` | test only: a large ~/dev-shaped temp tree for the bridge's timing tests (`cargo test --lib profile_reads -- --ignored --nocapture` prints a profile) |
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
 | `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/release_update.rs` | updating a downloaded build from the latest published GitHub release: version, release JSON, asset, URL, redirect, checksum and Info.plist checks, and the install with its atomic swap (unit tested against fakes and temp folders) |
@@ -240,6 +242,24 @@ Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `
 `margin_list_notes`. `margin_read_file` reads any text file inside the root, `.env` files included, and
 refuses `.git/`. The frontend reports its state with
 `bridge_report_state` and reacts to the `bridge-open` event.
+
+Read speed. An AI calls `margin_get_state` constantly, and walking a large root takes seconds, so neither
+`margin_get_state` nor `margin_list_notes` walks on the request path. `recent_cache.rs` keeps, per folder and
+hide rules, the newest 10 files and newest 200 notes of one walk (`fs_ops::walk_files`, the walk `recent_files`
+uses, so a fresh answer is the same list). The limits are `recent_cache::LIMITS`: a listing under 5 s old (`ttl`)
+is fresh; an older one is returned at once with `stale: true` while one background walk replaces it, and
+concurrent requests never start a second; a folder with no listing waits up to 1 s (`cold_wait`), then gets the
+running walk's partial result, stale. A walk stops at 2,000,000 files or 30 s and marks its result truncated. At most
+8 folders are kept, with no walk running between requests and no file watcher. New hide rules drop a folder's
+listing; another root is another key. The git branch is cached the same way. `margin_get_state` adds
+`recent_stale`, `recent_truncated` and `recent_age_ms`, and its optional `recent: false` leaves out
+`recent_changed`. `margin_list_notes` adds `stale` and `age_ms`; its `truncated` covers more than 200
+notes or a stopped walk. A file Margin itself writes appears after the TTL like any other change. Time the calls on
+a running app with (reads `bridge.json`, never prints the token):
+
+```sh
+B="$HOME/Library/Application Support/Margin/bridge.json"; P=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["port"])' "$B"); for t in margin_get_state margin_list_notes; do python3 -c 'import json,sys;print("Authorization: Bearer "+json.load(open(sys.argv[1]))["token"])' "$B" | curl -s -o /dev/null -w "$t %{http_code} %{time_total}s\n" -H @- -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$t\"}}" "http://127.0.0.1:$P/mcp"; done
+```
 
 AI presence. A call is recorded after auth and after the path and method checks, before the call runs: `handle`
 calls its `seen` callback with the call's name (the tool for `tools/call`, else the JSON-RPC method, else
