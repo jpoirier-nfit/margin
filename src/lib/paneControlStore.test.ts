@@ -125,10 +125,15 @@ describe('the pane models', () => {
     const off = store.subscribePanes(seen)
     store.paneMedia('/r/pic.png', 1234)
     expect(seen).toHaveBeenCalledTimes(1)
-    expect(store.getPane('/r/pic.png')?.loaded).toMatchObject({ size: 1234, hash: '', lengths: [] })
+    expect(store.getPane('/r/pic.png')?.loaded).toMatchObject({ size: 1234, mtimeMs: 0, hash: '', lengths: [] })
+    store.paneMedia('/r/pic.png', 1234, 1_700_000_000_123)
+    store.paneLoaded('/r/t.txt', 'x', 1, false, false, 1_700_000_000_456)
+    const loaded = Object.fromEntries(store.paneReports().map((r) => [r.path, r.loaded?.mtimeMs]))
+    expect(loaded).toEqual({ '/r/pic.png': 1_700_000_000_123, '/r/t.txt': 1_700_000_000_456 })
+    expect(seen).toHaveBeenCalledTimes(3)
     off()
     store.paneMedia('/r/pic.png', 1)
-    expect(seen).toHaveBeenCalledTimes(1)
+    expect(seen).toHaveBeenCalledTimes(3)
   })
 
   it('a pane unmounting keeps its model until it leaves the dock, and only its own handle unregisters', () => {

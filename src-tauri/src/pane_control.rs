@@ -484,12 +484,14 @@ pub struct Visible {
     pub approximate: bool,
 }
 
-/// What the pane loaded: the file size and the FNV-1a hash of the text it shows (the first `HARD_READ_BYTES`); an empty
+/// What the pane loaded: the file size, its modification time and the FNV-1a hash of the text it shows (the first `HARD_READ_BYTES`); an empty
 /// hash for an image, video or audio file, which shows no text.
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Loaded {
     pub size: u64,
+    /// The file's modification time when the pane loaded it, in milliseconds; 0 when unknown.
+    pub mtime_ms: u64,
     pub hash: String,
     pub truncated: bool,
 }
@@ -717,8 +719,9 @@ fn model_json(path: &str, model: Option<&PaneModel>, fp: Option<&Fingerprint>) -
     let fallback = PaneModel { path: path.to_string(), view: "loading".into(), ..Default::default() };
     let m = model.unwrap_or(&fallback);
     let stale = match (&m.loaded, fp) {
-        // A media pane loads no text, so it reports no hash and only its size is compared.
-        (Some(l), Some(f)) => l.size != f.size || (!l.hash.is_empty() && l.hash != f.hash),
+        // A media pane loads no text, so it reports no hash and only its size and time are compared. Its time comes
+        // from a stat in seconds, so a millisecond of rounding is not a change.
+        (Some(l), Some(f)) => l.size != f.size || (l.mtime_ms != 0 && l.mtime_ms.abs_diff(f.mtime_ms) > 1) || (!l.hash.is_empty() && l.hash != f.hash),
         (Some(_), None) => true,
         (None, _) => false,
     };
@@ -729,7 +732,7 @@ fn model_json(path: &str, model: Option<&PaneModel>, fp: Option<&Fingerprint>) -
         "visible": m.visible.as_ref().map(|v| json!({"from_line": v.from_line, "to_line": v.to_line, "approximate": v.approximate})),
         "scroll_fraction": (m.scroll_fraction * 1000.0).round() / 1000.0,
         "fingerprint": fp.map(|f| json!({"size": f.size, "mtime_ms": f.mtime_ms, "hash": f.hash})),
-        "loaded": m.loaded.as_ref().map(|l| json!({"size": l.size, "hash": l.hash, "truncated": l.truncated})),
+        "loaded": m.loaded.as_ref().map(|l| json!({"size": l.size, "mtime_ms": l.mtime_ms, "hash": l.hash, "truncated": l.truncated})),
         "stale": stale,
         "highlights": m.highlights.iter().map(|h| json!({
             "id": h.id, "line": h.line, "to_line": h.to_line, "start_col": h.start_col, "end_col": h.end_col, "colour": h.colour,
@@ -1576,7 +1579,7 @@ mod tests {
         let rig = rig();
         let a = rig.at("a.txt");
         let text = fs::read_to_string(&a).unwrap();
-        let loaded = |text: &str| Loaded { size: text.len() as u64, hash: fnv1a32(text.as_bytes()), truncated: false };
+        let loaded = |text: &str| Loaded { size: text.len() as u64, hash: fnv1a32(text.as_bytes()), ..Default::default() };
         let report = |seq: u64, l: Loaded| rig.shared.panes.report(vec![PaneModel { loaded: Some(l), ..model_for(&a, seq, 0) }]);
         let model = || {
             let s = out(&call(&rig, "margin_get_state", json!({})));
@@ -1607,6 +1610,16 @@ mod tests {
         rig.shared.panes.report(vec![PaneModel { loaded: None, ..model_for(&a, 3, 0) }]);
         assert_eq!(model()["stale"], false);
         assert_eq!(model_json(&a, Some(&PaneModel { loaded: Some(loaded("x")), ..Default::default() }), None)["stale"], true);
+
+        // Same size and bytes, another modification time: the pane loaded an earlier write.
+        let fp = Fingerprint { size: 5, mtime_ms: 1_000_000, hash: fnv1a32(b"short") };
+        let at = |mtime_ms: u64| {
+            let m = PaneModel { loaded: Some(Loaded { mtime_ms, ..loaded("short") }), ..Default::default() };
+            model_json(&a, Some(&m), Some(&fp))["stale"].clone()
+        };
+        assert_eq!([at(1_000_000), at(999_999), at(1_000_001), at(0)], [json!(false), json!(false), json!(false), json!(false)], "the same time, a rounding millisecond, or unknown");
+        assert_eq!([at(999_998), at(1_000_002)], [json!(true), json!(true)]);
+        assert_eq!(model_json(&a, Some(&PaneModel { loaded: Some(Loaded { mtime_ms: 7, ..loaded("short") }), ..Default::default() }), Some(&fp))["loaded"]["mtime_ms"], 7);
     }
 
     #[test]
@@ -1688,7 +1701,8 @@ mod tests {
     fn a_media_pane_compares_size_only_so_its_empty_hash_is_not_stale() {
         let rig = rig();
         let bin = rig.at("bin.dat");
-        rig.shared.panes.report(vec![PaneModel { loaded: Some(Loaded { size: 4, hash: String::new(), truncated: false }), ..model_for(&bin, 1, 0) }]);
+        let mtime_ms = fingerprint(&rig.root, &bin).unwrap().mtime_ms;
+        rig.shared.panes.report(vec![PaneModel { loaded: Some(Loaded { size: 4, mtime_ms: mtime_ms + 1, ..Default::default() }), ..model_for(&bin, 1, 0) }]);
         let s = out(&call(&rig, "margin_get_state", json!({})));
         let m = s["pane_models"].as_array().unwrap().iter().find(|m| m["path"] == json!(bin)).cloned().unwrap();
         assert_eq!(m["fingerprint"]["size"], 4);

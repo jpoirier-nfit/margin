@@ -42,13 +42,13 @@ export function subscribePanes(l: () => void) {
 }
 
 /** The pane loaded its file, first or after the watcher saw it change; see `reload`. */
-export function paneLoaded(path: string, content: string, size: number, truncated: boolean, binary: boolean) {
-  set(path, reload(models.get(path) ?? emptyPane(), loadedOf(content, size, truncated, binary)))
+export function paneLoaded(path: string, content: string, size: number, truncated: boolean, binary: boolean, mtimeMs = 0) {
+  set(path, reload(models.get(path) ?? emptyPane(), loadedOf(content, size, truncated, binary, mtimeMs)))
 }
 
-/** The pane shows an image, video or audio file: no text lines, and the stale check compares the size only. */
-export function paneMedia(path: string, size: number) {
-  set(path, reload(models.get(path) ?? emptyPane(), { size, hash: '', truncated: false, lines: [], lengths: [] }))
+/** The pane shows an image, video, audio or PDF file: no text lines, and the stale check compares size and time only. */
+export function paneMedia(path: string, size: number, mtimeMs = 0) {
+  set(path, reload(models.get(path) ?? emptyPane(), { size, mtimeMs, hash: '', truncated: false, lines: [], lengths: [] }))
 }
 
 export function paneOwnerScrolled(path: string) {

@@ -42,6 +42,8 @@ pub struct TextFile {
     pub binary: bool,
     /// The bytes are not valid UTF-8, so `content` has replacement characters in it.
     pub lossy: bool,
+    /// The file's modification time when it was read, in milliseconds since the Unix epoch; 0 when unknown.
+    pub mtime_ms: u64,
 }
 
 fn entry_from(path: &Path, md: &fs::Metadata) -> Entry {
@@ -264,6 +266,12 @@ pub fn read_text(path: &str, max_bytes: u64) -> Result<TextFile, String> {
 
 /// Reads up to `max_bytes` of an already-open file whose size is `size`.
 pub fn read_text_from(file: fs::File, size: u64, max_bytes: u64) -> std::io::Result<TextFile> {
+    let mtime_ms = file
+        .metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     let mut buf = Vec::new();
     file.take(max_bytes).read_to_end(&mut buf)?;
     let binary = buf.iter().take(8000).any(|&b| b == 0);
@@ -279,6 +287,7 @@ pub fn read_text_from(file: fs::File, size: u64, max_bytes: u64) -> std::io::Res
         size,
         binary,
         lossy,
+        mtime_ms,
     })
 }
 

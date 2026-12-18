@@ -350,8 +350,10 @@ in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carri
 took the answer, and stay for the next call when it had stopped waiting. The backend
 adds `fingerprint` (size, mtime, FNV-1a hash of the first 2 MiB of text, the same `fnv1a32` on both sides; read again
 only when the file's size or modification time changed, `PaneState::fingerprint`) and
-`stale`: the file on disk is not what the pane loaded and the pane has not reloaded yet (an image, video, audio or PDF pane
-reports no hash and compares size only; a framed PDF reports itself through `Body`'s `onMedia`). A model is cut to `MAX_MODEL_BYTES` (16 KiB) by halving its lists, with
+`stale`: the file on disk is not what the pane loaded and the pane has not reloaded yet. The size, the modification
+time (the pane reports `mtime_ms` from `read_text`'s `TextFile`, or from a stat for media; more than 1 ms apart, and
+not when it is 0) and the hash are compared; an image, video, audio or PDF pane reports no hash, and a framed PDF
+reports itself through `Body`'s `onMedia`. A model is cut to `MAX_MODEL_BYTES` (16 KiB) by halving its lists, with
 exact counts and `overlay_truncated`. The UI pushes its models with `bridge_report_panes` (with a growing `seq`, so an
 older report never replaces a newer answer); a pane missing from a report is gone.
 

@@ -55,9 +55,11 @@ export interface Drawing {
   text: string | null
 }
 
-/** The text the pane loaded: the file size, the FNV-1a hash of the text, and its lines (empty for a binary file). */
+/** The text the pane loaded: the file size and modification time (ms, 0 when unknown), the FNV-1a hash of the text,
+ *  and its lines (empty for a binary file). */
 export interface Loaded {
   size: number
+  mtimeMs: number
   hash: string
   truncated: boolean
   lines: readonly string[]
@@ -105,9 +107,9 @@ export function fnv1a32(text: string): string {
 }
 
 /** What the pane loaded, from the text the preview read (`binary` text has no lines). */
-export function loadedOf(content: string, size: number, truncated: boolean, binary: boolean): Loaded {
+export function loadedOf(content: string, size: number, truncated: boolean, binary: boolean, mtimeMs = 0): Loaded {
   const lines = binary ? [] : content.split('\n')
-  return { size, hash: fnv1a32(binary ? '' : content), truncated, lines, lengths: lines.map((l) => [...l].length) }
+  return { size, mtimeMs, hash: fnv1a32(binary ? '' : content), truncated, lines, lengths: lines.map((l) => [...l].length) }
 }
 
 const refused = (reason: string): OpResult => ({ status: 'refused', reason })
@@ -386,7 +388,7 @@ export function paneReport(path: string, m: PaneModel, g: Geometry | null, seq: 
     totalLines: total,
     visible: g ? visibleLines(total, g, top) : null,
     scrollFraction: max > 0 ? Math.min(1, Math.max(0, top / max)) : 0,
-    loaded: m.loaded ? { size: m.loaded.size, hash: m.loaded.hash, truncated: m.loaded.truncated } : null,
+    loaded: m.loaded ? { size: m.loaded.size, mtimeMs: m.loaded.mtimeMs, hash: m.loaded.hash, truncated: m.loaded.truncated } : null,
     highlights: m.highlights.map((h) => ({ id: h.id, line: h.line, toLine: h.toLine, startCol: h.startCol, endCol: h.endCol, colour: h.colour })),
     drawings: m.drawings.map((d) => ({ id: d.id, shape: d.shape, anchor: d.anchor, colour: d.colour, ...lineSpan(d), points: d.points.length })),
     points: pointsIn(m.drawings),
