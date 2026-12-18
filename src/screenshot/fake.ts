@@ -253,6 +253,8 @@ export function handler(cmd: string, payload?: unknown): unknown {
   switch (cmd) {
     case 'canonicalize_path':
       return args.path
+    case 'home_dir':
+      return '/Users/demo'
     case 'list_dir':
       return listDir(String(args.path))
     case 'recent_files':

@@ -28,8 +28,9 @@ import { addPane, addFilesPane, ensureLockedPanes, guardLockedPanes, applyMinimu
 import { PaneActions, PaneTab } from './PaneActions'
 import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
+import { homeForm } from './lib/treePanes'
 import {
-  dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
+  dismissError, forgetRecentRoot, loadHome, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -58,7 +59,7 @@ export default function App() {
   useGlobalShortcuts()
   useFileOpsShortcuts()
 
-  useEffect(() => setInput(app.root ?? ''), [app.root])
+  useEffect(() => setInput(homeForm(app.root ?? '', app.home)), [app.root, app.home])
   useGitRefresh(app.repo, app.tick)
   useGitAutoSync()
   useEffect(() => {
@@ -75,6 +76,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     void resumeRoot()
+    void loadHome()
     const off = listen<string[]>('fs-changed', (e) => onFsChanged(e.payload))
     return () => void off.then((f) => f())
   }, [])

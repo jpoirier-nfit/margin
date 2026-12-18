@@ -44,6 +44,12 @@ async fn canonicalize_path(path: String) -> Result<String, String> {
     fs_ops::canonicalize(&path)
 }
 
+/// The home folder path only, for showing paths in `~` form.
+#[tauri::command]
+fn home_dir() -> Option<String> {
+    fs_ops::home_dir()
+}
+
 #[tauri::command]
 async fn stat_path(path: String) -> Result<Entry, String> {
     fs_ops::stat(&path)
@@ -588,6 +594,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             canonicalize_path,
+            home_dir,
             stat_path,
             list_dir,
             recent_files,

@@ -13,7 +13,6 @@ import type { FileAction } from '../lib/fileOps'
 import { isTextEntry } from '../lib/keys'
 import { baseNameRange, nameError } from '../lib/names'
 import { errorText } from '../lib/opText'
-import { TREE_PANE } from '../lib/panes'
 import { useSettings } from '../lib/settingsStore'
 import type { FileOpsSettings } from '../lib/settings'
 import {
@@ -283,10 +282,6 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
   useEffect(() => {
     if (root) void api.registerRoot(root).catch(() => undefined)
   }, [root])
-
-  useEffect(() => {
-    if (paneId !== TREE_PANE && root) panel.setTitle(`Files: ${root.slice(root.lastIndexOf('/') + 1) || root}`)
-  }, [paneId, root, panel])
 
   // A file opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of.
   useEffect(() => {

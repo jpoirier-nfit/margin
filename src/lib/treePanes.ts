@@ -43,9 +43,85 @@ export const withFolders = (expanded: string[], folders: string[]): string[] => 
   ...folders.filter((f) => !expanded.includes(f)),
 ]
 
-/** The tab title of a files pane: the folder name of its root, or "Files" when it has none. */
-export function treePaneTitle(root: string | null): string {
-  const trimmed = (root ?? '').replace(/\/+$/, '')
-  if (trimmed === '') return root ? '/' : 'Files'
-  return trimmed.split('/').pop() || 'Files'
+/** Longest tab title in characters, about the 220px a tab gets. */
+export const MAX_TITLE = 30
+const ELLIPSIS = '…'
+
+const chars = (s: string) => [...s]
+const withoutTrailingSlash = (p: string) => p.replace(/\/+$/, '') || '/'
+
+/** `path` with the home folder shown as `~`. A path outside home, or any path while home is unknown, is unchanged. */
+export function homeForm(path: string, home: string | null): string {
+  const h = home ? withoutTrailingSlash(home) : ''
+  if (h === '' || h === '/') return path
+  if (path === h) return '~'
+  return path.startsWith(`${h}/`) ? `~${path.slice(h.length)}` : path
+}
+
+/** `s` cut to `max` characters with an ellipsis in its middle. */
+function middleCut(s: string, max: number): string {
+  const c = chars(s)
+  if (c.length <= max) return s
+  const keep = Math.max(max - 1, 2)
+  const front = Math.ceil(keep / 2)
+  return `${c.slice(0, front).join('')}${ELLIPSIS}${c.slice(c.length - (keep - front)).join('')}`
+}
+
+/** A path shortened to MAX_TITLE: the head (`~` or `/` and the first folder) and the last folder whole, then
+ *  the head alone, then the last folder cut in its own middle. */
+function shorten(path: string): string {
+  if (chars(path).length <= MAX_TITLE) return path
+  const parts = path.split('/')
+  const last = parts.pop() ?? ''
+  const heads = parts.length > 2 ? [`${parts[0]}/${parts[1]}/${ELLIPSIS}/`, `${parts[0]}/${ELLIPSIS}/`] : [`${parts.join('/')}/`]
+  const fit = heads.find((h) => chars(h + last).length <= MAX_TITLE)
+  if (fit) return fit + last
+  const head = heads[heads.length - 1]
+  return head + middleCut(last, MAX_TITLE - chars(head).length)
+}
+
+/** The path a root is shown as, in `~` form and without a trailing slash; null for no root. */
+const shownPath = (root: string | null, home: string | null) => (root ? homeForm(withoutTrailingSlash(root), home) : null)
+
+/** The tab title of one files pane: its root in `~` form, shortened; "Files" when it has no root. */
+export function treePaneTitle(root: string | null, home: string | null): string {
+  const shown = shownPath(root, home)
+  return shown === null ? 'Files' : shorten(shown)
+}
+
+/** The last `n` folders of a shown path; the whole path once `n` reaches the head. */
+function tail(shown: string, n: number): string {
+  const parts = shown.split('/')
+  return n >= parts.length - 1 ? shown : `${parts[0]}/${ELLIPSIS}/${parts.slice(-n).join('/')}`
+}
+
+/**
+ * Titles for every files pane, in order. Panes whose titles would be equal are told apart: different roots
+ * show folders back from the end until the first one where they differ, and the same root opened again gets a
+ * counter, "(2)", "(3)". Panes with no root stay "Files".
+ */
+export function treePaneTitles(roots: (string | null)[], home: string | null): string[] {
+  const shown = roots.map((r) => shownPath(r, home))
+  const titles = roots.map((r) => treePaneTitle(r, home))
+  const byTitle = new Map<string, number[]>()
+  shown.forEach((s, i) => s !== null && byTitle.set(titles[i], [...(byTitle.get(titles[i]) ?? []), i]))
+  for (const group of byTitle.values()) {
+    if (group.length < 2) continue
+    const distinct = [...new Set(group.map((i) => shown[i]!))]
+    const label = new Map<string, string>()
+    for (const s of distinct) {
+      const others = distinct.filter((o) => o !== s)
+      let n = 1
+      while (others.some((o) => tail(o, n) === tail(s, n)) && n < s.split('/').length) n++
+      label.set(s, distinct.length > 1 ? tail(s, n) : titles[group[0]])
+    }
+    const seen = new Map<string, number>()
+    for (const i of group) {
+      const s = shown[i]!
+      const count = (seen.get(s) ?? 0) + 1
+      seen.set(s, count)
+      titles[i] = count > 1 ? `${label.get(s)} (${count})` : label.get(s)!
+    }
+  }
+  return titles
 }

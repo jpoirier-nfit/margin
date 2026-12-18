@@ -66,6 +66,8 @@ export const api = {
   installRelease: (tag: string) => invoke<string>('install_release', { tag }),
   relaunchAfterUpdate: () => invoke<void>('relaunch_after_update'),
   canonicalize: (path: string) => invoke<string>('canonicalize_path', { path }),
+  /** The home folder, canonical; null when the backend cannot tell. */
+  homeDir: () => invoke<string | null>('home_dir'),
   stat: (path: string) => invoke<Entry>('stat_path', { path }),
   listDir: (path: string, respectIgnore: boolean) =>
     invoke<Entry[]>('list_dir', { path, respectIgnore }),

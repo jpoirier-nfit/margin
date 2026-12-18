@@ -71,6 +71,10 @@ export const TREE_PANE = 'tree'
 /** `tree` is the first files pane; `tree:<n>` are the extra ones. */
 export const isTreePane = (id: string) => id === TREE_PANE || /^tree:\d+$/.test(id)
 
+/** The files panes among `ids`, first pane first, then `tree:<n>` by number: the order titles are counted in. */
+export const orderTreePanes = (ids: readonly string[]): string[] =>
+  ids.filter(isTreePane).sort((a, b) => Number(a.split(':')[1] ?? 0) - Number(b.split(':')[1] ?? 0))
+
 /** Panes that are always open: the first files pane and the preview. */
 export const LOCKED_PANES = ['tree', 'viewer'] as const
 export const isLockedPane = (id: string) => (LOCKED_PANES as readonly string[]).includes(id)
