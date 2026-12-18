@@ -80,6 +80,16 @@ describe('following a file link', () => {
     expect(store.setJumpTo).toHaveBeenCalledWith({ path: '/work/proj/src/foo.ts', line: 42 })
   })
 
+  it.each(['/work/proj/a.png', '/work/proj/a.mp4', '/work/proj/a.mp3', '/work/proj/a.pdf', '/work/proj/a.csv'])(
+    'asks no line of %s, which never shows numbered lines', async (p) => {
+      disk.set(p, { real: p, dir: false })
+      await follow(`${p}#L3`)
+      expect(store.openFile).toHaveBeenCalledWith(p, true)
+      expect(store.setJumpTo).toHaveBeenCalledWith(null)
+      expect(store.setJumpTo).not.toHaveBeenCalledWith(expect.objectContaining({ line: 3 }))
+    },
+  )
+
   it('asks the preview of a Markdown file for the heading, and of no other kind', async () => {
     await follow('other.md#set-up')
     expect(store.setAnchorTo).toHaveBeenLastCalledWith({ path: '/work/proj/docs/other.md', fragment: 'set-up' })

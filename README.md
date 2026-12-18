@@ -33,9 +33,12 @@ the hosts you approve. A repository whose own settings would run a program durin
 
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
-Spreadsheets as real tables. Even files that aren't text. In Markdown, a link to another file in the open folder
-opens it in Margin (`#L42` lands on that line), a `#heading` link scrolls to the heading, and a web link opens in
-your browser.
+Spreadsheets as real tables. Even files that aren't text. Make text larger or smaller with the - and + in the
+preview's header, Cmd-+ and Cmd--, or Cmd-scroll; the text reflows and Margin keeps the size. Scroll or pinch on
+a picture or video to zoom in where the pointer is, Shift-scroll or drag to move around a zoomed one (on a video,
+drag above its controls), and pick *Fit* or *100%*.
+In Markdown, a link to another file in the open folder opens it in Margin (`#L42` lands on that line), a
+`#heading` link scrolls to the heading, and a web link opens in your browser.
 
 **Search everything.**
 One search box finds a file by name or by what's written inside it. Click a result and you land on the exact line.

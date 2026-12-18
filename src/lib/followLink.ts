@@ -1,6 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { api } from './api'
-import { kindOf } from './fileKind'
+import { kindOf, type FileKind } from './fileKind'
 import { scrollToHeading, type HeadingContainer } from './headings'
 import type { LinkTarget } from './mdLinks'
 import { getApp, openFile, revealFolder, setAnchorTo, setJumpTo, setTabNotice, type AppState } from './store'
@@ -10,6 +10,9 @@ export const NOT_FOUND = 'File not found'
 export const OUTSIDE = 'Outside the open folder'
 export const NO_BASE = 'This preview has no file location, so its file links do not open'
 export const NO_HEADING = 'Heading not found'
+
+/** Kinds the viewer never shows as numbered lines, so a line request for them would wait forever. */
+const NO_LINES: ReadonlySet<FileKind> = new Set(['image', 'video', 'audio', 'pdf', 'csv'])
 
 const inside = (root: string, path: string) => path === root || isUnder(root, path)
 
@@ -37,7 +40,7 @@ export async function openLinkedFile(target: Extract<LinkTarget, { kind: 'file' 
   if (getApp().root !== root) return
   if (!inside(root, real)) return setTabNotice(OUTSIDE)
   if (isDir) return revealFolder(real)
-  setJumpTo(target.line !== null ? { path: real, line: target.line } : null)
+  setJumpTo(target.line !== null && !NO_LINES.has(kindOf(real)) ? { path: real, line: target.line } : null)
   setAnchorTo(target.heading !== null && target.line === null && kindOf(real) === 'markdown'
     ? { path: real, fragment: target.heading }
     : null)

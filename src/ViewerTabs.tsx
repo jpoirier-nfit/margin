@@ -20,6 +20,15 @@ function Pencil() {
 
 const scrolls = new Map<string, number>()
 
+/** Scales saved scroll positions by `ratio` (in place), for a text size change; `except` is the shown tab, kept live. */
+export function scaleScrolls(saved: Map<string, number>, ratio: number, except: string | null) {
+  if (!Number.isFinite(ratio) || ratio <= 0) return
+  for (const [p, top] of saved) if (p !== except) saved.set(p, top * ratio)
+}
+
+/** Scales every other tab's saved position when the text size changes, so switching back lands on the same text. */
+export const scaleSavedScrolls = (ratio: number, shown: string | null) => scaleScrolls(scrolls, ratio, shown)
+
 /** Each tab's scroll position for the session; the viewer body reports to it and gets the position back on switching. */
 export function useTabScroll(path: string | null) {
   const ref = useRef<HTMLDivElement>(null)

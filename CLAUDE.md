@@ -35,7 +35,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/FileOpsUI.tsx`, `src/SettingsMenu.tsx` | the Undo toast, the conflict dialog, Cmd-Z handling and the Edit menu swap; the toolbar Settings popup |
 | `src/lib/settings.ts`, `settingsStore.ts` | program settings (`fileOps` switches), validated on load (unit tested), and the live store the tree reads |
 | `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
-| `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview, in its `.markdown` box; headings get `user-content-` ids; `MdLink` renders each link |
+| `src/panes/PreviewZoom.tsx`, `src/lib/zoom.ts`, `previewZoom.ts` | preview zoom: the header controls, Cmd-+/-/0, wheel and pinch input, zoomable images and video; the pure clamp, step, wheel, key and fit/pan/anchor math (unit tested); the zoom state per open file |
+| `src/panes/MarkdownView.tsx` | rendered Markdown in its `.markdown` box (which takes the preview font size) for the viewer, the AI's split pane, Quick Look and the note preview; headings get `user-content-` ids; `MdLink` renders each link |
 | `src/lib/mdLinks.ts`, `headings.ts`, `followLink.ts` | Markdown links: `resolveLink` (pure: href and viewed file to a web URL, a file with a line or heading, a same-document heading, or nothing), GitHub heading slugs and the rehype plugin that sets ids, and following a link (root checks, `openFile`, notices) (unit tested) |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |
@@ -110,7 +111,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
   - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
   - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
-  - `margin.settings.v1`: `fileOps` switches (`parseSettings` in `settings.ts`).
+  - `margin.settings.v1`: `fileOps` switches and `preview` (`fontSize`, `mediaZoom.image`, `mediaZoom.video`: `'fit'` or a
+    factor), `parseSettings` in `settings.ts`; a font size or zoom that is not a finite number falls back, one out of range is clamped.
   - `margin.theme.v1`: dark, light or system.
   File-operation undo history is per session and not saved. Add a new field to its checker too. Renaming or
   reshaping one needs a new storage key version, or old saved state breaks the app on launch.
@@ -371,6 +373,23 @@ other states. Sample data is fictional by design; never put real paths or file n
   WebKit enables the Edit menu items). Cmd-Z and Cmd-Shift-Z undo file operations anywhere outside a text field. The Edit menu's
   Undo, Redo and Select All are swapped at launch (with Close Tab, in `closeTab.ts`) for items that send a focused text field
   `execCommand` and everything else to the tree; a key press that reaches both handlers runs once.
+- Preview zoom is set from the Preview pane only. Text previews (code, Markdown, CSV, hex, and a `.pdf` shown as text) share
+  one font size, 8 to 40 px, set through `--preview-font` on `TextZoom`; the styles size from it, so text reflows and is never
+  transformed. When the size changes, the text at the top stays at the top (`useKeepReadingPosition`, scaling the scroll
+  position by the content's growth), and other tabs' saved positions scale with it. Images and video are sized, not
+  transformed: a plain wheel zooms at the pointer (1% to 3200% of the file's pixels), Cmd or Ctrl with the wheel (or a pinch)
+  zooms faster, Shift alone pans and Shift with Cmd or Ctrl zooms. A file zoomed past the pane pans by dragging, on a video only
+  above its 48 px controls strip; a press that moves less than 3 px stays a click. The position is clamped so the file never
+  leaves the pane, and a file too large to fit at 1% pans from Fit. A file without a pixel size (an SVG without width and
+  height) has no 100% button. A file shown for the first time starts at its type's saved zoom (Fit at first); every change
+  is saved as that type's zoom, and a zoom reached from Fit is saved as the scale it shows, so the next file opens at that
+  share of its own pixels. A file keeps its own zoom while its tab is open or it is shown. Preview settings are written
+  250 ms after the last change (and on `pagehide`), and not at all when nothing changed. Cmd-+ (or Cmd-=), Cmd-- and Cmd-0
+  act only while focus is in the Preview pane and not in a text field (the native menu has no zoom items and webview zoom
+  hotkeys are off, so nothing else takes them). PDF keeps its embedded viewer's own zoom. Audio, quick look and the note
+  editor do not zoom, and while a Diff tab shows (the owner's comparison or one the AI asked for) the zoom controls, keys and
+  wheel are off. A split pane the AI opened shows text at the same font size but has no zoom controls, keys or wheel of its
+  own, and its images and video do not zoom.
 - Stacking scale (`--z-*` in `styles.css`): dock < popups < modals < overlay. `.dock-layer` isolates dockview, so its sashes
   and floating groups stay under toolbar popups, the tree's context menu (portalled to `body`), the toast, the conflict and
   sign-in dialogs, and Quick Look. Give anything new a `--z-*` value, not a raw number.
@@ -385,7 +404,9 @@ other states. Sample data is fictional by design; never put real paths or file n
   `user-content-x` inside its own preview only; `#top` with no such heading goes to the top. A line or heading
   request (`jumpTo`, `anchorTo`) is set before the open, so `useTabScroll` does not put back the tab's saved scroll
   (`restoresScroll` in `tabs.ts`); a heading in another Markdown file waits in `anchorTo` until that file's preview
-  mounts. `dropLinkRequests` clears a request the view cannot use (a refused open, a picture or PDF, a load error,
-  Markdown in Source mode, a table). A link that fails shows a tab notice and keeps no broken style.
+  mounts. No line is asked of a picture, video, audio, PDF or table, which never show numbered lines;
+  `dropLinkRequests` clears a request the view cannot use (a refused open, a binary file, a load error, Markdown in
+  Source mode). Links work the same in every view that renders Markdown (the Preview pane, the AI's split pane, Quick
+  Look and the note preview); a Diff tab renders no Markdown. A link that fails shows a tab notice and keeps no broken style.
 - Tabs are keyed by the path they were opened with. The bridge sends canonical paths and the tree sends the path it
   lists, so a file the tree reaches through a symlinked folder inside the root can have two tabs, one per path.
