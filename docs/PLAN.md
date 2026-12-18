@@ -6,10 +6,10 @@ the `integration/NO-JIRA-next-build` branch; `main`, which the installed app fol
 | phase | scope | status |
 |---|---|---|
 | P0 shell | dockview panes (drag, split, resize, reopen), saved layout, reset, root bar | built |
-| panes | Files and Preview are locked (no X; the View menu cannot close them), extra files panes with their own tree state and tabs titled by root folder, float and dock, balance, snap and minimum sizes, one stacking scale (dock < popups < modals < overlay) | built |
+| panes | Files and Preview are locked (no X; the View menu cannot close them), extra files panes (views) with their own tree state, tabs titled by path in `~` form, a "+" menu and Cmd-T, an options menu for Browse, recent roots and filters, float and dock, balance, snap and minimum sizes, one stacking scale (dock < popups < modals < overlay) | built |
 | window state | window position, size, maximized and fullscreen restored on launch (`tauri-plugin-window-state`) | built |
 | P1 file tree | lazy tree, change root (type, browse, recent roots), git badges, `.gitignore` toggle | built |
-| hide system files | `.DS_Store`, `__pycache__` and similar left out of the files tree (or dimmed there with "Show hidden files in the tree"), recents, changes, search and the bridge's lists; categories, custom patterns and the tree switch in the View menu | built |
+| hide system files | `.DS_Store`, `__pycache__` and similar left out of the files tree (or dimmed there with "Show hidden files in the tree"), recents, changes, search and the bridge's lists; categories and custom patterns in the View menu, the tree switch in the Files options menu | built |
 | P2 viewer | code (highlight + line numbers), markdown (rendered/source), image, video, audio, PDF, CSV/TSV table, JSON, hex for binary | built |
 | tabs | preview tab strip: italic preview tabs, double click keeps a file, cap of 20, per root and restored on launch, Cmd-W; tabs Claude opened are marked (`source: 'claude'`), note tabs show edit mode | built |
 | P3 recent edits | live list from the fs watcher; sort by name, folder, type, size, modified; windows 15 min to all time; path filter; git-changes filter | built |

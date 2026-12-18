@@ -16,9 +16,9 @@ import type { FileAction } from '../lib/fileOps'
 import { withShowInTree } from '../lib/hidden'
 import { setHidden, useHidden } from '../lib/hiddenStore'
 import { isTextEntry } from '../lib/keys'
+import { endFolderDrag, startFolderDrag } from '../lib/viewMenus'
 import { baseNameRange, nameError } from '../lib/names'
 import { errorText } from '../lib/opText'
-import { TREE_PANE } from '../lib/panes'
 import { useSettings } from '../lib/settingsStore'
 import type { FileOpsSettings } from '../lib/settings'
 import {
@@ -328,10 +328,6 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     if (root) void api.registerRoot(root).catch(() => undefined)
   }, [root])
 
-  useEffect(() => {
-    if (paneId !== TREE_PANE && root) panel.setTitle(`Files: ${root.slice(root.lastIndexOf('/') + 1) || root}`)
-  }, [paneId, root, panel])
-
   // A file opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of.
   useEffect(() => {
     const s = selectionOf(getFileOps(), paneId)
@@ -437,6 +433,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
       const paths = sel.paths.includes(entry.path) ? topLevel(sel.paths) : [entry.path]
       if (!sel.paths.includes(entry.path)) setSelection(paneId, { paths, anchor: entry.path })
       dragging = paths
+      startFolderDrag(paths, entry)
       e.dataTransfer.effectAllowed = flags.move && flags.copy ? 'copyMove' : flags.move ? 'move' : 'copy'
       e.dataTransfer.setData('text/plain', paths.join('\n'))
       dragGhost(e, paths)
@@ -565,6 +562,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
         onDrop={ctx.onDrop}
         onDragEnd={() => {
           dragging = null
+          endFolderDrag()
           clearDrop()
         }}
       >

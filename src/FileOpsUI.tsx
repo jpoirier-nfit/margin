@@ -97,7 +97,7 @@ export function ConflictDialog() {
   }
   return (
     <div className="modal-center">
-      <div className="conflict" role="dialog" aria-label="Name already exists">
+      <div className="conflict" role="dialog" aria-modal="true" aria-label="Name already exists">
         <div className="conflict-title">{conflictTitle(conflict.source, conflict.destDir, conflict.existingHidden, showInTree)}</div>
         <div className="dim conflict-help">
           Replace moves the existing item to the Trash, so Undo can bring it back. Keep both adds a number to the new name.

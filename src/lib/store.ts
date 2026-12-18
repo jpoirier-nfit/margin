@@ -74,6 +74,8 @@ export interface AppState {
   jumpTo: { path: string; line: number } | null
   /** A request to focus the toolbar search box, optionally switching mode or filling the query; not persisted. */
   searchIntent: { mode?: SearchMode; query?: string; nonce: number } | null
+  /** The home folder from the backend, for showing paths in `~` form; null until it is known. Not persisted. */
+  home: string | null
 }
 
 const KEY = 'margin.state.v1'
@@ -119,6 +121,7 @@ let state: AppState = {
   panes: {},
   jumpTo: null,
   searchIntent: null,
+  home: null,
   ...initial,
 }
 state.pinned = pinsFor(state.pinsByRoot, state.root)
@@ -453,6 +456,16 @@ export async function navigateHistory(dir: -1 | 1) {
 }
 export const setRespectIgnore = (respectIgnore: boolean) => set({ respectIgnore })
 export const dismissError = () => set({ error: null })
+export const showError = (e: unknown) => set({ error: String(e) })
+
+let homeAsked: Promise<void> | null = null
+/** Asks the backend for the home folder once; titles fall back to full paths until it answers or if it cannot. Every
+ *  call waits for that one answer. */
+export const loadHome = (): Promise<void> =>
+  (homeAsked ??= api.homeDir().then(
+    (home) => void (home && set({ home })),
+    () => undefined, // Not in a Tauri window, or no home folder: paths show in full.
+  ))
 
 export function setEditPath(editPath: string | null) {
   set({ editPath })
