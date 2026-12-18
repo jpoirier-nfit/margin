@@ -509,8 +509,39 @@ fn initialize_result(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": false}},
         "serverInfo": {"name": "margin", "title": "Margin", "version": env!("CARGO_PKG_VERSION")},
-        "instructions": "Margin is a read-only review app. Use these tools to see what the owner has open and selected, read files under the open folder, and change what Margin displays: open a file or its diff, split a file beside the preview, close a tab you opened. No tool writes a file."
+        "instructions": instructions()
     })
+}
+
+/// What a connecting AI is told about Margin in the `initialize` result, the one source of that text. It names every
+/// tool and no other, stays under 2048 characters, and holds no path and no token (tests check each).
+fn instructions() -> String {
+    format!(
+        "Margin is a read-only review window on the owner's Mac, and the owner watches it while you work. Use it as your \
+display: whenever you can, show things in Margin instead of pasting them into the chat.
+
+Start with margin_get_state. It says what the owner is looking at: the open folder, every tab and pane (focused, \
+visible, opened_by), the focused pane, the comparison in git_view, recent_changed files, the owner's text selection \
+with its lines, and display_actions.remaining, the display actions left this minute. Call it before you answer about \
+\"this file\" or \"this part\", and before you ask which file the owner means: the selection usually says.
+
+Show, do not paste:
+- a file you changed or are talking about: margin_open_file (margin_focus_file does the same)
+- what you changed, once a change is done: margin_open_diff, with base to compare against a branch, tag or commit
+- a second file beside the preview: margin_split_file, right or below
+- a file the owner has open or names: read it with margin_read_file instead of asking them to paste it
+- the owner's notes: margin_list_notes, then margin_read_file
+- a tab or pane you opened that is no longer useful: margin_close_my_tab
+
+Rhythm: margin_get_state first; open the files you discuss as you discuss them; after you finish a change, open its \
+diff; read the selection before asking what the owner means.
+
+Limits: no tool writes a file, so make changes with your own tools; Margin only shows them. At most \
+{DISPLAY_ACTIONS_PER_MINUTE} display actions a minute. A display result means Margin was asked: the UI checks again \
+and may refuse, so read margin_get_state to see what it shows. margin_close_my_tab closes only what you opened; you \
+never close the owner's tabs. While the owner is typing in a note, what you open goes to the background. Paths are \
+absolute or relative to the open folder."
+    )
 }
 
 /// The line every display action's description starts with, so the AI sees which tools change the display.
@@ -529,14 +560,14 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_get_state",
             "title": "Margin state",
-            "description": format!("Read-only. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes) and the display actions left this minute. Selection lines in the note editor refer to the editor's text, which may have unsaved edits, while margin_read_file returns the text on disk."),
+            "description": format!("Read-only. Call it first, and before you answer about what the owner is looking at or ask which file they mean. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes) and the display actions left this minute. Selection lines in the note editor refer to the editor's text, which may have unsaved edits, while margin_read_file returns the text on disk."),
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true}
         },
         {
             "name": "margin_read_file",
             "title": "Read a file",
-            "description": "Read-only. Read a text file inside the open folder from disk. Binary files are refused and large files are truncated.",
+            "description": "Read-only. Use it to read a file the owner has open or names instead of asking them to paste it. Read a text file inside the open folder from disk. Binary files are refused and large files are truncated.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -550,28 +581,28 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_open_file",
             "title": "Open a file in Margin",
-            "description": display(&format!("Opens a file in a preview tab marked as opened by the AI and selects it in the tree. Refused when the owner's tabs fill every place: only a tab the AI opened, or one the owner hid, is closed to make room. {background}")),
+            "description": display(&format!("Use it to show the owner a file you changed or are talking about instead of pasting it into the chat. Opens a file in a preview tab marked as opened by the AI and selects it in the tree. Refused when the owner's tabs fill every place: only a tab the AI opened, or one the owner hid, is closed to make room. {background}")),
             "inputSchema": {"type": "object", "properties": {"path": file_arg}, "required": ["path"]},
             "annotations": hand
         },
         {
             "name": "margin_focus_file",
             "title": "Focus a file in Margin",
-            "description": display("Same as margin_open_file: show this file in Margin."),
+            "description": display("Use it to bring a file to the front while you talk about it. Same as margin_open_file: show this file in Margin."),
             "inputSchema": {"type": "object", "properties": {"path": file_arg}, "required": ["path"]},
             "annotations": hand
         },
         {
             "name": "margin_list_notes",
             "title": "List notes",
-            "description": "Read-only. List .md, .markdown and .txt files in the open folder (or a subfolder), newest first, up to 200.",
+            "description": "Read-only. Use it to find the owner's notes, then read one with margin_read_file. List .md, .markdown and .txt files in the open folder (or a subfolder), newest first, up to 200.",
             "inputSchema": {"type": "object", "properties": {"dir": {"type": "string", "description": "Subfolder to list; defaults to the open folder"}}},
             "annotations": {"readOnlyHint": true}
         },
         {
             "name": "margin_open_diff",
             "title": "Show a file's diff in Margin",
-            "description": display(&format!("Opens a file on its Diff tab in a preview tab marked as opened by the AI, against the compare base the Changes pane uses for the file's repository. With base, this diff tab compares that branch, tag or commit with the working tree instead; the owner's Changes pane keeps its own base. Without base, a file with no changes in the comparison shows as the file itself. Refused like margin_open_file when the owner's tabs fill every place. {background}")),
+            "description": display(&format!("Use it after you finish a change, so the owner reviews the diff in Margin instead of in the chat. Opens a file on its Diff tab in a preview tab marked as opened by the AI, against the compare base the Changes pane uses for the file's repository. With base, this diff tab compares that branch, tag or commit with the working tree instead; the owner's Changes pane keeps its own base. Without base, a file with no changes in the comparison shows as the file itself. Refused like margin_open_file when the owner's tabs fill every place. {background}")),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -585,7 +616,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_split_file",
             "title": "Split a file beside the preview",
-            "description": display(&format!("Opens a file in a new pane to the right of or below the preview, marked as opened by the AI. Refused when Margin already shows its most split panes (margin_get_state lists them). {background}")),
+            "description": display(&format!("Use it to show a second file beside the one in the preview, such as a test next to its code. Opens a file in a new pane to the right of or below the preview, marked as opened by the AI. Refused when Margin already shows its most split panes (margin_get_state lists them). {background}")),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -599,7 +630,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_close_my_tab",
             "title": "Close a tab the AI opened",
-            "description": display("Closes the preview tab, hidden AI tab or split pane the AI opened for this file, also when the file is gone. Never closes a tab the owner opened or pinned, a note tab with unsaved edits or the note the owner has open in the editor (a split pane of that file still closes)."),
+            "description": display("Use it when a tab or pane you opened is no longer useful. Closes the preview tab, hidden AI tab or split pane the AI opened for this file, also when the file is gone. Never closes a tab the owner opened or pinned, a note tab with unsaved edits or the note the owner has open in the editor (a split pane of that file still closes)."),
             "inputSchema": {"type": "object", "properties": {"path": file_arg}, "required": ["path"]},
             "annotations": hand
         }
@@ -1370,6 +1401,64 @@ mod tests {
         assert!(old["result"]["capabilities"]["tools"].is_object());
         assert_eq!(old["result"]["serverInfo"]["name"], "margin");
         assert_eq!(init("1999-01-01")["result"]["protocolVersion"], "2025-11-25");
+        for v in ["2025-11-25", "2025-06-18", "2025-03-26", "1999-01-01", ""] {
+            assert_eq!(init(v)["result"]["instructions"], json!(instructions()), "{v}");
+        }
+        let bare = json!({"jsonrpc": "2.0", "id": 8, "method": "initialize"});
+        assert_eq!(post(&headers(&[]), &bare, &ui, &opened).body.unwrap()["result"]["instructions"], json!(instructions()));
+    }
+
+    /// Every `margin_...` name in `text`, in order of appearance.
+    fn tool_names_in(text: &str) -> Vec<String> {
+        let mut names = vec![];
+        let mut rest = text;
+        while let Some(at) = rest.find("margin_") {
+            let tail = &rest[at..];
+            let end = tail.find(|c: char| !(c.is_ascii_lowercase() || c == '_')).unwrap_or(tail.len());
+            names.push(tail[..end].to_string());
+            rest = &tail[end..];
+        }
+        names
+    }
+
+    #[test]
+    fn the_instructions_name_every_tool_and_no_other() {
+        let text = instructions();
+        let mentioned: std::collections::BTreeSet<String> = tool_names_in(&text).into_iter().collect();
+        let offered: std::collections::BTreeSet<String> =
+            tool_definitions().as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+        let pinned: std::collections::BTreeSet<String> = PINNED_TOOLS.iter().map(|t| t.0.to_string()).collect();
+        assert_eq!(offered, pinned);
+        for name in &offered {
+            assert!(mentioned.contains(name), "the instructions never mention {name}");
+        }
+        for name in &mentioned {
+            assert!(offered.contains(name), "the instructions mention {name}, which is not a tool");
+        }
+        assert_eq!(tool_names_in("see margin_open_file, margin_foo."), ["margin_open_file", "margin_foo"]);
+    }
+
+    #[test]
+    fn the_instructions_state_the_rate_limit_and_the_limits() {
+        let text = instructions();
+        assert!(text.contains(&format!("At most {DISPLAY_ACTIONS_PER_MINUTE} display actions a minute.")));
+        assert!(text.contains("display_actions.remaining"));
+        assert!(text.contains("no tool writes a file"));
+        assert!(text.contains("you never close the owner's tabs"));
+        assert!(text.contains("instead of pasting them into the chat"));
+        assert!(text.contains("Start with margin_get_state."));
+        assert!(text.contains(REQUESTED_NOTE.trim_start_matches("The result means Margin was asked; ").trim_end_matches('.')));
+    }
+
+    #[test]
+    fn the_instructions_are_short_and_carry_no_path_or_token() {
+        let text = instructions();
+        assert!(text.chars().count() <= 2048, "{} characters", text.chars().count());
+        assert!(!text.contains('/') && !text.contains('~') && !text.contains('\\'), "a path in the instructions");
+        assert!(!text.contains(TOKEN) && !text.contains("Bearer") && !text.contains("bridge.json"));
+        let longest = text.split(|c: char| !c.is_ascii_alphanumeric()).map(str::len).max().unwrap_or(0);
+        assert!(longest < 20, "a token-like run of {longest} characters");
+        assert!(text.is_ascii(), "plain ASCII, no emoji");
     }
 
     /// Every tool the bridge offers, in order: its name, whether it changes the display, its required
@@ -1383,6 +1472,18 @@ mod tests {
         ("margin_open_diff", true, &["path"], &["base"]),
         ("margin_split_file", true, &["path", "direction"], &[]),
         ("margin_close_my_tab", true, &["path"], &[]),
+    ];
+
+    /// When each tool is for: the sentence its description opens with, after "Read-only." or `DISPLAY_NOTE`.
+    const PINNED_USE: [(&str, &str); 8] = [
+        ("margin_get_state", "Call it first, and before you answer about what the owner is looking at or ask which file they mean."),
+        ("margin_read_file", "Use it to read a file the owner has open or names instead of asking them to paste it."),
+        ("margin_open_file", "Use it to show the owner a file you changed or are talking about instead of pasting it into the chat."),
+        ("margin_focus_file", "Use it to bring a file to the front while you talk about it."),
+        ("margin_list_notes", "Use it to find the owner's notes, then read one with margin_read_file."),
+        ("margin_open_diff", "Use it after you finish a change, so the owner reviews the diff in Margin instead of in the chat."),
+        ("margin_split_file", "Use it to show a second file beside the one in the preview, such as a test next to its code."),
+        ("margin_close_my_tab", "Use it when a tab or pane you opened is no longer useful."),
     ];
 
     const DISPLAY_TOOLS: [&str; 5] = ["margin_open_file", "margin_focus_file", "margin_open_diff", "margin_split_file", "margin_close_my_tab"];
@@ -1399,9 +1500,16 @@ mod tests {
         assert_eq!(names, pinned);
         let display: Vec<_> = PINNED_TOOLS.iter().filter(|t| t.1).map(|t| t.0).collect();
         assert_eq!(display, DISPLAY_TOOLS);
-        for (tool, (name, changes_display, required, optional)) in tools.iter().zip(PINNED_TOOLS) {
+        let used: Vec<_> = PINNED_USE.iter().map(|t| t.0).collect();
+        assert_eq!(used, pinned);
+        for (tool, ((name, changes_display, required, optional), (_, use_when))) in tools.iter().zip(PINNED_TOOLS.into_iter().zip(PINNED_USE)) {
             let description = tool["description"].as_str().unwrap();
             assert!(!tool["title"].as_str().unwrap().is_empty(), "{name}");
+            let lead = if changes_display { DISPLAY_NOTE } else { "Read-only." };
+            assert!(description.starts_with(&format!("{lead} {use_when} ")), "{name}: {description}");
+            for other in tool_names_in(description) {
+                assert!(pinned.contains(&other.as_str()), "{name} mentions {other}, which is not a tool");
+            }
             if changes_display {
                 assert!(description.starts_with(DISPLAY_NOTE), "{name}: {description}");
                 assert!(description.contains("At most 60 display actions a minute."), "{name}");
@@ -1735,6 +1843,7 @@ mod tests {
         let (status, body) = http(port, Some(TOKEN), &init.to_string());
         assert_eq!(status, 200);
         assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["result"]["instructions"], json!(instructions()));
 
         let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
         let (_, body) = http(port, Some(TOKEN), &list.to_string());
