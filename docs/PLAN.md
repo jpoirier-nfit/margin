@@ -23,7 +23,8 @@ the `integration/NO-JIRA-next-build` branch; `main`, which the installed app fol
 | P6 extras | back/forward, quick look, light theme, shortcuts list | built; multi-root, per-file edit timeline and a review notes pad are not started |
 | file operations | move (drag and drop, cut and paste), copy and duplicate, rename, new folder, new file (any type is an opt-in setting), move to Trash, session undo/redo with a toast, a conflict dialog, a Settings popup with a master switch; only in an open root that is not home, above it or a system folder; the bridge gets none of it | built |
 | performance | changes list renders only visible rows, recent files fetched per window, git refreshes coalesced, blocking work off the async runtime, no syntax highlighting above 256 KB | built |
-| P7 releases | Cut release (Actions tab) takes a major, minor or patch bump (or `current` for the version already in the files), checks `main`, commits the bump to `main` (only while `main` has no branch protection requiring pull requests), tags it and builds a universal .dmg into a draft Release, also built for a pushed version tag; `task bump-version` sets every version file by hand; publishing stays by hand | built; in-app updates from Releases, a Homebrew cask and Developer ID signing are not started |
+| P7 releases | Cut release (Actions tab) takes a major, minor or patch bump (or `current` for the version already in the files), checks `main`, commits the bump to `main` (only while `main` has no branch protection requiring pull requests), tags it and builds a universal .dmg and its `.sha256` into a draft Release, also built for a pushed version tag; `task bump-version` sets every version file by hand; publishing stays by hand | built; a Homebrew cask and Developer ID signing are not started |
+| release updates | a downloaded build's Check for update reads the latest published release, asks before installing, checks the .dmg's checksum and the app inside, swaps it in atomically, keeps the previous copy and restarts | built |
 
 ## Open decisions
 
@@ -33,8 +34,9 @@ the `integration/NO-JIRA-next-build` branch; `main`, which the installed app fol
   `tag` job, which only holds together with a tag ruleset restricting who can create `v*` tags and branch
   protection on `main` (owner actions in the repository settings; none used today). Branch protection that
   requires pull requests on `main` also blocks Cut release's bump commit.
-- P7: the local LaunchAgent updater (follows `main`, for the author's machine) and the public updater
-  (follows Releases) are separate paths; the public one ships in the app only once P7 starts.
+- P7: the local LaunchAgent updater (follows `main`, for the author's machine) and the release updater
+  (follows published Releases, for downloaded copies) are separate paths; a build with a local checkout uses
+  the first.
 
 - Name (placeholder: Margin).
 - Whether the Claude hook in P6 should reuse `file-deck`'s touched-file records or watch the tree only.

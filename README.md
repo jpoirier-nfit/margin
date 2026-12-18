@@ -78,6 +78,15 @@ Margin remembers your layout, your open files and its window.
 
 Works on macOS 12 or later, Apple silicon or Intel.
 
+### Updating
+
+Click **Check for update** in the toolbar. Margin asks GitHub for the latest published release and, if it is
+newer, shows the version with a link to its release notes and asks before installing anything. When you click
+**Install**, it downloads the .dmg, checks it against the checksum published with it, replaces the copy you are
+running, saves your open notes and restarts. If anything goes wrong, the copy you have stays as it was.
+Margin must be in a folder you can write to (your Applications folder on an admin account). Releases are not
+notarized by Apple, and the checksum only proves the download arrived whole, not who made it.
+
 ### Connect Claude (optional)
 
 Click **Connect Claude** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
