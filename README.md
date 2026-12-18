@@ -100,6 +100,22 @@ what you have open in Margin, read text files in the open folder, and ask it to 
 token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect Claude**
 and paste again.
 
+### Working with an AI
+
+- **The indicator.** Next to *Connect Claude* the toolbar says *AI active* (Claude called Margin in the last minute),
+  *AI connected* (in the last five minutes), *AI idle* (longer ago) or *AI not connected* (no call since Margin
+  started), with how long ago the last command was. Click it for the bridge address, the last command, its time and
+  the number of calls this session. It shows calls to Margin's bridge and nothing else: it cannot know whether the AI
+  is thinking, working somewhere else or waiting for you. A call counts only with the token, so a web page poking at
+  the port never lights it.
+- **The origin icon.** A file Claude opened in Margin gets a small spark on its tab, labelled "Opened by the AI".
+  Files you open yourself never get it. Pin the file and the spark goes: the tab is yours from then on.
+- **Why the x hides an AI tab while the AI is active.** So you do not pull a file out from under Claude mid-task:
+  while the AI is active, closing a tab it opened (the x, Cmd-W or Close) hides it into a chip in the *Hidden by the
+  AI* strip under the toolbar. Click the chip to get the tab back as you left it. Once the AI has gone a minute
+  without a call, closing works as usual and each chip gets its own x. Hidden tabs are kept when Margin quits and
+  come back as chips. Your own tabs always close.
+
 ---
 
 <sub>Built with Tauri, React and Rust. Curious how it works or want to help? See

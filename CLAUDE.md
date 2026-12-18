@@ -20,7 +20,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/syncFailure.ts`, `panes/SyncFailureView.tsx` | a failed fetch as the UI shows it: kinds, backoff per kind, the calm message with Copy buttons |
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
-| `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`), its pure list logic and cap of 20, Cmd-W |
+| `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`, and pinning it clears the mark), its pure list logic and cap of 20, Cmd-W |
+| `src/AiPresence.tsx`, `src/lib/presence.ts` | the toolbar's AI indicator and its popover, the "Hidden by the AI" chip strip, the AI tab mark; the activity store, the state rules and `aiActive` (unit tested with a fake clock) |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; the other stores are `gitStore.ts`, `theme.ts`, `hiddenStore.ts`, `settingsStore.ts`, `gitAuth.ts` and `fileOpsStore.ts` (in memory only) |
 | `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
@@ -57,7 +58,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 
 - **Reviewing is read-only.** Two modules write into a reviewed tree, plus `git_ops::fetch` (remote-tracking
   refs, when the owner fetches or turns on auto-sync, which is off by default). `bridge.rs` writes
-  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only.
+  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only. Besides `bridge.json` it
+  changes only its in-memory activity record (a test runs every call and checks nothing else moved).
   - `src-tauri/src/notes_ops.rs` edits text: create a folder, create a note, save a note. Notes are `.md`,
     `.markdown` and `.txt` only; saves are atomic, never overwrite on create, refuse a file that changed on
     disk, and stay inside the root (symlinks included). Editing the contents of any other file type stays off.
@@ -96,7 +98,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 - A new file type is one line in `fileKind.ts` plus a case in `ViewerPane.tsx`.
 - Persisted state, one localStorage key each, every one checked on load:
   - `margin.state.v1`: `PERSISTED` in `store.ts` (includes `pinsByRoot`, `viewsByRoot`, `tabsByRoot`, `activePane` and
-    `panes`; a saved tab is `{ path, permanent }`, or `{ path, permanent: true, source: 'claude' }` for one Claude opened),
+    `panes`; a saved tab is `{ path, permanent }`, or `{ path, permanent: true, source: 'claude' }` for one Claude opened, with
+    `hidden: true` while it is a chip),
     checked field by field in `persisted.ts`. Back/forward history is per session and not saved.
   - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored.
   - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
@@ -237,6 +240,24 @@ Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `
 `margin_list_notes`. `margin_read_file` reads any text file inside the root, `.env` files included, and
 refuses `.git/`. The frontend reports its state with
 `bridge_report_state` and reacts to the `bridge-open` event.
+
+AI presence. `handle` calls its `seen` callback with the call's name (the tool for `tools/call`, else the
+JSON-RPC method, else `request`) once the Host, Origin and token checks pass and before the call runs. A request
+those checks reject never reaches it, so a page probing the port cannot light the indicator or protect a tab.
+`bridge::Activity` keeps the last name, its time in epoch milliseconds and the session's call count, never a header,
+argument or token; it is emitted as `bridge-activity` after every authenticated call and served by
+`bridge_activity`. It also carries the two windows, `ACTIVE_SECS` (60) and `CONNECTED_SECS` (300) in `bridge.rs`,
+the only place they are set: `presenceOf` in `presence.ts` reads them from the record. The UI states are `active`
+(last call under 60 s ago), `connected` (under 300 s), `idle` (older) and `none` (no call this session); the UI ticks
+the age on its own clock and never polls. The indicator shows bridge calls only and cannot know whether the AI is
+thinking.
+
+While `aiActive()`, `closeFileTab` hides a Claude tab instead of closing it (the x, Cmd-W, middle click and Close
+all go through it): the tab stays in the list with `hidden: true`, out of the strip, and `AiHiddenStrip` shows it as
+a chip below the toolbar. Opening the file by any path shows it again. Once the AI is not active the chip gets an x
+that closes it. A hidden tab is saved with the tabs and comes back as a chip, never as the active tab; hidden tabs
+belong to their root, so another root's chips appear when that root is opened. Only bridge opens set
+`source: 'claude'`; pinning the file clears it (and any hiding), after which the tab closes like any other.
 
 ## Screenshots
 
