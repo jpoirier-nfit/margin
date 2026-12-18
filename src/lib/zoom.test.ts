@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  canPan, centred, clampFont, clampZoom, FIT_MARGIN, fitScale, FONT_DEFAULT, FONT_MAX, FONT_MIN, layout, panBy,
-  parseSavedZoom, percent, placed, stepFont, stepZoom, wheelAction, wheelFactor, wheelFontSteps, wheelPixels,
-  ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, zoomAt, zoomKey, zoomTargetOf, type Geom, type KeyLike, type WheelLike,
+  canPan, centred, clampFont, clampZoom, dragPan, dragStartsPan, fitScale, FONT_DEFAULT, FONT_MAX, FONT_MIN, hasPixels,
+  keptScrollTop, layout, panBy, parseSavedZoom, percent, placed, stepFont, stepZoom, wheelAction, wheelFactor,
+  wheelFontSteps, wheelPixels, ZOOM_MAX, ZOOM_MIN, zoomAt, zoomKey, zoomTargetOf, type Geom, type KeyLike, type WheelLike,
 } from './zoom'
 
 const wheel = (p: Partial<WheelLike>): WheelLike => ({
@@ -11,8 +11,8 @@ const wheel = (p: Partial<WheelLike>): WheelLike => ({
 const key = (p: Partial<KeyLike>): KeyLike => ({
   key: '', code: '', metaKey: true, ctrlKey: false, altKey: false, repeat: false, ...p,
 })
-/** A 400x300 image in a 232x182 box: Fit leaves 200x150 of room, so Fit is 50%. */
-const G: Geom = { nw: 400, nh: 300, bw: 200 + 2 * FIT_MARGIN, bh: 150 + 2 * FIT_MARGIN }
+/** A 400x300 image in a 232x182 box: 16 px of margin per side leaves 200x150 of room, so Fit is 50%. */
+const G: Geom = { nw: 400, nh: 300, bw: 232, bh: 182 }
 
 describe('what zooms how', () => {
   it.each([
@@ -46,8 +46,9 @@ describe('steps', () => {
   })
 
   it('zoom steps by a factor and stops at the limits', () => {
-    expect(stepZoom(1, 1)).toBeCloseTo(ZOOM_STEP)
-    expect(stepZoom(1, -1)).toBeCloseTo(1 / ZOOM_STEP)
+    expect(stepZoom(1, 1)).toBe(1.25)
+    expect(stepZoom(1, -1)).toBe(0.8)
+    expect(stepZoom(2, 1)).toBe(2.5)
     expect(stepZoom(ZOOM_MAX, 1)).toBe(ZOOM_MAX)
     expect(stepZoom(ZOOM_MIN, -1)).toBe(ZOOM_MIN)
   })
@@ -101,6 +102,9 @@ describe('wheel', () => {
     for (const target of ['image', 'video'] as const) {
       expect(wheelAction(target, wheel({ deltaY: -10 }), 500)).toEqual({ kind: 'zoom', factor: wheelFactor(-10, false) })
       expect(wheelAction(target, wheel({ deltaY: -10, ctrlKey: true }), 500)).toEqual({ kind: 'zoom', factor: wheelFactor(-10, true) })
+      expect(wheelAction(target, wheel({ deltaY: -10, metaKey: true }), 500)).toEqual({ kind: 'zoom', factor: wheelFactor(-10, true) })
+      expect(wheelAction(target, wheel({ deltaY: -10, metaKey: true, shiftKey: true }), 500)).toEqual({ kind: 'zoom', factor: wheelFactor(-10, true) })
+      expect(wheelAction(target, wheel({ deltaY: -10, ctrlKey: true, shiftKey: true }), 500)).toEqual({ kind: 'zoom', factor: wheelFactor(-10, true) })
       expect(wheelAction(target, wheel({ deltaX: 5 }), 500)).toBeNull()
     }
   })
@@ -132,6 +136,7 @@ describe('keys', () => {
 describe('media layout', () => {
   it('fits inside the box with a margin and never above 100%', () => {
     expect(fitScale(G)).toBe(0.5)
+    expect(fitScale({ nw: 100, nh: 100, bw: 100, bh: 100 })).toBe(0.68)
     expect(fitScale({ ...G, bw: 5000, bh: 5000 })).toBe(1)
     expect(fitScale({ nw: 0, nh: 0, bw: 100, bh: 100 })).toBe(1)
     expect(fitScale({ nw: NaN, nh: 10, bw: 100, bh: 100 })).toBe(1)
@@ -139,7 +144,7 @@ describe('media layout', () => {
   })
 
   it('centres content smaller than the box and keeps larger content covering it', () => {
-    expect(layout({ zoom: 'fit', x: 999, y: 999 }, G)).toEqual({ scale: 0.5, left: FIT_MARGIN, top: FIT_MARGIN, width: 200, height: 150 })
+    expect(layout({ zoom: 'fit', x: 999, y: 999 }, G)).toEqual({ scale: 0.5, left: 16, top: 16, width: 200, height: 150 })
     const far = layout({ zoom: 2, x: 5000, y: -5000 }, G)
     expect(far.left).toBe(0)
     expect(far.top).toBe(G.bh - 600)
@@ -182,6 +187,20 @@ describe('media layout', () => {
     expect(panBy({ zoom: 'fit', x: 0, y: 0 }, G, 10, 10)).toEqual({ zoom: 'fit', x: 0, y: 0 })
   })
 
+  it('a file too large to fit at the smallest zoom still pans from Fit, at the fitted scale', () => {
+    const huge: Geom = { nw: 100_000, nh: 100_000, bw: 200, bh: 200 }
+    const v = panBy({ zoom: 'fit', x: 0, y: 0 }, huge, 10, 20)
+    expect(v.zoom).toBe(ZOOM_MIN)
+    expect(v.x).toBeLessThan(0)
+    expect(canPan({ zoom: 'fit', x: 0, y: 0 }, huge)).toBe(true)
+  })
+
+  it('a file without a pixel size (an SVG without width and height) has no 100%', () => {
+    expect(hasPixels(G)).toBe(true)
+    expect(hasPixels({ ...G, nw: 0 })).toBe(false)
+    expect(hasPixels({ ...G, nh: NaN })).toBe(false)
+  })
+
   it('only content larger than the box can be dragged', () => {
     expect(canPan({ zoom: 'fit', x: 0, y: 0 }, G)).toBe(false)
     expect(canPan({ zoom: 1, x: 0, y: 0 }, G)).toBe(true)
@@ -191,5 +210,39 @@ describe('media layout', () => {
   it('shows the scale as a whole percentage', () => {
     expect(percent(0.5)).toBe('50%')
     expect(percent(1.2345)).toBe('123%')
+    expect(percent(0.506)).toBe('51%')
+    expect(percent(0.994)).toBe('99%')
+  })
+})
+
+describe('dragging', () => {
+  it('the content follows the pointer', () => {
+    expect(dragPan({ x: 10, y: 10 }, { x: 25, y: 4 })).toEqual({ dx: -15, dy: 6 })
+    const v = centred(2, G)
+    const moved = panBy(v, G, -15, 6)
+    expect(moved.x - v.x).toBe(15)
+    expect(moved.y - v.y).toBe(-6)
+  })
+
+  it('starts anywhere on an image, and on a video only above the 48 px controls strip', () => {
+    expect(dragStartsPan('image', 999, 100)).toBe(true)
+    expect(dragStartsPan('video', 51, 100)).toBe(true)
+    expect(dragStartsPan('video', 52, 100)).toBe(false)
+    expect(dragStartsPan('video', 90, 100)).toBe(false)
+    expect(dragStartsPan('video', 300, Infinity)).toBe(true)
+  })
+})
+
+describe('keeping the reading position', () => {
+  it('scales the position by how much the content grew', () => {
+    expect(keptScrollTop({ top: 300, height: 1000 }, 2000)).toBe(600)
+    expect(keptScrollTop({ top: 300, height: 1000 }, 500)).toBe(150)
+    expect(keptScrollTop({ top: 0, height: 1000 }, 2000)).toBe(0)
+  })
+
+  it('keeps the position when a height is unusable', () => {
+    expect(keptScrollTop({ top: 300, height: 0 }, 2000)).toBe(300)
+    expect(keptScrollTop({ top: 300, height: NaN }, 2000)).toBe(300)
+    expect(keptScrollTop({ top: 300, height: 1000 }, 0)).toBe(300)
   })
 })

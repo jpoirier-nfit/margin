@@ -1,7 +1,9 @@
 /**
  * The preview's zoom state. Text previews share one font size; images and video keep a zoom per file while
  * the file's tab is open. A file shown for the first time starts at its type's saved zoom, and every zoom
- * change is saved as that type's zoom (`fit` included), so both survive a restart through `settingsStore`.
+ * change is saved as that type's zoom (`fit` included), so both survive a restart through `settingsStore`. A zoom
+ * reached from Fit is saved as the scale it shows (Fit at 40% zoomed once is saved as 50%), so the next file of that
+ * type opens at 50% of its own pixels, not at Fit.
  */
 
 import { useSyncExternalStore } from 'react'
@@ -29,8 +31,24 @@ const subscribe = (l: () => void) => {
   }
 }
 
+const beforeFont = new Set<(from: number, to: number) => void>()
+
+/** Calls `fn` just before the text size changes, while the page still shows the old size. Returns the unsubscribe. */
+export function onBeforeFontChange(fn: (from: number, to: number) => void) {
+  beforeFont.add(fn)
+  return () => {
+    beforeFont.delete(fn)
+  }
+}
+
 export const getFontSize = () => clampFont(getSettings().preview.fontSize)
-export const setFontSize = (size: number) => setPreview({ fontSize: clampFont(size) })
+export function setFontSize(size: number) {
+  const from = getFontSize()
+  const to = clampFont(size)
+  if (to === from) return
+  beforeFont.forEach((f) => f(from, to))
+  setPreview({ fontSize: to })
+}
 export const stepFontSize = (dir: 1 | -1) => setFontSize(stepFont(getFontSize(), dir))
 export const resetFontSize = () => setFontSize(FONT_DEFAULT)
 
@@ -90,6 +108,9 @@ export function panMedia(path: string, type: MediaType, dx: number, dy: number) 
   media.set(path, { ...z, view })
   emit()
 }
+
+/** The files whose zoom is kept: every open tab, and the shown file even when it has no tab. */
+export const mediaZoomKeep = (tabs: readonly string[], shown: string | null): string[] => (shown ? [...tabs, shown] : [...tabs])
 
 /** Forgets the zoom of files whose tabs closed, so a file opened again starts at its type's saved zoom. */
 export function keepMediaZoom(open: Iterable<string>) {

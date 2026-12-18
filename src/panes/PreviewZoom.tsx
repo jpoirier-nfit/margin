@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { kindOf } from '../lib/fileKind'
 import { isTextEntry } from '../lib/keys'
 import {
-  getFontSize, panMedia, resetFontSize, setFontSize, setGeom, setMediaZoom, shownScale, stepFontSize,
-  stepMediaZoom, useMediaZoom, zoomMediaBy,
+  getFontSize, onBeforeFontChange, panMedia, resetFontSize, setFontSize, setGeom, setMediaZoom, shownScale, stepFontSize,
+  stepMediaZoom, useMediaZoom, zoomMediaBy, type MediaZoom,
 } from '../lib/previewZoom'
 import type { MediaType } from '../lib/settings'
 import { useSettings } from '../lib/settingsStore'
 import {
-  canPan, clampFont, FONT_MAX, FONT_MIN, layout, percent, wheelAction, wheelFontSteps, ZOOM_MAX, ZOOM_MIN, zoomKey,
-  type KeyLike, type ZoomTarget, zoomTargetOf,
+  canPan, clampFont, DRAG_SLOP, dragPan, dragStartsPan, FONT_MAX, FONT_MIN, hasPixels, keptScrollTop, layout, percent,
+  wheelAction, wheelFontSteps, ZOOM_MAX, ZOOM_MIN, zoomKey, type KeyLike, type ZoomTarget, zoomTargetOf,
 } from '../lib/zoom'
 
 /** WebKit's trackpad pinch: `scale` grows from 1 over one gesture. */
@@ -107,32 +107,110 @@ export function mediaZoomInput(box: Pick<HTMLElement, 'clientHeight' | 'getBound
 }
 
 const GESTURES = ['gesturestart', 'gesturechange', 'gestureend']
+type Target = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>
 
-function listen(el: HTMLElement, { onWheel, onGesture }: Input) {
-  el.addEventListener('wheel', onWheel, { passive: false })
-  for (const t of GESTURES) el.addEventListener(t, onGesture)
+/** Adds the wheel listener (not passive, so it can stop the scroll) and the gesture listeners; returns the removal. */
+export function listen(el: Target, { onWheel, onGesture }: Input) {
+  const wheel = onWheel as EventListener
+  const gesture = onGesture as EventListener
+  el.addEventListener('wheel', wheel, { passive: false })
+  for (const t of GESTURES) el.addEventListener(t, gesture)
   return () => {
-    el.removeEventListener('wheel', onWheel)
-    for (const t of GESTURES) el.removeEventListener(t, onGesture)
+    el.removeEventListener('wheel', wheel)
+    for (const t of GESTURES) el.removeEventListener(t, gesture)
   }
 }
+
+export const attachTextZoom = (el: Target & Pick<HTMLElement, 'clientHeight'>) => listen(el, textZoomInput(el))
+export const attachMediaZoom = (el: Target & Pick<HTMLElement, 'clientHeight' | 'getBoundingClientRect'>, path: string, type: MediaType) =>
+  listen(el, mediaZoomInput(el, path, type))
 
 /** Installs `textZoomInput` on `ref` while `on`. */
 export function useTextZoomWheel(ref: RefObject<HTMLElement | null>, on: boolean) {
   useEffect(() => {
     const el = ref.current
-    if (el && on) return listen(el, textZoomInput(el))
+    if (el && on) return attachTextZoom(el)
   }, [ref, on])
 }
 
+type Scroller = Pick<HTMLElement, 'scrollTop' | 'scrollHeight'>
+
+/** Keeps the same text at the top of `ref` when the text size changes; `onChange` also gets the size ratio. */
+export function useKeepReadingPosition(ref: RefObject<Scroller | null>, onChange?: (ratio: number) => void) {
+  const size = useSettings().preview.fontSize
+  const before = useRef<{ top: number; height: number } | null>(null)
+  const change = useRef(onChange)
+  change.current = onChange
+  useEffect(
+    () =>
+      onBeforeFontChange((from, to) => {
+        const el = ref.current
+        before.current = el ? { top: el.scrollTop, height: el.scrollHeight } : null
+        change.current?.(to / from)
+      }),
+    [ref],
+  )
+  useLayoutEffect(() => {
+    const el = ref.current
+    const b = before.current
+    before.current = null
+    if (el && b) restoreReadingPosition(el, b)
+  }, [size, ref])
+}
+
+/** Puts `el` back at the text that was at the top before the size changed (`before` is the old position and height). */
+export function restoreReadingPosition(el: Scroller, before: { top: number; height: number }) {
+  el.scrollTop = keptScrollTop(before, el.scrollHeight)
+}
+
+interface PointerLike {
+  button: number
+  buttons: number
+  clientX: number
+  clientY: number
+  pointerId: number
+}
+
 /**
- * An image or video that zooms (see `mediaZoomInput`); a zoomed image also pans by dragging. The element is
- * sized, not transformed, so images stay sharp and video controls keep their size.
+ * Dragging a zoomed image or video: a primary-button press that moves more than `DRAG_SLOP` pans, so a click
+ * still reaches the video. On a video a press on the controls strip is left to the controls. `capture` takes
+ * the pointer once the drag starts.
+ */
+export function mediaDrag(path: string, type: MediaType) {
+  let d: { x: number; y: number; moved: boolean; id: number } | null = null
+  return {
+    down(e: PointerLike, pannable: boolean, mediaBottom: number) {
+      d = pannable && e.button === 0 && dragStartsPan(type, e.clientY, mediaBottom)
+        ? { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId }
+        : null
+    },
+    move(e: PointerLike, capture: (id: number) => void) {
+      if (!d) return
+      if (!(e.buttons & 1)) {
+        d = null
+        return
+      }
+      if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_SLOP) return
+      if (!d.moved) capture(d.id)
+      const p = dragPan(d, { x: e.clientX, y: e.clientY })
+      panMedia(path, type, p.dx, p.dy)
+      d = { ...d, x: e.clientX, y: e.clientY, moved: true }
+    },
+    up() {
+      d = null
+    },
+  }
+}
+
+/**
+ * An image or video that zooms (see `mediaZoomInput`) and pans by dragging once zoomed past the pane (see
+ * `mediaDrag`). The element is sized, not transformed, so images stay sharp and video controls keep their size.
  */
 export function ZoomMedia({ path, src, type }: { path: string; src: string; type: MediaType }) {
   const box = useRef<HTMLDivElement>(null)
+  const media = useRef<HTMLImageElement & HTMLVideoElement>(null)
   const natural = useRef<{ w: number; h: number } | null>(null)
-  const drag = useRef<{ x: number; y: number } | null>(null)
+  const drag = useMemo(() => mediaDrag(path, type), [path, type])
   const z = useMediaZoom(path, type)
 
   const measure = useCallback(() => {
@@ -151,7 +229,7 @@ export function ZoomMedia({ path, src, type }: { path: string; src: string; type
 
   useEffect(() => {
     const b = box.current
-    if (b) return listen(b, mediaZoomInput(b, path, type))
+    if (b) return attachMediaZoom(b, path, type)
   }, [path, type])
 
   const loaded = (w: number, h: number) => {
@@ -159,63 +237,82 @@ export function ZoomMedia({ path, src, type }: { path: string; src: string; type
     measure()
   }
   const l = z.geom ? layout(z.view, z.geom) : null
-  const pannable = type === 'image' && z.geom !== null && canPan(z.view, z.geom)
+  const pannable = z.geom !== null && canPan(z.view, z.geom)
   const style = l ? { left: l.left, top: l.top, width: l.width, height: l.height } : undefined
   const cls = `zoom-content${l ? ' placed' : ''}`
   return (
     <div
       ref={box}
       className={`media zoomable${pannable ? ' pannable' : ''}`}
-      onPointerDown={(e) => {
-        if (!pannable || e.button !== 0) return
-        e.currentTarget.setPointerCapture(e.pointerId)
-        drag.current = { x: e.clientX, y: e.clientY }
-      }}
-      onPointerMove={(e) => {
-        const d = drag.current
-        if (!d) return
-        panMedia(path, type, d.x - e.clientX, d.y - e.clientY)
-        drag.current = { x: e.clientX, y: e.clientY }
-      }}
-      onPointerUp={() => (drag.current = null)}
-      onPointerCancel={() => (drag.current = null)}
+      onPointerDown={(e) => drag.down(e, pannable, media.current?.getBoundingClientRect().bottom ?? Infinity)}
+      onPointerMove={(e) => drag.move(e, (id) => box.current?.setPointerCapture(id))}
+      onPointerUp={drag.up}
+      onPointerCancel={drag.up}
     >
       {type === 'image' ? (
-        <img className={cls} src={src} alt={path} style={style} draggable={false}
+        <img ref={media} className={cls} src={src} alt={path} style={style} draggable={false}
           onLoad={(e) => loaded(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} />
       ) : (
-        <video className={cls} src={src} style={style} controls
+        <video ref={media} className={cls} src={src} style={style} controls
           onLoadedMetadata={(e) => loaded(e.currentTarget.videoWidth, e.currentTarget.videoHeight)} />
       )}
     </div>
   )
 }
 
-function TextZoomControls() {
-  const size = clampFont(useSettings().preview.fontSize)
+export interface ZoomButton {
+  label: string
+  title: string
+  onClick: () => void
+  disabled?: boolean
+  on?: boolean
+  value?: boolean
+}
+
+/** The text size controls: smaller, the size (click for the default), larger. */
+export function textZoomButtons(fontSize: number): ZoomButton[] {
+  const size = clampFont(fontSize)
+  return [
+    { label: '-', title: 'Smaller text (Cmd--)', disabled: size <= FONT_MIN, onClick: () => stepFontSize(-1) },
+    { label: `${size} px`, title: 'Text size: click for the default (Cmd-0)', value: true, onClick: resetFontSize },
+    { label: '+', title: 'Larger text (Cmd-+)', disabled: size >= FONT_MAX, onClick: () => stepFontSize(1) },
+  ]
+}
+
+/** The media zoom controls: out, the percentage (click for 100%), in, Fit, and 100% when the file has a pixel size. */
+export function mediaZoomButtons(path: string, type: MediaType, z: MediaZoom): ZoomButton[] {
+  const scale = shownScale(z)
+  const shown = scale === null ? (z.view.zoom === 'fit' ? 'Fit' : percent(z.view.zoom)) : percent(scale)
+  const buttons: ZoomButton[] = [
+    { label: '-', title: 'Zoom out (Cmd--)', disabled: scale === null || scale <= ZOOM_MIN, onClick: () => stepMediaZoom(path, type, -1) },
+    { label: shown, title: 'Zoom: click for 100% (Cmd-0)', value: true, onClick: () => setMediaZoom(path, type, 1) },
+    { label: '+', title: 'Zoom in (Cmd-+)', disabled: scale === null || scale >= ZOOM_MAX, onClick: () => stepMediaZoom(path, type, 1) },
+    { label: 'Fit', title: 'Fit the whole file in the pane', on: z.view.zoom === 'fit', onClick: () => setMediaZoom(path, type, 'fit') },
+  ]
+  if (!z.geom || hasPixels(z.geom))
+    buttons.push({ label: '100%', title: '100%: one image pixel per point', on: z.view.zoom === 1, onClick: () => setMediaZoom(path, type, 1) })
+  return buttons
+}
+
+function Buttons({ buttons }: { buttons: ZoomButton[] }) {
   return (
     <span className="zoom-controls">
-      <button title="Smaller text (Cmd--)" disabled={size <= FONT_MIN} onClick={() => stepFontSize(-1)}>-</button>
-      <button className="zoom-value" title="Text size: click for the default (Cmd-0)" onClick={resetFontSize}>{size} px</button>
-      <button title="Larger text (Cmd-+)" disabled={size >= FONT_MAX} onClick={() => stepFontSize(1)}>+</button>
+      {buttons.map((b) => (
+        <button key={b.label + b.title} className={b.value ? 'zoom-value' : b.on ? 'on' : undefined} title={b.title}
+          disabled={b.disabled} onClick={b.onClick}>
+          {b.label}
+        </button>
+      ))}
     </span>
   )
 }
 
+function TextZoomControls() {
+  return <Buttons buttons={textZoomButtons(useSettings().preview.fontSize)} />
+}
+
 function MediaZoomControls({ path, type }: { path: string; type: MediaType }) {
-  const z = useMediaZoom(path, type)
-  const scale = shownScale(z)
-  const shown = scale === null ? (z.view.zoom === 'fit' ? 'Fit' : percent(z.view.zoom)) : percent(scale)
-  const fit = z.view.zoom === 'fit'
-  return (
-    <span className="zoom-controls">
-      <button title="Zoom out (Cmd--)" disabled={scale === null || scale <= ZOOM_MIN} onClick={() => stepMediaZoom(path, type, -1)}>-</button>
-      <button className="zoom-value" title="Zoom: click for 100% (Cmd-0)" onClick={() => setMediaZoom(path, type, 1)}>{shown}</button>
-      <button title="Zoom in (Cmd-+)" disabled={scale === null || scale >= ZOOM_MAX} onClick={() => stepMediaZoom(path, type, 1)}>+</button>
-      <button className={fit ? 'on' : ''} title="Fit the whole file in the pane" onClick={() => setMediaZoom(path, type, 'fit')}>Fit</button>
-      <button className={z.view.zoom === 1 ? 'on' : ''} title="Actual pixels" onClick={() => setMediaZoom(path, type, 1)}>100%</button>
-    </span>
-  )
+  return <Buttons buttons={mediaZoomButtons(path, type, useMediaZoom(path, type))} />
 }
 
 /** The preview header's zoom controls: text size for text, a percentage with Fit and 100% for images and video. */

@@ -1,12 +1,12 @@
 import type { IDockviewPanelProps } from 'dockview-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AiMark } from '../AiPresence'
 import { baseName } from '../lib/pins'
 import { useApp } from '../lib/store'
 import { isUnder } from '../lib/tabs'
 import { kindOf } from '../lib/fileKind'
 import { zoomTargetOf } from '../lib/zoom'
-import { TextZoom } from './PreviewZoom'
+import { TextZoom, useKeepReadingPosition } from './PreviewZoom'
 import { Body } from './ViewerPane'
 
 /** A file the AI split beside the preview, read-only. The owner closes it with the pane's x. Its text takes the
@@ -15,6 +15,8 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
   const app = useApp()
   const path = typeof params.path === 'string' ? params.path : null
   const [rev, setRev] = useState(0)
+  const body = useRef<HTMLDivElement>(null)
+  useKeepReadingPosition(body)
 
   useEffect(() => {
     if (path && app.changed.includes(path)) setRev((r) => r + 1)
@@ -38,7 +40,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
         </div>
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
       </div>
-      <div className="viewer-body" data-sel-path={path}>
+      <div className="viewer-body" ref={body} data-sel-path={path}>
         {zoomTargetOf(kindOf(path)) === 'text' ? (
           <TextZoom>
             <Body key={path} path={path} rev={rev} />

@@ -93,7 +93,8 @@ export type WheelAction =
 
 /**
  * What one wheel event does. Text: Cmd or Ctrl changes the font size, a plain wheel scrolls (null).
- * Images and video: a plain wheel or a pinch (Ctrl) zooms, Shift pans.
+ * Images and video: a plain wheel zooms, Cmd or Ctrl (a pinch sends Ctrl) zooms at the pinch rate, Shift alone pans;
+ * Shift with Cmd or Ctrl zooms.
  */
 export function wheelAction(target: ZoomTarget, e: WheelLike, page: number): WheelAction | null {
   const { x, y } = wheelPixels(e, page)
@@ -203,9 +204,12 @@ export function centred(zoom: SavedZoom, g: Geom): MediaView {
   return placed({ zoom: l.scale, x: (size(g.bw) - l.width) / 2, y: (size(g.bh) - l.height) / 2 }, g)
 }
 
-/** Moves the content against the scroll direction, as scrolling a page does. */
+/**
+ * Moves the content against the scroll direction, as scrolling a page does. Fit pans only when the file
+ * overflows the box (one too large to fit at the smallest zoom); it then keeps that scale as a number.
+ */
 export function panBy(v: MediaView, g: Geom, dx: number, dy: number): MediaView {
-  if (v.zoom === 'fit') return v
+  if (v.zoom === 'fit' && !canPan(v, g)) return v
   const l = layout(v, g)
   return placed({ zoom: l.scale, x: l.left - (Number.isFinite(dx) ? dx : 0), y: l.top - (Number.isFinite(dy) ? dy : 0) }, g)
 }
@@ -217,3 +221,30 @@ export function canPan(v: MediaView, g: Geom): boolean {
 }
 
 export const percent = (scale: number) => `${Math.round(scale * 100)}%`
+
+/** True when the file reported a pixel size (an SVG without width and height has none, so 100% means nothing). */
+export const hasPixels = (g: Geom) => size(g.nw) > 0 && size(g.nh) > 0
+
+/** Pointer movement, in pixels, before a press becomes a drag; a shorter press stays a click. */
+export const DRAG_SLOP = 3
+/** Height of the video controls strip at the bottom of the element; a press there is left to the controls. */
+export const VIDEO_CONTROLS_PX = 48
+
+/** Whether a press at `clientY` may start a pan: anywhere on an image, above the controls strip on a video. */
+export function dragStartsPan(type: 'image' | 'video', clientY: number, mediaBottom: number): boolean {
+  return type === 'image' || clientY < mediaBottom - VIDEO_CONTROLS_PX
+}
+
+/** The pan a drag from `from` to `to` makes: the content follows the pointer. */
+export function dragPan(from: { x: number; y: number }, to: { x: number; y: number }): { dx: number; dy: number } {
+  return { dx: from.x - to.x, dy: from.y - to.y }
+}
+
+/**
+ * The scroll position that keeps the same text at the top after the text size changed: the old position scaled
+ * by how much the content grew. Without a usable old height the position stays.
+ */
+export function keptScrollTop(before: { top: number; height: number }, height: number): number {
+  const ok = (v: number) => Number.isFinite(v) && v > 0
+  return ok(before.height) && ok(height) && Number.isFinite(before.top) ? Math.max(0, (before.top * height) / before.height) : before.top
+}

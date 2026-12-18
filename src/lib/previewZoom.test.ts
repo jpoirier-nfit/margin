@@ -1,29 +1,45 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { FIT_MARGIN, FONT_MAX, FONT_MIN, ZOOM_STEP, type Geom } from './zoom'
+import { FONT_MAX, FONT_MIN, type Geom } from './zoom'
 
 const KEY = 'margin.settings.v1'
 let data: Record<string, string>
+let writes = 0
 vi.stubGlobal('localStorage', {
   getItem: (k: string) => data[k] ?? null,
   setItem: (k: string, v: string) => {
+    writes++
     data[k] = v
   },
 })
 
 type Store = typeof import('./previewZoom')
 let z: Store
-const saved = () => JSON.parse(data[KEY]).preview
-
-/** A 400x300 image in a box where Fit is 50%. */
-const G: Geom = { nw: 400, nh: 300, bw: 200 + 2 * FIT_MARGIN, bh: 150 + 2 * FIT_MARGIN }
-
-async function launch(stored?: unknown) {
-  data = stored === undefined ? {} : { [KEY]: typeof stored === 'string' ? stored : JSON.stringify(stored) }
+/** What is on disk once the pending save has run. */
+const saved = () => {
+  vi.runAllTimers()
+  return JSON.parse(data[KEY]).preview
+}
+/** Quits (the pending save runs) and starts again from what is on disk. */
+async function restart() {
+  vi.runAllTimers()
   vi.resetModules()
   z = await import('./previewZoom')
 }
 
-beforeEach(() => launch())
+/** A 400x300 image in a 232x182 box: with 16 px of margin on each side, Fit is 50%. */
+const G: Geom = { nw: 400, nh: 300, bw: 232, bh: 182 }
+
+async function launch(stored?: unknown) {
+  data = stored === undefined ? {} : { [KEY]: typeof stored === 'string' ? stored : JSON.stringify(stored) }
+  writes = 0
+  vi.resetModules()
+  z = await import('./previewZoom')
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  return launch()
+})
 
 describe('text font size', () => {
   it('is one size for every text preview, stepped, clamped and saved', async () => {
@@ -45,13 +61,65 @@ describe('text font size', () => {
 
   it('survives a restart, and garbage on disk starts at the default', async () => {
     z.setFontSize(19)
-    vi.resetModules()
-    z = await import('./previewZoom')
+    await restart()
     expect(z.getFontSize()).toBe(19)
     await launch('{"preview": {"fontSize": "huge"}}')
     expect(z.getFontSize()).toBe(12)
     await launch('not json')
     expect(z.getFontSize()).toBe(12)
+  })
+})
+
+describe('saving', () => {
+  it('writes nothing when a change changes nothing', () => {
+    z.setFontSize(12)
+    z.resetFontSize()
+    z.setGeom('/a.png', 'image', G)
+    z.setMediaZoom('/a.png', 'image', 'fit')
+    vi.runAllTimers()
+    expect(writes).toBe(0)
+  })
+
+  it('the settings store itself does not save a preview patch that changes nothing', async () => {
+    const store = await import('./settingsStore')
+    store.setPreview({ fontSize: 12, mediaZoom: { image: 'fit', video: 'fit' } })
+    vi.runAllTimers()
+    expect(writes).toBe(0)
+    store.setPreview({ fontSize: 13 })
+    vi.runAllTimers()
+    expect(writes).toBe(1)
+  })
+
+  it('writes once for a stream of changes, 250 ms after the last', () => {
+    for (let i = 0; i < 10; i++) {
+      z.stepFontSize(1)
+      vi.advanceTimersByTime(100)
+    }
+    expect(z.getFontSize()).toBe(22)
+    expect(writes).toBe(0)
+    vi.advanceTimersByTime(149)
+    expect(writes).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(writes).toBe(1)
+    expect(saved().fontSize).toBe(22)
+  })
+
+  it('tells listeners before the size changes, while the old size still shows, and not for no change', () => {
+    const seen: [number, number, number][] = []
+    const off = z.onBeforeFontChange((from, to) => seen.push([from, to, z.getFontSize()]))
+    z.setFontSize(16)
+    z.setFontSize(16)
+    z.setFontSize(99)
+    off()
+    z.setFontSize(10)
+    expect(seen).toEqual([[12, 16, 12], [16, 40, 16]])
+  })
+})
+
+describe('which zooms are kept', () => {
+  it('every open tab and the shown file, also one with no tab', () => {
+    expect(z.mediaZoomKeep(['/r/a.png'], '/outside/b.png')).toEqual(['/r/a.png', '/outside/b.png'])
+    expect(z.mediaZoomKeep(['/r/a.png'], null)).toEqual(['/r/a.png'])
   })
 })
 
@@ -76,10 +144,10 @@ describe('media zoom', () => {
   it('steps from the shown scale, both ways', () => {
     z.setGeom('/a.png', 'image', G)
     z.stepMediaZoom('/a.png', 'image', 1)
-    expect(z.shownScale(z.mediaZoom('/a.png', 'image'))).toBeCloseTo(0.5 * ZOOM_STEP)
+    expect(z.shownScale(z.mediaZoom('/a.png', 'image'))).toBeCloseTo(0.625)
     z.stepMediaZoom('/a.png', 'image', -1)
     z.stepMediaZoom('/a.png', 'image', -1)
-    expect(z.shownScale(z.mediaZoom('/a.png', 'image'))).toBeCloseTo(0.5 / ZOOM_STEP)
+    expect(z.shownScale(z.mediaZoom('/a.png', 'image'))).toBeCloseTo(0.4)
   })
 
   it('ignores a garbage factor', () => {
@@ -104,8 +172,7 @@ describe('media zoom', () => {
     z.setMediaZoom('/a.png', 'image', 2)
     expect(z.mediaZoom('/c.png', 'image').view.zoom).toBe(2)
     expect(z.mediaZoom('/c.mp4', 'video').view.zoom).toBe('fit')
-    vi.resetModules()
-    z = await import('./previewZoom')
+    await restart()
     expect(z.mediaZoom('/d.png', 'image').view.zoom).toBe(2)
     expect(z.mediaZoom('/d.mp4', 'video').view.zoom).toBe('fit')
   })

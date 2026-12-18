@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { FIT_MARGIN, FONT_MAX, FONT_MIN, ZOOM_STEP, type Geom } from '../lib/zoom'
+import { FONT_MAX, FONT_MIN, ZOOM_MAX, ZOOM_MIN, type Geom } from '../lib/zoom'
 
 vi.mock('../lib/api', () => ({ api: { assetUrl: (p: string) => `asset://${p}` } }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: () => undefined }))
@@ -23,7 +23,8 @@ let ui: typeof import('./PreviewZoom')
 let z: typeof import('../lib/previewZoom')
 let viewer: typeof import('./ViewerPane')
 
-const G: Geom = { nw: 400, nh: 300, bw: 200 + 2 * FIT_MARGIN, bh: 150 + 2 * FIT_MARGIN }
+/** Fit is 50%: 16 px of margin per side leaves 200x150 of room for a 400x300 file. */
+const G: Geom = { nw: 400, nh: 300, bw: 232, bh: 182 }
 const IMG = '/r/photo.png'
 const VID = '/r/clip.mp4'
 
@@ -83,12 +84,14 @@ describe('the preview body', () => {
     expect(html).not.toContain('transform')
   })
 
-  it('a video keeps its controls and is never dragged', () => {
+  it('a video keeps its controls, and pans once zoomed past the pane', () => {
     z.setGeom(VID, 'video', G)
+    z.setMediaZoom(VID, 'video', 0.25)
+    expect(renderToStaticMarkup(<ui.ZoomMedia path={VID} src="s" type="video" />)).toContain('class="media zoomable"')
     z.setMediaZoom(VID, 'video', 2)
     const html = renderToStaticMarkup(<ui.ZoomMedia path={VID} src="s" type="video" />)
     expect(html).toContain('controls')
-    expect(html).toContain('class="media zoomable"')
+    expect(html).toContain('class="media zoomable pannable"')
   })
 })
 
@@ -159,10 +162,10 @@ describe('Cmd-+, Cmd-- and Cmd-0', () => {
   it('step and reset media zoom, without touching the text size', () => {
     z.setGeom(IMG, 'image', G)
     ui.previewZoomKey(key({ key: '=' }), IMG, 'image')
-    expect(scale(IMG, 'image')).toBeCloseTo(0.5 * ZOOM_STEP)
+    expect(scale(IMG, 'image')).toBeCloseTo(0.625)
     ui.previewZoomKey(key({ key: '-' }), IMG, 'image')
     ui.previewZoomKey(key({ key: '-' }), IMG, 'image')
-    expect(scale(IMG, 'image')).toBeCloseTo(0.5 / ZOOM_STEP)
+    expect(scale(IMG, 'image')).toBeCloseTo(0.4)
     ui.previewZoomKey(key({ key: '0' }), IMG, 'image')
     expect(scale(IMG, 'image')).toBe(1)
     expect(font()).toBe(12)
@@ -203,10 +206,14 @@ describe('wheel and pinch', () => {
 
   it('a pinch scales text from its size at the start of the gesture, and drops the wheel events it sends', () => {
     const input = ui.textZoomInput({ clientHeight: 500 })
-    input.onGesture(gesture('gesturestart'))
+    const start = gesture('gesturestart')
+    input.onGesture(start)
+    expect(start.prevented).toBe(true)
     input.onWheel(wheel({ deltaY: -200, ctrlKey: true }))
     expect(font()).toBe(12)
-    input.onGesture(gesture('gesturechange', 1.5))
+    const change = gesture('gesturechange', 1.5)
+    input.onGesture(change)
+    expect(change.prevented).toBe(true)
     expect(font()).toBe(18)
     input.onGesture(gesture('gesturechange', 100))
     expect(font()).toBe(FONT_MAX)
@@ -244,5 +251,184 @@ describe('wheel and pinch', () => {
     input.onWheel(wheel({ deltaY: -50, ctrlKey: true }))
     expect(scale(VID, 'video')).toBeGreaterThan(3)
     expect(font()).toBe(12)
+  })
+})
+
+describe('header buttons do what they say', () => {
+  const by = (bs: { label: string }[], label: string) => bs.find((b) => b.label === label) as ReturnType<typeof ui.textZoomButtons>[number]
+
+  it('Fit picks Fit, and the percentage and 100% pick 100%', () => {
+    z.setGeom(IMG, 'image', G)
+    z.setMediaZoom(IMG, 'image', 3)
+    by(ui.mediaZoomButtons(IMG, 'image', z.mediaZoom(IMG, 'image')), 'Fit').onClick()
+    expect(z.mediaZoom(IMG, 'image').view.zoom).toBe('fit')
+    by(ui.mediaZoomButtons(IMG, 'image', z.mediaZoom(IMG, 'image')), '50%').onClick()
+    expect(z.mediaZoom(IMG, 'image').view.zoom).toBe(1)
+    z.setMediaZoom(IMG, 'image', 'fit')
+    by(ui.mediaZoomButtons(IMG, 'image', z.mediaZoom(IMG, 'image')), '100%').onClick()
+    expect(z.mediaZoom(IMG, 'image').view.zoom).toBe(1)
+  })
+
+  it('- and + step the zoom and stop at the limits', () => {
+    z.setGeom(IMG, 'image', G)
+    const bs = () => ui.mediaZoomButtons(IMG, 'image', z.mediaZoom(IMG, 'image'))
+    by(bs(), '+').onClick()
+    expect(scale(IMG, 'image')).toBeCloseTo(0.625)
+    by(bs(), '-').onClick()
+    expect(scale(IMG, 'image')).toBeCloseTo(0.5)
+    z.setMediaZoom(IMG, 'image', ZOOM_MIN)
+    expect(by(bs(), '-').disabled).toBe(true)
+    expect(by(bs(), '+').disabled).toBe(false)
+    z.setMediaZoom(IMG, 'image', ZOOM_MAX)
+    expect(by(bs(), '+').disabled).toBe(true)
+    expect(by(bs(), '-').disabled).toBe(false)
+  })
+
+  it('no 100% for a file without a pixel size, and its tooltip says what 100% is', () => {
+    z.setGeom(IMG, 'image', G)
+    expect(by(ui.mediaZoomButtons(IMG, 'image', z.mediaZoom(IMG, 'image')), '100%').title).toBe('100%: one image pixel per point')
+    z.setGeom('/r/logo.svg', 'image', { nw: 0, nh: 0, bw: 232, bh: 182 })
+    expect(ui.mediaZoomButtons('/r/logo.svg', 'image', z.mediaZoom('/r/logo.svg', 'image')).map((b) => b.label)).toEqual(['-', '100%', '+', 'Fit'])
+  })
+
+  it('text: - and + step one pixel, the size resets to 12', () => {
+    by(ui.textZoomButtons(font()), '+').onClick()
+    expect(font()).toBe(13)
+    by(ui.textZoomButtons(font()), '13 px').onClick()
+    expect(font()).toBe(12)
+    by(ui.textZoomButtons(font()), '-').onClick()
+    expect(font()).toBe(11)
+  })
+})
+
+describe('dragging', () => {
+  const ptr = (p: Partial<PointerEvent>) => ({ button: 0, buttons: 1, clientX: 100, clientY: 100, pointerId: 7, ...p })
+
+  function zoomed() {
+    z.setGeom(IMG, 'image', G)
+    z.setMediaZoom(IMG, 'image', 2)
+    return z.mediaZoom(IMG, 'image').view
+  }
+
+  it('a primary-button drag past the slop pans with the pointer and captures it once', () => {
+    const v = zoomed()
+    const d = ui.mediaDrag(IMG, 'image')
+    const captured: number[] = []
+    d.down(ptr({}), true, 500)
+    d.move(ptr({ clientX: 101 }), (id) => captured.push(id))
+    expect(z.mediaZoom(IMG, 'image').view).toEqual(v)
+    d.move(ptr({ clientX: 110, clientY: 95 }), (id) => captured.push(id))
+    d.move(ptr({ clientX: 120, clientY: 95 }), (id) => captured.push(id))
+    expect(captured).toEqual([7])
+    expect(z.mediaZoom(IMG, 'image').view).toMatchObject({ x: v.x + 20, y: v.y - 5 })
+  })
+
+  it('ignores other buttons, a pane that cannot pan, and moves after the button is up', () => {
+    const v = zoomed()
+    const d = ui.mediaDrag(IMG, 'image')
+    d.down(ptr({ button: 2 }), true, 500)
+    d.move(ptr({ clientX: 150 }), () => {})
+    d.down(ptr({}), false, 500)
+    d.move(ptr({ clientX: 150 }), () => {})
+    d.down(ptr({}), true, 500)
+    d.up()
+    d.move(ptr({ clientX: 150 }), () => {})
+    d.down(ptr({}), true, 500)
+    d.move(ptr({ clientX: 150, buttons: 0 }), () => {})
+    d.move(ptr({ clientX: 160 }), () => {})
+    expect(z.mediaZoom(IMG, 'image').view).toEqual(v)
+  })
+
+  it('a video pans from above its controls strip, never from it', () => {
+    z.setGeom(VID, 'video', G)
+    z.setMediaZoom(VID, 'video', 2)
+    const v = z.mediaZoom(VID, 'video').view
+    const d = ui.mediaDrag(VID, 'video')
+    d.down(ptr({ clientY: 470 }), true, 500)
+    d.move(ptr({ clientY: 400 }), () => {})
+    expect(z.mediaZoom(VID, 'video').view).toEqual(v)
+    d.down(ptr({ clientY: 100 }), true, 500)
+    d.move(ptr({ clientY: 90 }), () => {})
+    expect(z.mediaZoom(VID, 'video').view.y).toBe(v.y - 10)
+  })
+})
+
+describe('listeners', () => {
+  function fakeTarget() {
+    const added: { type: string; options: unknown; fn: (e: unknown) => void }[] = []
+    const removed: string[] = []
+    return {
+      added,
+      removed,
+      clientHeight: G.bh,
+      getBoundingClientRect: box.getBoundingClientRect,
+      addEventListener: (type: string, fn: (e: unknown) => void, options?: unknown) => void added.push({ type, fn, options }),
+      removeEventListener: (type: string) => void removed.push(type),
+    }
+  }
+
+  it('the wheel listener is not passive and the gesture listeners are added and removed', () => {
+    const t = fakeTarget()
+    const off = ui.attachTextZoom(t)
+    expect(t.added.map((a) => [a.type, a.options])).toEqual([
+      ['wheel', { passive: false }], ['gesturestart', undefined], ['gesturechange', undefined], ['gestureend', undefined],
+    ])
+    off()
+    expect(t.removed).toEqual(['wheel', 'gesturestart', 'gesturechange', 'gestureend'])
+  })
+
+  it('a media target zooms from the wheel and pinches through its listeners', () => {
+    z.setGeom(IMG, 'image', G)
+    z.setMediaZoom(IMG, 'image', 1)
+    const t = fakeTarget()
+    ui.attachMediaZoom(t, IMG, 'image')
+    const on = (type: string) => t.added.find((a) => a.type === type)!.fn
+    on('wheel')(wheel({ deltaY: -50 }))
+    expect(scale(IMG, 'image')).toBeGreaterThan(1)
+    const s1 = scale(IMG, 'image')!
+    on('gesturestart')(gesture('gesturestart'))
+    on('gesturechange')(gesture('gesturechange', 2))
+    expect(scale(IMG, 'image')).toBeCloseTo(s1 * 2)
+  })
+
+  it('a text target changes the size from Cmd-wheel through its listener', () => {
+    const t = fakeTarget()
+    ui.attachTextZoom(t)
+    t.added.find((a) => a.type === 'wheel')!.fn(wheel({ deltaY: -100, metaKey: true }))
+    expect(font()).toBe(13)
+  })
+})
+
+describe('reading position', () => {
+  /** A text body: 8 px padding, 500 lines at line height 1.5; its height follows the font size. */
+  function body() {
+    return {
+      scrollTop: 0,
+      get scrollHeight() {
+        return 16 + 500 * 1.5 * font()
+      },
+    }
+  }
+  const topLine = (b: { scrollTop: number }) => (b.scrollTop - 8) / (1.5 * font())
+
+  it('the line at the top stays at the top when the size doubles or halves', () => {
+    const b = body()
+    b.scrollTop = 8 + 200 * 1.5 * font()
+    for (const size of [24, 9, 40]) {
+      const before = { top: b.scrollTop, height: b.scrollHeight }
+      z.setFontSize(size)
+      ui.restoreReadingPosition(b, before)
+      expect(Math.abs(topLine(b) - 200)).toBeLessThan(1)
+    }
+  })
+
+  it('other tabs’ saved positions scale with the size, the shown one is left alone', async () => {
+    const { scaleScrolls } = await import('../ViewerTabs')
+    const saved = new Map([['/r/a.ts', 300], ['/r/b.ts', 50]])
+    scaleScrolls(saved, 2, '/r/b.ts')
+    expect([...saved]).toEqual([['/r/a.ts', 600], ['/r/b.ts', 50]])
+    scaleScrolls(saved, NaN, null)
+    scaleScrolls(saved, 0, null)
+    expect(saved.get('/r/a.ts')).toBe(600)
   })
 })
