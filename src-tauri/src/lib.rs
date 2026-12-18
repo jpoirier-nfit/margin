@@ -9,10 +9,12 @@ mod notes_ops;
 mod pane_control;
 #[cfg(test)]
 mod perf_tree;
+mod preview;
 mod recent_cache;
 mod release_sys;
 mod release_update;
 mod search_ops;
+mod web_pane;
 
 use file_ops::{Conflict, OpRecord};
 use fs_ops::{Entry, Recent, TextFile};
@@ -25,7 +27,7 @@ use std::{
     sync::{Mutex, atomic::{AtomicU64, Ordering}, mpsc},
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Ticket of the newest content search; older ones stop walking when it moves.
 static CONTENT_SEARCH: AtomicU64 = AtomicU64::new(0);
@@ -100,6 +102,24 @@ async fn read_text(path: String, max_bytes: u64) -> Result<TextFile, String> {
 #[tauri::command]
 async fn read_hex(path: String, max_bytes: u64) -> Result<String, String> {
     fs_ops::read_hex(&path, max_bytes)
+}
+
+/// Lets the asset protocol serve `path` to the preview's image, video or audio element and returns the canonical
+/// path the element must name (see `preview.rs`).
+#[tauri::command]
+async fn allow_media<R: tauri::Runtime>(app: AppHandle<R>, path: String) -> Result<String, String> {
+    preview::allow_media(&path, &state_dir(), &app.asset_protocol_scope())
+}
+
+/// Lets the preview's PDF frame show `path` and returns the canonical path the frame names (see `preview.rs`).
+#[tauri::command]
+async fn allow_pdf(path: String) -> Result<String, String> {
+    preview::allow_pdf(&path, &state_dir())
+}
+
+/// Keeps the state folder (`bridge.json`) out of the asset scope for the whole session.
+fn keep_state_out_of_assets<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    preview::keep_state_out(&app.asset_protocol_scope(), &state_dir())
 }
 
 #[tauri::command]
@@ -497,18 +517,66 @@ fn start_update_check(script: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Where the window may navigate: the app itself, the asset protocol (the PDF frame) and blank
-/// frames. Anything else, such as a link clicked in rendered Markdown, is refused.
-fn is_app_url(url: &tauri::Url, dev: bool) -> bool {
-    let host = url.host_str();
+/// Where the window or a frame in it may navigate: the app itself, the preview's PDF frame (`margin-pdf:`), blank frames and an address a web pane may show (`web_pane::check_url`). Anything else, such as a link
+/// clicked in rendered Markdown, a web pane's redirect to another host or a web page sending a frame to a local file,
+/// is refused. wry runs this for every frame and does not say which one is navigating, so the rule cannot tell the
+/// main frame from a web pane's frame; `on_page_load` keeps the main frame on the app.
+fn may_navigate(url: &tauri::Url, dev: bool) -> bool {
+    is_app_url(url, dev) || web_pane::check_url(url.as_str()).is_ok()
+}
+
+/// The guard: whether the navigation may go ahead, calling `refused` with the notice text when it may not.
+fn guard_navigation(url: &tauri::Url, dev: bool, refused: impl FnOnce(String)) -> bool {
+    let ok = may_navigate(url, dev);
+    if !ok {
+        refused(blocked_notice(url));
+    }
+    ok
+}
+
+/// The longest address a `web-pane-blocked` event carries.
+const BLOCKED_URL_CHARS: usize = 300;
+
+/// Runs a refused navigation past the UI, which shows it in the web pane in front.
+fn blocked_notice(url: &tauri::Url) -> String {
+    url.as_str().chars().take(BLOCKED_URL_CHARS).collect()
+}
+
+/// Whether a server is listening at an address a web pane may show; refused for any other address.
+#[tauri::command]
+async fn web_pane_probe(url: String) -> Result<bool, String> {
+    blocking(move || web_pane::probe(&url)).await
+}
+
+/// The app's own page: `tauri://localhost`, or the dev server in dev mode. The main frame shows nothing else.
+fn is_app_document(url: &tauri::Url, dev: bool) -> bool {
     match url.scheme() {
-        "tauri" | "asset" | "ipc" => host == Some("localhost"),
-        "about" => true,
-        "http" | "https" => {
-            matches!(host, Some("tauri.localhost" | "asset.localhost" | "ipc.localhost"))
-                || (dev && host == Some("localhost") && url.port() == Some(1420))
-        }
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" => dev && url.host_str() == Some("localhost") && url.port() == Some(1420),
         _ => false,
+    }
+}
+
+/// Where the main frame goes back to when it ends up anywhere else.
+fn app_home(dev: bool) -> tauri::Url {
+    tauri::Url::parse(if dev { "http://localhost:1420/" } else { "tauri://localhost/" }).expect("a fixed URL")
+}
+
+/// The app's page, the preview's PDF frame or a blank frame. Tauri on macOS serves the app from `tauri://localhost`;
+/// no `*.localhost` http host is the app here. `asset:` is never a frame: a document there could read every file the
+/// asset protocol serves. The PDF scheme answers only PDFs the UI has shown (`preview::pdf_response`).
+fn is_app_url(url: &tauri::Url, dev: bool) -> bool {
+    match url.scheme() {
+        preview::PDF_SCHEME => url.host_str() == Some("localhost"),
+        "about" => true,
+        _ => is_app_document(url, dev),
+    }
+}
+
+/// Sends the main frame back to the app when a page load there shows anything else.
+fn keep_main_frame_on_app(url: &tauri::Url, dev: bool, navigate: impl FnOnce(tauri::Url)) {
+    if !is_app_document(url, dev) {
+        navigate(app_home(dev));
     }
 }
 
@@ -588,11 +656,28 @@ pub fn run() {
         )
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("navigation-guard")
-                .on_navigation(|_, url| is_app_url(url, tauri::is_dev()))
+                .on_navigation(|webview, url| {
+                    guard_navigation(url, tauri::is_dev(), |notice| {
+                        let _ = webview.emit("web-pane-blocked", notice);
+                    })
+                })
+                // Page loads are reported for the main frame only: anything but the app's page there goes back to it.
+                .on_page_load(|webview, payload| {
+                    keep_main_frame_on_app(payload.url(), tauri::is_dev(), |home| {
+                        let _ = webview.navigate(home);
+                    })
+                })
                 .build(),
         )
+        .register_asynchronous_uri_scheme_protocol(preview::PDF_SCHEME, |_ctx, request, responder| {
+            let path = request.uri().path().to_string();
+            tauri::async_runtime::spawn_blocking(move || responder.respond(preview::pdf_response(&path)));
+        })
         .manage(WatchState::default())
         .setup(|app| {
+            if let Err(e) = keep_state_out_of_assets(app.handle()) {
+                eprintln!("asset scope: could not keep out the state folder: {e}");
+            }
             bridge::init(app.handle());
             Ok(())
         })
@@ -606,6 +691,8 @@ pub fn run() {
             git_status,
             read_text,
             read_hex,
+            allow_media,
+            allow_pdf,
             watch_root,
             register_root,
             create_folder,
@@ -647,6 +734,7 @@ pub fn run() {
             pane_control::bridge_report_panes,
             search_names,
             search_contents,
+            web_pane_probe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -654,7 +742,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileOpsFlags, is_app_url, is_noise, mode_for, start_update_check};
+    use super::{FileOpsFlags, app_home, blocked_notice, guard_navigation, is_app_document, is_app_url, is_noise, keep_main_frame_on_app, keep_state_out_of_assets, may_navigate, state_dir, allow_media, mode_for, start_update_check};
 
     #[test]
     fn file_ops_flags_refuse_when_the_master_or_the_feature_switch_is_off() {
@@ -705,16 +793,142 @@ mod tests {
         let ok = |u: &str, dev: bool| is_app_url(&tauri::Url::parse(u).unwrap(), dev);
         assert!(ok("tauri://localhost/", false));
         assert!(ok("tauri://localhost/index.html", false));
-        assert!(ok("asset://localhost/%2FUsers%2Fme%2Fa.pdf", false));
-        assert!(ok("http://asset.localhost/%2Fa.pdf", false));
         assert!(ok("about:blank", false));
+        assert!(ok("about:srcdoc", false), "the PDF preview's wrapper");
         assert!(ok("http://localhost:1420/", true));
         assert!(!ok("http://localhost:1420/", false));
         assert!(!ok("http://localhost:3000/", true));
+        assert!(!ok("http://localhost/", true));
+        assert!(!ok("https://localhost:1420/", true));
         assert!(!ok("https://example.com/", false));
         assert!(!ok("https://localhost.example.com/", false));
         assert!(!ok("file:///etc/passwd", false));
         assert!(!ok("tauri://evil.example/", false));
+        // Tauri on macOS serves the app and files from custom schemes; the http *.localhost forms are other hosts.
+        for u in ["http://tauri.localhost/", "http://asset.localhost/%2Fa.pdf", "http://ipc.localhost/x", "https://tauri.localhost:8080/", "ipc://localhost/x"] {
+            assert!(!ok(u, false), "{u}");
+            assert!(!ok(u, true), "{u}");
+        }
+    }
+
+    #[test]
+    fn no_frame_goes_to_the_asset_protocol_and_the_pdf_frame_only_to_its_own_host() {
+        let t = tempfile::tempdir().unwrap();
+        let pdf = t.path().join("real.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7\n").unwrap();
+        let enc = percent_encoding::utf8_percent_encode(pdf.to_str().unwrap(), percent_encoding::NON_ALPHANUMERIC).to_string();
+        let ok = |u: &str, dev: bool| may_navigate(&tauri::Url::parse(u).unwrap(), dev);
+        for dev in [false, true] {
+            assert!(!ok(&format!("asset://localhost/{enc}"), dev));
+            assert!(!ok("asset://localhost/%2Ftmp%2Fevil.html", dev));
+            assert!(ok(&format!("margin-pdf://localhost/{enc}"), dev));
+            assert!(ok("margin-pdf://localhost/%2Ftmp%2Fevil.html", dev), "the handler, not the guard, checks the file");
+            for u in ["margin-pdf://localhostevil/x", "margin-pdf://evil/x", "margin-pdf://local/x", "http://margin-pdf.localhost/x"] {
+                assert!(!ok(u, dev), "{u}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_allow_media_command_puts_the_canonical_file_in_the_app_scope_and_nothing_else() {
+        let app = tauri::test::mock_app();
+        let t = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(t.path()).unwrap();
+        std::fs::write(dir.join("real.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0").unwrap();
+        std::os::unix::fs::symlink("real.png", dir.join("rel.png")).unwrap();
+        std::fs::write(dir.join("notes.txt"), b"secret").unwrap();
+        let scope = tauri::Manager::asset_protocol_scope(app.handle());
+        assert!(!scope.is_allowed(dir.join("real.png")));
+        let named = tauri::async_runtime::block_on(allow_media(app.handle().clone(), dir.join("rel.png").to_string_lossy().into()));
+        assert_eq!(named.as_deref(), Ok(dir.join("real.png").to_str().unwrap()));
+        assert!(scope.is_allowed(dir.join("real.png")));
+        assert!(tauri::async_runtime::block_on(allow_media(app.handle().clone(), dir.join("notes.txt").to_string_lossy().into())).is_err());
+        assert!(!scope.is_allowed(dir.join("notes.txt")));
+    }
+
+    #[test]
+    fn setup_keeps_the_state_folder_out_of_the_asset_scope() {
+        let app = tauri::test::mock_app();
+        keep_state_out_of_assets(app.handle()).unwrap();
+        let scope = tauri::Manager::asset_protocol_scope(app.handle());
+        scope.allow_file(state_dir().join("bridge.json")).unwrap();
+        scope.allow_directory(state_dir(), true).unwrap();
+        assert!(!scope.is_allowed(state_dir().join("bridge.json")));
+        assert!(!scope.is_allowed(state_dir().join("update-status.json")));
+    }
+
+    #[test]
+    fn the_main_frame_goes_back_to_the_app_from_anywhere_else() {
+        let go = |u: &str, dev: bool| {
+            let mut to = None;
+            keep_main_frame_on_app(&tauri::Url::parse(u).unwrap(), dev, |h| to = Some(h.to_string()));
+            to
+        };
+        assert_eq!(go("tauri://localhost/", false), None);
+        assert_eq!(go("http://localhost:1420/", true), None);
+        assert_eq!(go("http://127.0.0.1:8080/", false).as_deref(), Some("tauri://localhost/"));
+        assert_eq!(go("tauri://localhostevil/", false).as_deref(), Some("tauri://localhost/"));
+        assert_eq!(go("http://localhost:1420/", false).as_deref(), Some("tauri://localhost/"));
+        assert_eq!(go("http://127.0.0.1:8080/", true).as_deref(), Some("http://localhost:1420/"));
+    }
+
+    #[test]
+    fn the_main_frame_shows_only_the_app_and_goes_back_to_it() {
+        let doc = |u: &str, dev: bool| is_app_document(&tauri::Url::parse(u).unwrap(), dev);
+        assert!(doc("tauri://localhost/", false));
+        assert!(doc("http://localhost:1420/", true));
+        for u in [
+            "http://127.0.0.1:8080/",
+            "http://localhost:1420/",
+            "about:blank",
+            "asset://localhost/%2Fa.pdf",
+            "margin-pdf://localhost/%2Fa.pdf",
+            "tauri://localhostevil/",
+            "tauri://localhost.evil/",
+            "tauri://evil/",
+        ] {
+            assert!(!doc(u, false), "{u}");
+        }
+        assert!(!doc("http://localhost:14200/", true));
+        assert!(!doc("http://127.0.0.1:1420/", true));
+        assert!(!doc("http://localhost:8080/", true));
+        assert_eq!(app_home(false).as_str(), "tauri://localhost/");
+        assert_eq!(app_home(true).as_str(), "http://localhost:1420/");
+    }
+
+    #[test]
+    fn the_guard_reports_a_refused_navigation_and_nothing_else() {
+        let mut seen = Vec::new();
+        assert!(!guard_navigation(&tauri::Url::parse("https://example.com/a").unwrap(), false, |n| seen.push(n)));
+        assert!(guard_navigation(&tauri::Url::parse("http://127.0.0.1:8080/").unwrap(), false, |n| seen.push(n)));
+        assert!(guard_navigation(&tauri::Url::parse("tauri://localhost/").unwrap(), false, |n| seen.push(n)));
+        assert_eq!(seen, vec!["https://example.com/a".to_string()]);
+    }
+
+    #[test]
+    fn frames_may_go_only_to_the_app_or_an_allowed_web_pane_address() {
+        let ok = |u: &str| may_navigate(&tauri::Url::parse(u).unwrap(), false);
+        assert!(ok("tauri://localhost/"));
+        assert!(ok("http://127.0.0.1:8080/"));
+        assert!(ok("http://localhost:3000/a?b#c"));
+        assert!(!ok("https://[::1]:8443/"));
+        // WebKit hands the guard a parsed URL, so another spelling of 127.0.0.1 arrives as 127.0.0.1.
+        assert!(ok("http://0x7f.1:8080/"));
+        assert!(!ok("http://127.0.0.2:8080/"));
+        assert!(!ok("http://127.0.0.1@example.com/"));
+        assert!(!ok("http://user@localhost:8080/"));
+        assert!(!ok("http://localhost.example.com/"));
+        assert!(!ok("https://example.com/"));
+        assert!(!ok("file:///etc/passwd"));
+        assert!(!ok("data:text/html,hi"));
+        assert!(!ok("blob:http://localhost:8080/x"));
+        assert!(!ok("ws://localhost:8080/"));
+    }
+
+    #[test]
+    fn a_blocked_notice_is_cut_to_its_cap() {
+        let long = format!("https://example.com/{}", "a".repeat(1000));
+        assert_eq!(blocked_notice(&tauri::Url::parse(&long).unwrap()).len(), super::BLOCKED_URL_CHARS);
     }
 
     #[test]

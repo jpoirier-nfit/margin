@@ -278,6 +278,8 @@ export function handler(cmd: string, payload?: unknown): unknown {
   switch (cmd) {
     case 'canonicalize_path':
       return args.path
+    case 'web_pane_probe':
+      return new URLSearchParams(location.search).get('scene') !== 'web-down'
     case 'home_dir':
       return ROOT.slice(0, ROOT.lastIndexOf('/'))
     case 'list_dir':

@@ -8,6 +8,7 @@ import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
+import { checkPdf, pdfWrapper, useMediaPath, type PdfCheck } from '../lib/previewAccess'
 import { GitTabs, useDiffShown } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
@@ -160,25 +161,27 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
   )
 }
 
-/** Frames the file only once its first bytes say it is a PDF (then `onMedia`); anything else shows as text. */
-function PdfBody({ path, src, rev, zoom, onText, onMedia }: { path: string; src: string; rev: number; zoom: boolean; onText?: OnText; onMedia?: () => void }) {
-  const [real, setReal] = useState<boolean | null>(null)
+/** Frames the file only once its first bytes say it is a PDF (then `onMedia`); anything else shows as text. The frame's
+ *  scheme checks the bytes again as it serves them. */
+function PdfBody({ path, rev, zoom, onText, onMedia }: { path: string; rev: number; zoom: boolean; onText?: OnText; onMedia?: () => void }) {
+  const [check, setCheck] = useState<PdfCheck | null>(null)
+  const framed = check?.kind === 'pdf'
   useEffect(() => {
-    if (real) onMedia?.()
-  }, [real, onMedia])
+    if (framed) onMedia?.()
+  }, [framed, onMedia])
   useEffect(() => {
     let live = true
-    setReal(null)
-    api
-      .readHex(path, 5)
-      .then((dump) => live && setReal(isPdfDump(dump)))
-      .catch(() => live && setReal(false))
+    setCheck(null)
+    checkPdf(path, rev, isPdfDump)
+      .then((c) => live && setCheck(c))
+      .catch(() => live && setCheck({ kind: 'text' }))
     return () => {
       live = false
     }
   }, [path, rev])
-  if (real === null) return <div className="empty">Loading…</div>
-  if (real) return <iframe className="pdf" src={src} title={path} />
+  if (check === null) return <div className="empty">Loading…</div>
+  if (check.kind === 'pdf') return <iframe className="pdf" srcDoc={pdfWrapper(check.src)} title={path} />
+  if (check.kind === 'refused') return <div className="empty">This PDF cannot be shown: {check.reason}</div>
   return (
     <>
       <div className="note">This file is named .pdf but is not a PDF, so it is shown as text.</div>
@@ -197,7 +200,10 @@ function PdfBody({ path, src, rev, zoom, onText, onMedia }: { path: string; src:
  *  load and `onMedia` a framed PDF, which loads no text. */
 export function Body({ path, rev, zoom = false, onText, onMedia }: { path: string; rev: number; zoom?: boolean; onText?: OnText; onMedia?: () => void }) {
   const kind = kindOf(path)
-  const src = `${api.assetUrl(path)}?v=${rev}`
+  const named = useMediaPath(path, kind === 'image' || kind === 'video' || kind === 'audio', rev)
+  if (named === null) return <div className="empty">Loading…</div>
+  if (named === false) return <div className="empty">This file cannot be shown.</div>
+  const src = `${api.assetUrl(named)}?v=${rev}`
   if (zoom && (kind === 'image' || kind === 'video')) return <ZoomMedia path={path} src={src} type={kind} />
   switch (kind) {
     case 'image':
@@ -219,7 +225,7 @@ export function Body({ path, rev, zoom = false, onText, onMedia }: { path: strin
         </div>
       )
     case 'pdf':
-      return <PdfBody path={path} src={src} rev={rev} zoom={zoom} onText={onText} onMedia={onMedia} />
+      return <PdfBody path={path} rev={rev} zoom={zoom} onText={onText} onMedia={onMedia} />
     default:
       return zoom ? (
         <TextZoom>

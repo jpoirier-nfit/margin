@@ -5,6 +5,7 @@ import { setAutoSync, setSyncMinutes, useGit } from './lib/gitStore'
 import { SYNC_INTERVALS } from './lib/persisted'
 import type { FileOpsSettings } from './lib/settings'
 import { setFileOps, useSettings } from './lib/settingsStore'
+import { WebPaneSettings } from './WebPaneSettings'
 
 const SWITCHES: [keyof FileOpsSettings, string, string][] = [
   ['move', 'Move', 'Drag and drop, cut and paste'],
@@ -100,6 +101,7 @@ export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
                 Hide system files...
               </button>
             </section>
+            <WebPaneSettings onOpen={() => setOpen(false)} />
             <AgentPromptSection />
           </div>
         </>

@@ -84,6 +84,12 @@ file operations on (*Settings*), you can also drag a folder from the tree onto t
 the folder box holds *Browse...*, recent roots and the filters (respect `.gitignore`, hide system files, show
 hidden files in the tree), which apply to every view.
 
+**Your local tools beside your files.**
+Bookmark a page served on your own machine (http or https on 127.0.0.1 or localhost) in *Settings* and
+open it in a web pane: a dashboard, a build status page, a docs preview. The page runs sandboxed: it cannot call
+Margin, read your files or reach the Claude bridge, and cannot leave those addresses. Lock a bookmark to keep its pane open.
+How to write one: [docs/WEB-PANES.md](docs/WEB-PANES.md).
+
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
 Preview always stay. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you

@@ -87,13 +87,25 @@ export function nextSplitPaneId(existing: readonly string[]): string {
   return `split:${Math.max(0, ...used) + 1}`
 }
 
+/** The component of a web pane: a bookmark's page (`web:<n>`, the bookmark's id in `params.bookmark`). */
+export const WEB_PANE = 'web'
+export const isWebPane = (id: string) => /^web:\d+$/.test(id)
+/** The most web panes Margin keeps open; a restored layout keeps the first ones (`capWebPanes`). */
+export const MAX_WEB_PANES = 6
+
+/** Id for a new web pane: one above the highest `web:<n>` in use. */
+export function nextWebPaneId(existing: readonly string[]): string {
+  const used = existing.map((id) => Number(/^web:(\d+)$/.exec(id)?.[1] ?? 0))
+  return `web:${Math.max(0, ...used) + 1}`
+}
+
 /** Panes that are always open: the first files pane and the preview. */
 export const LOCKED_PANES = ['tree', 'viewer'] as const
 export const isLockedPane = (id: string) => (LOCKED_PANES as readonly string[]).includes(id)
 
-/** Panes whose tab has a close button: the extra files panes and the split panes. The others are hidden from the View
- *  menu or not at all. */
-export const isCloseablePane = (id: string) => (isTreePane(id) && id !== TREE_PANE) || isSplitPane(id)
+/** Panes whose tab has a close button: the extra files panes, the split panes and the web panes. The others are hidden
+ *  from the View menu or not at all. */
+export const isCloseablePane = (id: string) => (isTreePane(id) && id !== TREE_PANE) || isSplitPane(id) || isWebPane(id)
 
 /** The locked panes that are not among `open`, in layout order. */
 export const missingLockedPanes = (open: readonly string[]): string[] => LOCKED_PANES.filter((id) => !open.includes(id))
@@ -117,6 +129,7 @@ const HOMES: Record<string, Home> = {
   git: { anchors: [{ ref: 'recent', direction: 'within' }, { ref: 'changes', direction: 'within' }, { ref: 'viewer', direction: 'right' }, { ref: 'tree', direction: 'right' }], edge: 'right' },
   changes: { anchors: [{ ref: 'recent', direction: 'below' }, { ref: 'git', direction: 'below' }, { ref: 'viewer', direction: 'right' }, { ref: 'tree', direction: 'right' }], edge: 'right' },
   split: { anchors: [{ ref: 'viewer', direction: 'right' }], edge: 'right' },
+  web: { anchors: [{ ref: 'viewer', direction: 'right' }], edge: 'right' },
 }
 
 /** Widths a pane is given when it is placed. */
@@ -125,11 +138,11 @@ export const PANE_WIDTHS: Record<string, number> = { tree: 280, recent: 460 }
 /** Position for adding `id` when `open` panes exist; undefined when the dock is empty. */
 export function homePosition(id: string, open: readonly string[]): Position | undefined {
   if (open.length === 0) return undefined
-  if (isTreePane(id)) {
-    const sibling = open.find((o) => o !== id && isTreePane(o))
+  for (const isKind of [isTreePane, isWebPane]) {
+    const sibling = isKind(id) && open.find((o) => o !== id && isKind(o))
     if (sibling) return { referencePanel: sibling, direction: 'within' }
   }
-  const home = HOMES[isTreePane(id) ? TREE_PANE : isSplitPane(id) ? SPLIT_PANE : id]
+  const home = HOMES[isTreePane(id) ? TREE_PANE : isSplitPane(id) ? SPLIT_PANE : isWebPane(id) ? WEB_PANE : id]
   const anchor = home.anchors.find((a) => open.includes(a.ref))
   return anchor ? { referencePanel: anchor.ref, direction: anchor.direction } : { direction: home.edge }
 }
@@ -146,8 +159,8 @@ function groupsOf(layout: unknown): string[][] {
 }
 
 /** A pane id this build has a component for. */
-const isKnownPane = (id: string) => isTreePane(id) || isSplitPane(id) || id in PANE_TITLES
-const isKnownComponent = (c: string) => isKnownPane(c) || c === SPLIT_PANE
+const isKnownPane = (id: string) => isTreePane(id) || isSplitPane(id) || isWebPane(id) || id in PANE_TITLES
+const isKnownComponent = (c: string) => isKnownPane(c) || c === SPLIT_PANE || c === WEB_PANE
 
 /** Every grid node has a positive size and every group a list of views; floating windows included. */
 function hasSoundGrid(root: GridNode | undefined, groups: SavedGroup[]): boolean {

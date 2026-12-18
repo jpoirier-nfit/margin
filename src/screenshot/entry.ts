@@ -201,6 +201,13 @@ if (scene === 'authdialog') {
     JSON.stringify({ enabled: true, op: true, opRef: 'op://Private/demo-token/credential', sshAgent: true, hosts: ['github.com', 'git.example.com'] }),
   )
 }
+if (scene?.startsWith('web')) {
+  // A page served by `python3 -m http.server 8080 --bind 127.0.0.1` (see docs/WEB-PANES.md); web-down has none.
+  localStorage.setItem('margin.settings.v1', JSON.stringify({ webBookmarks: [
+    { id: 'b1', name: 'Build status', url: 'http://127.0.0.1:8080/', locked: true },
+    { id: 'b2', name: 'Docs preview', url: 'http://localhost:8081/', locked: false },
+  ] }))
+}
 mockConvertFileSrc('macos')
 mockWindows('main')
 mockIPC(handler, { shouldMockEvents: true })
@@ -249,6 +256,12 @@ void import('../main').then(async () => {
     }, 800)
     return
   }
+  if (scene === 'web' || scene === 'web-down') {
+    const dock = await import('../lib/dock')
+    const { getSettings } = await import('../lib/settingsStore')
+    return void setTimeout(() => dock.openWebPane(scene === 'web' ? 'b1' : 'b2', getSettings().webBookmarks), 800)
+  }
+  if (scene === 'web-settings') return void setTimeout(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Settings')?.click(), 800)
   if (scene && DOCK_SCENES.includes(scene)) return void setTimeout(() => dockScene(scene), 800)
   if (scene?.startsWith('files-')) return void setTimeout(() => filesScene(scene), 800)
   if (scene?.startsWith('views-')) return void setTimeout(() => viewsScene(scene), 800)

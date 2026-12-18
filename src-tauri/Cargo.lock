@@ -2037,6 +2037,7 @@ dependencies = [
  "notify",
  "objc2",
  "objc2-foundation",
+ "percent-encoding",
  "plist",
  "regex",
  "serde",

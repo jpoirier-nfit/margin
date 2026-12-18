@@ -1,10 +1,7 @@
-import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react'
+import { DockviewReact, type DockviewApi, type DockviewReadyEvent } from 'dockview-react'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
-import { ChangesPane } from './panes/ChangesPane'
-import { GitPane } from './panes/GitPane'
-import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
 import { AiHiddenStrip, AiPresence } from './AiPresence'
@@ -22,35 +19,26 @@ import { GitAuthDialog } from './panes/GitAuthDialog'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
-import { TreePane } from './panes/TreePane'
-import { ViewerPane } from './panes/ViewerPane'
-import { SplitPane } from './panes/SplitPane'
+import { components, PANES } from './paneComponents'
+import { WebPaneMenu } from './WebPaneSettings'
+import { getSettings } from './lib/settingsStore'
 import {
-  addPane, addFilesPane, capSplitPanes, ensureLockedPanes, followActiveTab, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout,
-  dockAllFloating, setDock, snapFloatingDrag, togglePane,
+  addFilesPane, balanceAtSash, balanceLayout, dockAllFloating, followActiveTab, lostLockedNotice, resetLayout, restoreLayout, setDock, snapFloatingDrag, togglePane,
 } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
 import { bindFolderDrop } from './lib/viewMenus'
-import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, SPLIT_PANE, TREE_PANE, withoutPanels } from './lib/panes'
+import { isLockedPane, isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, loadHome, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, subscribe, useApp,
+  dismissError, loadHome, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setTabNotice, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
-const PANES = {
-  tree: TreePane,
-  viewer: ViewerPane,
-  recent: RecentPane,
-  git: GitPane,
-  changes: ChangesPane,
-} as const
 type PaneId = keyof typeof PANES
 const PANE_IDS = Object.keys(PANES) as PaneId[]
 const REMOVED_PANES = ['search']
 
-const components = { ...PANES, [SPLIT_PANE]: SplitPane } as unknown as Record<string, React.FunctionComponent<IDockviewPanelProps>>
 
 export default function App() {
   const app = useApp()
@@ -117,22 +105,9 @@ export default function App() {
   const onReady = (e: DockviewReadyEvent) => {
     dock.current = e.api
     setDock(e.api)
-    try {
-      const saved = localStorage.getItem(LAYOUT_KEY)
-      const layout = saved && withoutPanels(JSON.parse(saved), REMOVED_PANES)
-      if (layout && !isBrokenLayout(layout)) e.api.fromJSON(layout as Parameters<DockviewApi['fromJSON']>[0])
-      else {
-        defaultLayout(e.api)
-        savedTreePanes(layout).forEach((id) => addPane(e.api, id))
-      }
-    } catch {
-      defaultLayout(e.api)
-    }
-    capSplitPanes(e.api)
-    ensureLockedPanes(e.api)
-    guardLockedPanes(e.api)
+    const lost = lostLockedNotice(restoreLayout(e.api, () => localStorage.getItem(LAYOUT_KEY), REMOVED_PANES, getSettings().webBookmarks))
+    if (lost) setTabNotice(lost)
     bindFolderDrop(e.api)
-    applyMinimums(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     followActiveTab(e.api)
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
@@ -193,7 +168,7 @@ export default function App() {
                   <button
                     onClick={() => {
                       setViewOpen(false)
-                      if (dock.current) defaultLayout(dock.current)
+                      if (dock.current) resetLayout(dock.current, getSettings().webBookmarks)
                     }}
                   >
                     <span className="menu-check" />
@@ -203,6 +178,7 @@ export default function App() {
                     <span className="menu-check" />
                     Git sign-in...
                   </button>
+                  <WebPaneMenu onOpen={() => setViewOpen(false)} />
                   <HiddenMenu />
                 </div>
               </>

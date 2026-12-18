@@ -1,15 +1,25 @@
 import { useSyncExternalStore } from 'react'
 import { loadSettings, saveSettings, type FileOpsSettings, type PreviewSettings, type Settings } from './settings'
+import type { WebBookmark } from './webBookmarks'
 
 let settings: Settings = loadSettings()
 const listeners = new Set<() => void>()
 
 export const getSettings = () => settings
 
-export function setFileOps(patch: Partial<FileOpsSettings>) {
-  settings = { ...settings, fileOps: { ...settings.fileOps, ...patch } }
+function update(next: Settings) {
+  settings = next
   saveSettings(settings)
   listeners.forEach((l) => l())
+}
+
+export function setFileOps(patch: Partial<FileOpsSettings>) {
+  update({ ...settings, fileOps: { ...settings.fileOps, ...patch } })
+}
+
+/** Replaces the web pane bookmarks; the lists come from the checks in `webBookmarks.ts`. The id counter only grows. */
+export function setWebBookmarks(webBookmarks: WebBookmark[], seq = settings.webBookmarkSeq) {
+  update({ ...settings, webBookmarks, webBookmarkSeq: Math.max(seq, settings.webBookmarkSeq) })
 }
 
 /** Wheel and pinch streams change the preview many times a second; the save waits this long after the last change. */

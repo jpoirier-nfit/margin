@@ -34,6 +34,8 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 sha2 = "0.11"
 plist = "1"
 url = "2"
+# Decodes the file path in an asset:// URL the navigation guard checks.
+percent-encoding = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # renamex_np with RENAME_EXCL: a rename that never replaces an existing destination.
@@ -51,4 +53,6 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
+# mock_app and MockRuntime, for tests against the real asset scope and commands.
+tauri = { version = "2", features = ["test"] }
 tempfile = "3"

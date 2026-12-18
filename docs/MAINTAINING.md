@@ -23,7 +23,9 @@ it in writing.
 | The bridge token is never printed, logged or sent to the UI. | `bridge::Config` (Debug hides it), `bridge.json` written 0600 by `write_config` | `config_debug_output_hides_the_token`, `no_payload_the_ui_gets_carries_the_token`, `config_file_is_0600_even_over_a_leftover_temp_file_or_symlink` |
 | Every git process runs through `git_ops::Git`, which applies `repo_guard` so a repository's own config cannot run a program. | `git_ops.rs` (`impl Git`, `repo_guard`) | `no_repository_config_vector_runs_a_program`, `repo_guard_*` |
 | The release updater downloads only from `jpoirier-nfit/margin`, follows redirects only to GitHub hosts, sends no credentials, and verifies the `.sha256` before mounting. | `release_update::REPO`, `API_URL`, `check_url`, `check_redirect`, `parse_checksum` | `release_update.rs` tests (fakes and temp folders) |
-| Network use is limited to fetch (and sign-in test), the bridge on 127.0.0.1, and the updater. | see CLAUDE.md "Network" | per module |
+| Network use is limited to fetch (and sign-in test), the bridge on 127.0.0.1, the updater, and the web pane probe (a TCP connect to a loopback port). | see CLAUDE.md "Network" | per module |
+| Web panes get no IPC, never the bridge token, and show only http(s) on 127.0.0.1 or localhost. `checkWebUrl` is the single validator, mirrored in Rust; frames navigate only where it allows, never to `asset:`. | `src/lib/webUrl.ts`, `web_pane::check_url`, `may_navigate` in `lib.rs`, `WEB_FRAME_SANDBOX` in `panes/WebPane.tsx`, the CSP `frame-src` | `webUrl.test.ts` and `check_url_agrees_with_the_frontend_on_every_shared_case` (shared `webUrlCases.json`), `frames_may_go_only_to_the_app_or_an_allowed_web_pane_address`, `no_frame_goes_to_the_asset_protocol_and_the_pdf_frame_only_to_its_own_host`, `the_main_frame_shows_only_the_app_and_goes_back_to_it`, `the_main_frame_goes_back_to_the_app_from_anywhere_else`, `no_capability_reaches_a_web_page_and_there_is_no_global_tauri`, `the_app_frames_only_its_pdf_scheme_and_the_two_loopback_hosts_and_no_page_frames_the_app`, `frameGuard.test.ts`, `frameGuard.load.test.ts`, `WebPane.test.tsx` |
+| The window loads from disk only previewed media through the asset protocol (scope empty, one file at a time, media types only) and previewed PDFs through `margin-pdf:`, sent as `application/pdf` after a `%PDF-` check of the bytes sent; never the state folder. | `preview.rs`, `allow_media` and `allow_pdf` in `lib.rs`, `assetProtocol.scope` in `tauri.conf.json`, `lib/previewAccess.ts` | `preview::tests`, `ViewerPane.access.test.tsx` |
 | A Markdown link opens a file only through `openFile`, after the path is inside the open folder as written and once canonical; only `http:` and `https:` to a host other than `localhost`/`*.localhost` leave the app, through `openUrl`, and only they render an `href`. | `followLink.ts` `openLinkedFile`, `mdLinks.ts` `resolveLink` | `followLink.test.ts`, `mdLinks.test.ts`, `MarkdownView.test.tsx` |
 | No personal data, secrets, tokens, real paths or internal company names in this public repo, including test fixtures and screenshot data (`src/screenshot/fake.ts` is fictional by design). | review | review (section 4 checklist) |
 
@@ -46,6 +48,8 @@ it in writing.
 | `pane_control.rs` | the pane tools for the AI's own split pane: argument checks, the AI-pane check, the 600-a-minute pane budget, the `bridge-pane` / `bridge_pane_reply` round trip, pane models, fingerprints and `stale`, `margin_pane_read` |
 | `release_update.rs` | release check and install logic behind the `Net` and `Tools` traits |
 | `release_sys.rs` | the real HTTPS client and system tools (`hdiutil`, `ditto`, `codesign`, `xattr`) |
+| `preview.rs` | the asset scope for previewed media and the `margin-pdf:` handler |
+| `web_pane.rs` | the web pane address rule (`check_url`) and the server probe |
 | `main.rs` | entry point, calls `lib::run` |
 
 ### Frontend, `src/`
@@ -64,6 +68,7 @@ it in writing.
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |
 | hidden files | `lib/hidden.ts`, `lib/hiddenStore.ts`, `HiddenMenu.tsx`, `lib/treeFilter.ts` (what the files tree draws) |
 | Tauri command wrappers | `lib/api.ts` (every command, typed) |
+| web panes | `panes/WebPane.tsx`, `WebPaneSettings.tsx`, `lib/webUrl.ts`, `lib/webUrlCases.json`, `lib/webBookmarks.ts`, `lib/webPanes.ts`; guide in [WEB-PANES.md](WEB-PANES.md) |
 | screenshots | `src/screenshot/` (fake project), `scripts/screenshot.sh` |
 
 ### What to read first for a common change
@@ -74,6 +79,7 @@ it in writing.
 | change a pane tool | CLAUDE.md "AI pane control"; `pane_control.rs` (`plan`, `parse_*`, `owned_pane`, `call`, `read`, `tool_definitions`) and its tests; `lib/paneControl.ts` (`applyOps`, `reload`, `paneReport`) and its tests; the pin in `bridge.rs` (`PINNED_TOOLS`, `PINNED_USE`, `PANE_DRIVE_TOOLS`) and the pane paragraph of `instructions()`. An operation's fields are named the same in the Rust `PaneOp` (camelCase on the event) and the TS `PaneOp`; a report's in `PaneModel` and `paneReport` |
 | add a pane | `lib/panes.ts` (ids, layout repair), `lib/dock.ts` (View menu), an existing pane such as `panes/RecentPane.tsx`; panes share state through stores, never directly |
 | add a filesystem or git query | CLAUDE.md "Rules": `fs_ops.rs` or `git_ops.rs` (through `Git`) with a test, a thin `async` command in `lib.rs`, a wrapper in `lib/api.ts` |
+| change what a web pane may show or do | section 1 table; CLAUDE.md "Web panes get no IPC"; `lib/webUrl.ts` with `webUrlCases.json` and `web_pane.rs` together; `WEB_FRAME_SANDBOX`; [WEB-PANES.md](WEB-PANES.md). Widening the allowlist or the sandbox needs the owner. |
 | add a persisted setting | CLAUDE.md "Persisted state"; `lib/persisted.ts` and its tests; a reshape needs a new key version |
 | change the updater | CLAUDE.md "Network" and "Running and shipping"; `release_update.rs` (logic, tested with fakes), `release_sys.rs` (real tools, ignored tests), `UpdateBar.tsx`, `lib/releaseUpdate.ts` |
 | change the release | CLAUDE.md "Releasing"; `.github/workflows/cut-release.yml`, `release.yml`, `scripts/release-lib.sh`, `scripts/bump-version.sh`, and the step tests `scripts/test-cut-release.sh` |
@@ -202,6 +208,17 @@ Write paths (`notes_ops.rs`, `file_ops.rs`):
       `OpenOptions`, `rename`, `remove_`.
 - [ ] Operations run only in a root in `OPEN_ROOTS`, never home, above it, `/` or a system folder.
 - [ ] Nothing is deleted permanently; renames stay `RENAME_EXCL`; partial multi-item failures put items back.
+
+Web panes:
+
+- [ ] `checkWebUrl` and `web_pane::check_url` change together, and a new case goes in `webUrlCases.json`.
+- [ ] The frame's sandbox gains no `allow-top-navigation*`, `allow-popups*`, `allow-downloads` or `allow-modals`; no
+      capability names a remote URL; `withGlobalTauri` stays off; `frame-src` stays `margin-pdf:` and the loopback hosts.
+- [ ] The PDF preview frames `margin-pdf:` only inside `pdfWrapper`, whose policy stays first and `frame-src
+      margin-pdf://localhost` with no script: the PDF frame has no sandbox attribute, so that policy is what stops a link in the PDF.
+- [ ] The navigation guard refuses every `asset:` URL, the asset scope stays empty in `tauri.conf.json`, and
+      `frameGuard` stays the first import in `main.tsx`.
+- [ ] Every frame `src` comes from `resolveWebPane`, which checks the address again.
 
 Git:
 

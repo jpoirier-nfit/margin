@@ -68,6 +68,8 @@ export const api = {
   installRelease: (tag: string) => invoke<string>('install_release', { tag }),
   relaunchAfterUpdate: () => invoke<void>('relaunch_after_update'),
   canonicalize: (path: string) => invoke<string>('canonicalize_path', { path }),
+  /** Whether a server listens at a web pane's address; the backend refuses an address `checkWebUrl` would refuse. */
+  webPaneProbe: (url: string) => invoke<boolean>('web_pane_probe', { url }),
   /** The home folder, canonical; null when the backend cannot tell. */
   homeDir: () => invoke<string | null>('home_dir'),
   stat: (path: string) => invoke<Entry>('stat_path', { path }),
@@ -113,7 +115,14 @@ export const api = {
   searchContents: (
     root: string, query: string, regex: boolean, caseSensitive: boolean, limit: number, respectIgnore: boolean,
   ) => invoke<ContentHit[]>('search_contents', { root, query, regex, caseSensitive, limit, respectIgnore }),
+  /** The asset protocol serves only files passed to `allowMedia` first, named by the canonical path it returns
+   *  (see `preview.rs`). */
   assetUrl: (path: string) => convertFileSrc(path),
+  allowMedia: (path: string) => invoke<string>('allow_media', { path }),
+  /** The preview's PDF frame address (`margin-pdf:`); it answers only files passed to `allowPdf` first, named by the
+   *  canonical path it returns. */
+  pdfUrl: (path: string) => convertFileSrc(path, 'margin-pdf'),
+  allowPdf: (path: string) => invoke<string>('allow_pdf', { path }),
   fileMove: (root: string, sources: string[], destDir: string, conflict: Conflict, flags: FileOpsSettings) =>
     invoke<OpRecord>('file_ops_move', { root, sources, destDir, conflict, flags }),
   fileCopy: (root: string, sources: string[], destDir: string, conflict: Conflict, flags: FileOpsSettings) =>

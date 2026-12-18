@@ -1,13 +1,14 @@
 import { Menu, MenuItem } from '@tauri-apps/api/menu'
-import { isTextEntry } from './keys'
+import { isTextEntry, isWebContent } from './keys'
 import { closeFileTab, getApp } from './store'
 
 let lastClose = 0
 
-/** Closes the active tab. Does nothing while a text field has focus, so Cmd-W never takes keys from typing. */
+/** Closes the active tab. Does nothing while a text field or a web pane has focus, so Cmd-W never takes keys from
+ *  typing or closes a file tab while a page is in use. */
 export function closeActiveTab() {
   const now = Date.now()
-  if (now - lastClose < 150 || isTextEntry(document.activeElement)) return
+  if (now - lastClose < 150 || isTextEntry(document.activeElement) || isWebContent(document.activeElement)) return
   const active = getApp().tabs.active
   if (!active) return
   lastClose = now

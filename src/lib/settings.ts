@@ -1,8 +1,10 @@
 /** Settings for the whole program, saved under `margin.settings.v1`. A missing value falls back to the
  *  default field by field; a corrupt one does too, except for the switches that guard writes (`master`,
- *  `trash`), which fall back to off. Loading never throws. */
+ *  `trash`), which fall back to off. Web pane bookmarks keep each sound entry (`parseBookmarks`). Loading never
+ *  throws. */
 
 import { isRecord, readJson } from './persisted'
+import { bookmarkSeq, parseBookmarks, type WebBookmark } from './webBookmarks'
 import { clampFont, FONT_DEFAULT, parseSavedZoom, type SavedZoom } from './zoom'
 
 export const SETTINGS_KEY = 'margin.settings.v1'
@@ -31,6 +33,9 @@ export interface PreviewSettings {
 export interface Settings {
   fileOps: FileOpsSettings
   preview: PreviewSettings
+  webBookmarks: WebBookmark[]
+  /** The number of the last bookmark id given out (`bookmarkSeq`). */
+  webBookmarkSeq: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -44,6 +49,8 @@ export const DEFAULT_SETTINGS: Settings = {
     newFileAnyType: false,
   },
   preview: { fontSize: FONT_DEFAULT, mediaZoom: { image: 'fit', video: 'fit' } },
+  webBookmarks: [],
+  webBookmarkSeq: 0,
 }
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
@@ -70,7 +77,8 @@ export function parseSettings(raw: string | null): Settings {
   const fileOps = Object.fromEntries(
     (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], k in s && FAIL_CLOSED.includes(k) ? false : d[k])]),
   ) as unknown as FileOpsSettings
-  return { fileOps, preview: parsePreview(json.preview) }
+  const webBookmarks = parseBookmarks(json.webBookmarks)
+  return { fileOps, preview: parsePreview(json.preview), webBookmarks, webBookmarkSeq: bookmarkSeq(webBookmarks, json.webBookmarkSeq) }
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>

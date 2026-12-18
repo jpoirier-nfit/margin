@@ -34,8 +34,8 @@ export function extOf(path: string): string {
 }
 
 /**
- * True when a `read_hex` dump starts with the PDF signature `%PDF-`. The asset protocol picks a
- * MIME type from the bytes, so a `.pdf` holding HTML would load in the PDF frame as a web page.
+ * True when a `read_hex` dump starts with the PDF signature `%PDF-`: the preview frames such a file and shows any
+ * other `.pdf` as text. The PDF frame's scheme checks the bytes it sends again (`preview.rs`).
  */
 export const isPdfDump = (hexDump: string) => hexDump.startsWith('00000000  25 50 44 46 2d')
 

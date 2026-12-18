@@ -918,7 +918,7 @@ pub fn confine(root: &Path, input: &str) -> Result<PathBuf, String> {
 /// Opens `path` without blocking and without following a final symlink, and keeps the handle only
 /// when it is a regular file. Checking the open handle closes the gap in which the confined path
 /// could be swapped for a pipe, socket, device or symlink after it was checked.
-fn open_regular(path: &Path) -> Result<(fs::File, u64), String> {
+pub(crate) fn open_regular(path: &Path) -> Result<(fs::File, u64), String> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = fs::OpenOptions::new()
         .read(true)
