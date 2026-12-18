@@ -15,7 +15,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/main.tsx` | entry; an `ErrorBoundary` shows a render crash with Reload and a reset of saved `margin.*` state |
 | `src/App.tsx` | toolbar (root picker, search, View menu, Settings, Connect Claude), dockview pane layout (saved to localStorage) |
 | `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
-| `src/panes/` | one dockview panel each: `TreePane` (the files tree, with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/panes/` | one dockview panel each: `TreePane` (the files tree, under a breadcrumb of its root (`Breadcrumb`, with the pure path logic in `lib/crumbs.ts` and the navigation in `lib/paneNav.ts`) and a `..` row (`UpRow`), with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
 | `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
@@ -353,7 +353,7 @@ other states. Sample data is fictional by design; never put real paths or file n
 - The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/`,
   `.git/packed-refs`, `.git/FETCH_HEAD` and `.git/config`, so branch moves, fetches and remote changes refresh the git panes.
 - Tree shortcuts work only while the tree has focus and no text field does: Cmd-A, F2 or Enter (rename), Delete or
-  Cmd-Backspace (Trash), Esc; Cmd-X/C/V arrive as DOM `cut`/`copy`/`paste` events (the tree also accepts `beforecopy` and friends so
+  Cmd-Backspace (Trash), Esc; Cmd-Up goes up a level with focus on the tree, the `..` row or the breadcrumb row's buttons (not in a text field or the breadcrumb's `…` menu), never to home, a folder above it, `/` or `/Volumes` (`canClimbTo` in `lib/crumbs.ts`); Cmd-X/C/V arrive as DOM `cut`/`copy`/`paste` events (the tree also accepts `beforecopy` and friends so
   WebKit enables the Edit menu items). Cmd-Z and Cmd-Shift-Z undo file operations anywhere outside a text field. The Edit menu's
   Undo, Redo and Select All are swapped at launch (with Close Tab, in `closeTab.ts`) for items that send a focused text field
   `execCommand` and everything else to the tree; a key press that reaches both handlers runs once.
