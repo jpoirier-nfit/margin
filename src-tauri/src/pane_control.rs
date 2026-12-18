@@ -1363,6 +1363,17 @@ mod tests {
         assert!(!channel.deliver(id, PaneReply::default()), "a late answer is dropped");
         assert!(!channel.deliver(id + 7, PaneReply::default()), "an answer nobody asked for is dropped");
         assert!(channel.pending.lock().unwrap().is_empty());
+
+        // A second answer for a request still waiting is dropped: the first one stands.
+        let twice = Arc::new(PaneChannel::default());
+        let c = twice.clone();
+        *twice.sender.lock().unwrap() = Some(Arc::new(move |r: &PaneRequest| {
+            let first = PaneReply { results: vec![OpResult { status: "applied".into(), reason: None }], ..Default::default() };
+            assert!(c.deliver(r.id, first));
+            assert!(!c.deliver(r.id, PaneReply { error: Some("second".into()), ..Default::default() }));
+        }));
+        let reply = twice.ask(&a, vec![], true, Duration::from_secs(1)).unwrap();
+        assert_eq!((reply.error, reply.results.len()), (None, 1));
     }
 
     #[test]

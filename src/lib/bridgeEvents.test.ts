@@ -19,7 +19,18 @@ vi.mock('@tauri-apps/api/core', () => ({
     return cmd === 'bridge_activity' ? tauri.activity : null
   },
 }))
-vi.mock('./api', () => ({ api: {} }))
+vi.mock('./api', () => ({
+  api: {
+    canonicalize: async (p: string) => p,
+    stat: async () => ({ size: 1 }),
+    listDir: async () => [],
+    watchRoot: async () => undefined,
+    gitStatus: async () => ({}),
+    gitRepoRoot: async () => null,
+    gitReposUnder: async () => ({ repos: [], truncated: false }),
+    gitCancelRepoScan: async () => undefined,
+  },
+}))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 vi.stubGlobal('document', { querySelector: () => null })
 
@@ -54,6 +65,7 @@ describe('startBridge and the pane tools', () => {
     const b = await import('./bridge')
     const store = await import('./store')
     await store.setRoot('/r')
+    expect(store.getApp().root).toBe('/r')
     store.openFile('/r/mine.ts', true)
     const panes = await import('./paneControlStore')
     panes.paneLoaded('/r/mine.ts', 'x', 1, false, false)
