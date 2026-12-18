@@ -6,6 +6,7 @@ runs (move, copy, rename, new folder or file, move to Trash), and a fetch the ow
 remote-tracking refs under `.git`. Tauri 2 (Rust backend) + React/TypeScript frontend. Solo project.
 
 The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature.
+Maintaining the repo, roles for a team of agents, review checklists and the backlog: [docs/MAINTAINING.md](docs/MAINTAINING.md).
 
 ## Layout
 
