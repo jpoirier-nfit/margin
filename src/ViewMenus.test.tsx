@@ -64,7 +64,7 @@ describe('the "+" on the tab strip', () => {
 
 describe('the "+" menu markup', () => {
   it('is a labelled menu with keyboard hints and a Recent roots submenu that tags open roots', () => {
-    const entries = views.plusMenu(s.getApp(), ['/Users/demo/dev'], '/Users/demo/dev')
+    const entries = views.plusMenu(s.getApp(), ['/Users/demo/dev'], '/Users/demo/dev', undefined, true)
     const open = nav.openSub(nav.openNav(entries), entries, 2)
     const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={open} label="New files view" />)
     expect(html).toContain('role="menu" aria-label="New files view"')
@@ -131,5 +131,33 @@ describe('menu accessibility', () => {
     const id = /<div id="([^"]+)" role="none" aria-hidden="true" class="menu-note">Filters apply to all views<\/div>/.exec(html)?.[1]
     expect(id).toBeTruthy()
     expect(html).toContain(`role="menu" aria-label="Files options" aria-describedby="${id}"`)
+  })
+})
+
+describe('clampToWindow', () => {
+  const view = { width: 800, height: 600 }
+  const box = (left: number, top: number, width = 200, height = 300) => ({ right: left + width, bottom: top + height, width, height })
+
+  it.each([
+    ['a fixed menu that fits stays', box(100, 100), true, { left: null, top: null }],
+    ['a fixed menu past the right edge moves left, 4px in', box(700, 100), true, { left: 596, top: null }],
+    ['a fixed menu past the bottom moves up, 4px in', box(100, 400), true, { left: null, top: 296 }],
+    ['a fixed menu 4px from the edges still fits', box(596, 296), true, { left: null, top: null }],
+    ['a fixed menu within 4px of the right edge moves left', box(598, 100), true, { left: 596, top: null }],
+    ['a fixed menu within 4px of the bottom moves up', box(100, 298), true, { left: null, top: 296 }],
+    ['a fixed menu wider than the window keeps 4px on the left', box(0, 0, 900, 700), true, { left: 4, top: 4 }],
+    ['a menu in the page past the right edge gets a left offset', box(700, 100), false, { left: -104, top: null }],
+    ['a menu in the page past the bottom stays where it is', box(100, 400), false, { left: null, top: null }],
+  ])('%s', (_what, b, fixed, want) => expect(ui.clampToWindow(b, view, fixed)).toEqual(want))
+
+  it('flips a submenu that would reach past 4px from the right edge', () => {
+    expect(ui.submenuFlips(796, 800)).toBe(false)
+    expect(ui.submenuFlips(797, 800)).toBe(true)
+  })
+
+  it('places the open menu again when the window is resized', async () => {
+    const src = (await import('./ViewMenus.tsx?raw')).default
+    expect(src).toMatch(/addEventListener\('resize', onResize\)/)
+    expect(src).toMatch(/keepInWindow\(panelRef\.current, portal \? anchor\(\) : null\)/)
   })
 })

@@ -3,10 +3,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { createPortal } from 'react-dom'
 import { openViews } from './lib/dock'
 import { choose, closedNav, itemAt, itemsOf, menuKey, openNav, openSub, removeAt, type MenuEntry, type MenuItem, type MenuNav, type MenuOutcome } from './lib/menuNav'
-import { isTreePane } from './lib/panes'
-import { paneView, setRoot, useApp } from './lib/store'
+import { setRoot, useApp } from './lib/store'
 import { homeForm } from './lib/treePanes'
-import { handleViewKey, keyContextOf, optionsMenu, plusMenu } from './lib/viewMenus'
+import { handleViewKey, keyContextOf, optionsMenu, stripMenu } from './lib/viewMenus'
+import { useSettings } from './lib/settingsStore'
 
 const navKey = (path: number[]) => path.join('.')
 
@@ -108,18 +108,43 @@ export function MenuPanel({ entries, nav, label, onChoose = () => undefined, onR
   return <Rows entries={entries} nav={nav} prefix={[]} label={label} onChoose={onChoose} onRemove={onRemove} onHover={onHover} />
 }
 
-/** Moves an open menu back inside the window, and opens its submenu to the left when there is no room on the right. */
-function keepInWindow(el: HTMLElement, fixed: boolean) {
-  const margin = 4
-  const r = el.getBoundingClientRect()
-  if (fixed) {
-    if (r.right > window.innerWidth - margin) el.style.left = `${Math.max(margin, window.innerWidth - r.width - margin)}px`
-    if (r.bottom > window.innerHeight - margin) el.style.top = `${Math.max(margin, window.innerHeight - r.height - margin)}px`
-  } else if (r.right > window.innerWidth - margin) el.style.left = `${window.innerWidth - margin - r.right}px`
+const MARGIN = 4
+type Anchor = { left: number; top: number }
+
+/**
+ * Where a menu whose box is `box` moves to stay inside a `view`-sized window, null on each side where it fits. A
+ * `fixed` menu gets window coordinates; any other gets a left offset from where it sits, and is never moved up.
+ */
+export function clampToWindow(
+  box: Pick<DOMRect, 'right' | 'bottom' | 'width' | 'height'>,
+  view: { width: number; height: number },
+  fixed: boolean,
+): { left: number | null; top: number | null } {
+  const wide = box.right > view.width - MARGIN
+  if (!fixed) return { left: wide ? view.width - MARGIN - box.right : null, top: null }
+  return {
+    left: wide ? Math.max(MARGIN, view.width - box.width - MARGIN) : null,
+    top: box.bottom > view.height - MARGIN ? Math.max(MARGIN, view.height - box.height - MARGIN) : null,
+  }
+}
+
+/** True when a submenu reaching `right` must open to the left instead. */
+export const submenuFlips = (right: number, viewWidth: number) => right > viewWidth - MARGIN
+
+/** Puts an open menu at `anchor` (or where its CSS places it) and moves it back inside the window, and opens its
+ *  submenu to the left when there is no room on the right. */
+function keepInWindow(el: HTMLElement, anchor: Anchor | null) {
+  if (anchor) {
+    el.style.left = `${anchor.left}px`
+    el.style.top = `${anchor.top}px`
+  } else el.style.left = ''
+  const at = clampToWindow(el.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, anchor !== null)
+  if (at.left !== null) el.style.left = `${at.left}px`
+  if (at.top !== null) el.style.top = `${at.top}px`
   const sub = el.querySelector<HTMLElement>('.view-submenu')
   if (!sub) return
   sub.classList.remove('flip')
-  if (sub.getBoundingClientRect().right > window.innerWidth - margin) sub.classList.add('flip')
+  if (submenuFlips(sub.getBoundingClientRect().right, window.innerWidth)) sub.classList.add('flip')
 }
 
 /**
@@ -136,7 +161,7 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
   portal?: boolean
 }) {
   const [nav, setNav] = useState<MenuNav>(closedNav)
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null)
+  const [at, setAt] = useState<Anchor | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -146,9 +171,12 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
     if (out.remove) itemAt(entries, out.remove)?.onRemove?.()
     if (out.focusButton) buttonRef.current?.focus()
   }
-  const show = () => {
+  const anchor = (): Anchor | null => {
     const r = buttonRef.current?.getBoundingClientRect()
-    setAt(r ? { left: r.left, top: r.bottom + 4 } : null)
+    return r ? { left: r.left, top: r.bottom + 4 } : null
+  }
+  const show = () => {
+    setAt(anchor())
     setNav(openNav(entries))
   }
 
@@ -156,11 +184,19 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
   useLayoutEffect(() => {
     const el = panelRef.current
     if (!nav.open || !el) return
-    keepInWindow(el, portal)
+    keepInWindow(el, portal ? at : null)
     const path = nav.sub === null ? [nav.index] : [nav.sub, nav.subIndex]
     if (path.some((i) => i < 0)) return void el.focus()
     el.querySelector<HTMLElement>(`[data-nav="${navKey(path)}"]`)?.focus()
-  }, [nav, portal])
+  }, [nav, portal, at])
+
+  // A resized window places the open menu again, under its button.
+  useEffect(() => {
+    if (!nav.open) return
+    const onResize = () => panelRef.current && keepInWindow(panelRef.current, portal ? anchor() : null)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [nav.open, portal])
 
   // A click anywhere outside closes the menu.
   useEffect(() => {
@@ -262,21 +298,22 @@ export function RootBar({ onShowHidden }: { onShowHidden: () => void }) {
 /** The "+" at the end of a tab strip whose shown tab is a files view; what it opens lands in that strip. */
 export function FilesStripActions({ group, containerApi }: IDockviewHeaderActionsProps) {
   const app = useApp()
+  const { fileOps } = useSettings()
   const [, force] = useState(0)
   useEffect(() => {
     const redraw = () => force((n) => n + 1)
     const sub = containerApi.onDidLayoutChange(redraw)
     return () => sub.dispose()
   }, [containerApi])
-  const active = group.activePanel?.id
-  if (!active || !isTreePane(active)) return null
+  const entries = stripMenu(app, group, fileOps)
+  if (!entries) return null
   return (
     <DropMenu
       label="+"
       ariaLabel="New files view"
       title="New view here, open a folder, recent roots"
       className="strip-plus"
-      entries={plusMenu(app, openViews().map((v) => v.root), paneView(app, active).root, { group })}
+      entries={entries}
       portal
     />
   )

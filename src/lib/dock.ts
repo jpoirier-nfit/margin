@@ -22,10 +22,11 @@ export interface ViewPlace {
   index?: number
 }
 
-/** Adds a pane at its home position (see HOMES in panes.ts), or as a tab of `at.group`. */
+/** Adds a pane at its home position (see HOMES in panes.ts), or as a tab of `at.group` while that group is open. */
 export function addPane(api: DockviewApi, id: string, at?: ViewPlace) {
-  const position = at
-    ? { referenceGroup: at.group, direction: 'within' as const, ...(at.index !== undefined && { index: at.index }) }
+  const place = at && api.groups.includes(at.group) ? at : undefined
+  const position = place
+    ? { referenceGroup: place.group, direction: 'within' as const, ...(place.index !== undefined && { index: place.index }) }
     : homePosition(id, api.panels.map((p) => p.id))
   const kind = (isTreePane(id) ? 'tree' : id) as keyof typeof PANE_TITLES
   api.addPanel({ id, component: kind, title: PANE_TITLES[kind], ...minimumsFor(id), ...(position && { position }) })
@@ -81,6 +82,12 @@ export const followActiveTab = (api: Pick<DockviewApi, 'onDidActivePanelChange'>
 /** The open files views in title order, with the root each one shows. */
 export const openViews = (): { id: string; root: string | null }[] =>
   orderTreePanes(dock?.panels.map((p) => p.id) ?? []).map((id) => ({ id, root: paneView(getApp(), id).root }))
+
+/** The strip of the active files view, where Cmd-T and Cmd-O open theirs. */
+export const activeViewPlace = (): ViewPlace | undefined => {
+  const group = dock?.getPanel(getApp().activePane)?.group
+  return group ? { group } : undefined
+}
 
 /** A new files view at `root`, by default the active view's root. */
 export const newViewHere = (root: string | null = getApp().root, at?: ViewPlace) => addFilesPane(root, at)

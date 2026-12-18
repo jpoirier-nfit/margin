@@ -3,11 +3,12 @@
 
 import type { DockviewApi } from 'dockview-react'
 import { open } from '@tauri-apps/plugin-dialog'
-import { newViewHere, openFolderAsView, openRecentAsView, type ViewPlace } from './dock'
+import { activeViewPlace, newViewHere, openFolderAsView, openRecentAsView, openViews, type ViewPlace } from './dock'
 import type { MenuEntry } from './menuNav'
+import type { FileOpsSettings } from './settings'
 import { isTreePane } from './panes'
 import type { AppState } from './store'
-import { forgetRecentRoot, getApp, setRespectIgnore, setRoot } from './store'
+import { forgetRecentRoot, getApp, paneView, setRespectIgnore, setRoot } from './store'
 import { isTextEntry } from './keys'
 import type { Keyish } from './treeMenu'
 import { homeForm } from './treePanes'
@@ -88,12 +89,13 @@ export function recentRootEntries(
 }
 
 /** The "+" menu at the end of a Files tab strip. `here` is the root of the view shown in that strip, and new views
- *  open as tabs of `at`, that strip's group. */
+ *  open as tabs of `at`, that strip's group. The drag hint shows when the tree can drag folders. */
 export function plusMenu(
   app: Pick<AppState, 'recents' | 'root' | 'home'>,
   openRoots: (string | null)[],
   here: string | null,
   at?: ViewPlace,
+  canDragFolders = false,
 ): MenuEntry[] {
   return [
     {
@@ -107,21 +109,28 @@ export function plusMenu(
         title: (r, isOpen) => (isOpen ? `${r}: switches to its view; Option-click opens another` : r),
       }),
     },
-    { kind: 'sep' },
-    { kind: 'note', text: 'Or drag a folder onto the tab strip' },
+    ...(canDragFolders ? [{ kind: 'sep' } as const, { kind: 'note', text: 'Or drag a folder onto the tab strip' } as const] : []),
   ]
+}
+
+/** The "+" menu of the strip `group`, for the view it shows; null when its shown tab is not a files view. The drag
+ *  hint shows when the tree drags, as it does with file operations on and moving or copying allowed. */
+export function stripMenu(app: AppState, group: ViewPlace['group'], ops: Pick<FileOpsSettings, 'master' | 'move' | 'copy'>): MenuEntry[] | null {
+  const active = group.activePanel?.id
+  if (!active || !isTreePane(active)) return null
+  return plusMenu(app, openViews().map((v) => v.root), paneView(app, active).root, { group }, ops.master && (ops.move || ops.copy))
 }
 
 export type ViewKey = 'newView' | 'openFolder'
 
-/** What stops Cmd-T and Cmd-O: typing in a field (or composing text with an input method), a modal dialog such as
- *  the conflict question, Git sign-in or quick look, and, for Cmd-O, a folder picker that is already open. */
+/** What stops Cmd-T and Cmd-O: typing in a field (or composing text with an input method), an open dialog
+ *  (`MODAL_SELECTOR`), and, for Cmd-O, a folder picker that is already open. */
 export interface KeyContext {
   inText: boolean
   modalOpen: boolean
 }
 
-/** Cmd-T makes a new view at the active root and Cmd-O opens a folder as a view. */
+/** Cmd-T makes a new view at the active root and Cmd-O opens a folder as a view, both in the active view's strip. */
 export function viewKey(e: Keyish & { repeat?: boolean; isComposing?: boolean }, ctx: KeyContext): ViewKey | null {
   if (ctx.inText || ctx.modalOpen || e.isComposing || e.repeat || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null
   const key = e.key.toLowerCase()
@@ -134,13 +143,14 @@ export function handleViewKey(e: Keyish & { repeat?: boolean; isComposing?: bool
   const cmd = viewKey(e, ctx)
   if (!cmd) return false
   e.preventDefault()
-  if (cmd === 'newView') newViewHere()
-  else void pickFolderAsView()
+  if (cmd === 'newView') newViewHere(undefined, activeViewPlace())
+  else void pickFolderAsView(activeViewPlace())
   return true
 }
 
-/** Selectors of the dialogs that own the keyboard while open. */
-export const MODAL_SELECTOR = '.modal-center, .modal-backdrop, .quicklook-backdrop'
+/** The dialogs that own the keyboard while open: the conflict question, the update and Git sign-in dialogs, quick
+ *  look, Settings and Shortcuts each mark their root `aria-modal="true"`. */
+export const MODAL_SELECTOR = '[aria-modal="true"]'
 
 /** The context of a key press: the field it came from or the one with focus, and any open dialog in `page`. */
 export const keyContextOf = (target: EventTarget | null, focused: Element | null, page: Pick<Document, 'querySelector'>): KeyContext => ({

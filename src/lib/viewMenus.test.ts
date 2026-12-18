@@ -30,20 +30,31 @@ let s: Store
 let d: Dock
 let v: Views
 
-/** A dock that records panels the way dockview does for what these paths use. */
+/** A dock that records panels and their groups the way dockview does for what these paths use: a pane added
+ *  `within` a group or beside a panel joins that group, any other opens a group of its own. */
 function fakeDock() {
-  const panels: { id: string; active: boolean; api: { setSize: () => void; setActive: () => void } }[] = []
-  const add = (id: string) => {
-    const p = { id, active: false, api: { setSize: () => undefined, setActive: () => panels.forEach((x) => (x.active = x === p)) } }
+  type Group = { id: string; panels: Panel[]; activePanel?: Panel }
+  type Panel = { id: string; active: boolean; group: Group; api: { setSize: () => void; setActive: () => void } }
+  const panels: Panel[] = []
+  const groups: Group[] = []
+  const add = (id: string, group?: Group) => {
+    const g = group ?? { id: `g${groups.length + 1}`, panels: [] }
+    if (!group) groups.push(g)
+    const p: Panel = { id, active: false, group: g, api: { setSize: () => undefined, setActive: () => panels.forEach((x) => (x.active = x === p)) } }
+    g.panels.push(p)
+    g.activePanel = p
     panels.push(p)
   }
   add('tree')
   add('viewer')
   const positions: unknown[] = []
+  const groupOf = (pos?: { referenceGroup?: Group; referencePanel?: string; direction?: string }) =>
+    pos?.direction !== 'within' ? undefined : pos.referenceGroup ?? panels.find((p) => p.id === pos.referencePanel)?.group
   return {
     panels,
+    groups,
     positions,
-    addPanel: (o: { id: string; position?: unknown }) => (positions.push(o.position), add(o.id)),
+    addPanel: (o: { id: string; position?: Parameters<typeof groupOf>[0] }) => (positions.push(o.position), add(o.id, groupOf(o.position))),
     getPanel: (id: string) => panels.find((p) => p.id === id),
   }
 }
@@ -150,9 +161,12 @@ describe('the "+" menu', () => {
   const items = (here: string | null = s.getApp().root) => v.plusMenu(s.getApp(), d.openViews().map((x) => x.root), here)
   const byId = (id: string, list = items()) => list.find((e) => e.kind === 'item' && e.id === id) as import('./menuNav').MenuItem
 
-  it('lists New view here, Open folder... and Recent roots with their keys, and the drag hint', () => {
-    const list = items()
-    expect(list.map((e) => (e.kind === 'item' ? `${e.label}${e.hint ? ` [${e.hint}]` : ''}` : e.kind === 'note' ? e.text : e.kind))).toEqual([
+  const shape = (list: import('./menuNav').MenuEntry[]) =>
+    list.map((e) => (e.kind === 'item' ? `${e.label}${e.hint ? ` [${e.hint}]` : ''}` : e.kind === 'note' ? e.text : e.kind))
+
+  it('lists New view here, Open folder... and Recent roots with their keys, and the drag hint when folders drag', () => {
+    expect(shape(items())).toEqual(['New view here [Cmd-T]', 'Open folder... [Cmd-O]', 'Recent roots'])
+    expect(shape(v.plusMenu(s.getApp(), [], null, undefined, true))).toEqual([
       'New view here [Cmd-T]', 'Open folder... [Cmd-O]', 'Recent roots', 'sep', 'Or drag a folder onto the tab strip',
     ])
   })
@@ -269,6 +283,7 @@ describe('dropping a tree folder on the tab strip', () => {
         return accepted
       },
       drop: (ids: string[], index: number | undefined) => drop({ group: group(ids), index }),
+      dropOn: (g: unknown, index: number) => drop({ group: g, index }),
     }
   }
 
@@ -277,12 +292,13 @@ describe('dropping a tree folder on the tab strip', () => {
     v.startFolderDrag(['/Users/demo/dev/src'], { path: '/Users/demo/dev/src', is_dir: true })
     expect(dnd.over('tab', ['tree'])).toBe(true)
     expect(dnd.over('content', ['tree'])).toBe(false)
-    dnd.drop(['tree'], 1)
+    const strip = dock.getPanel('tree')!.group
+    dnd.dropOn(strip, 1)
     await flush()
     expect(treeIds()).toEqual(['tree', 'tree:2'])
     expect(s.getApp().root).toBe('/Users/demo/dev/src')
     expect(v.draggedFolder()).toBeNull()
-    expect(dock.positions[dock.positions.length - 1]).toEqual({ referenceGroup: { id: 'g:tree', panels: [{ id: 'tree' }] }, direction: 'within', index: 1 })
+    expect(dock.positions[dock.positions.length - 1]).toEqual({ referenceGroup: strip, direction: 'within', index: 1 })
   })
 
   it('forgets the drag when it ends anywhere, and after any drop has been handled', async () => {
@@ -418,13 +434,13 @@ describe('the active view follows the shown tab', () => {
 })
 
 describe('the "+" menu opens views in its own strip', () => {
-  const group = { id: 'g2' } as never
-  const entry = (id: string) => v.plusMenu(s.getApp(), [], '/Users/demo/x', { group }).find((e) => e.kind === 'item' && e.id === id) as import('./menuNav').MenuItem
+  const strip = () => dock.getPanel('tree')!.group
+  const entry = (id: string) => v.plusMenu(s.getApp(), [], '/Users/demo/x', { group: strip() as never }).find((e) => e.kind === 'item' && e.id === id) as import('./menuNav').MenuItem
   const last = () => dock.positions[dock.positions.length - 1]
 
   it('New view here lands as a tab of the group the "+" belongs to', () => {
     entry('newView').onSelect!({ alt: false })
-    expect(last()).toEqual({ referenceGroup: group, direction: 'within' })
+    expect(last()).toEqual({ referenceGroup: strip(), direction: 'within' })
     expect(s.getApp().root).toBe('/Users/demo/x')
   })
 
@@ -432,16 +448,60 @@ describe('the "+" menu opens views in its own strip', () => {
     fs.dialog = '/Users/demo/y'
     entry('openFolder').onSelect!({ alt: false })
     await flush()
-    expect(last()).toEqual({ referenceGroup: group, direction: 'within' })
+    expect(last()).toEqual({ referenceGroup: strip(), direction: 'within' })
     ;(entry('recent').sub!.find((e) => e.kind === 'item') as import('./menuNav').MenuItem).onSelect!({ alt: true })
     await flush()
     expect(dock.positions).toHaveLength(2)
-    expect(last()).toEqual({ referenceGroup: group, direction: 'within' })
+    expect(last()).toEqual({ referenceGroup: strip(), direction: 'within' })
   })
 
-  it('Cmd-T and View > New Files view keep the home position', () => {
-    v.handleViewKey(keyEvent('t'), free)
+  it('a group that has closed since the menu was built gives the home position instead', () => {
+    d.newViewHere('/Users/demo/x', { group: { id: 'gone', panels: [] } as never })
     expect(last()).toEqual({ referencePanel: 'tree', direction: 'within' })
+  })
+
+  it('Cmd-T and Cmd-O open in the strip of the active view; View > New Files view keeps the home position', async () => {
+    d.newViewHere('/Users/demo/b', { group: dock.getPanel('viewer')!.group as never })
+    const other = dock.getPanel('tree:2')!.group
+    expect(other).not.toBe(strip())
+    v.handleViewKey(keyEvent('t'), free)
+    expect(last()).toEqual({ referenceGroup: other, direction: 'within' })
+    fs.dialog = '/Users/demo/c'
+    v.handleViewKey(keyEvent('o'), free)
+    await flush()
+    expect(last()).toEqual({ referenceGroup: other, direction: 'within' })
+    d.addFilesPane('/Users/demo/d')
+    expect(last()).toEqual({ referencePanel: 'tree', direction: 'within' })
+  })
+})
+
+describe('the "+" menu of a strip', () => {
+  const on = { master: true, move: true, copy: true }
+  const notes = (list: import('./menuNav').MenuEntry[] | null) => list!.filter((e) => e.kind === 'note').map((e) => (e as { text: string }).text)
+
+  it('is built for the view the strip shows and opens views in that strip', () => {
+    d.newViewHere('/Users/demo/b', { group: dock.getPanel('viewer')!.group as never })
+    const g = dock.getPanel('tree:2')!.group
+    const list = v.stripMenu(s.getApp(), g as never, on)!
+    const item = list.find((e) => e.kind === 'item' && e.id === 'newView') as import('./menuNav').MenuItem
+    expect(item.title).toBe('A new view of /Users/demo/b')
+    item.onSelect!({ alt: false })
+    expect(dock.positions[dock.positions.length - 1]).toEqual({ referenceGroup: g, direction: 'within' })
+  })
+
+  it('is absent while the strip shows another pane', () => {
+    expect(v.stripMenu(s.getApp(), dock.getPanel('viewer')!.group as never, on)).toBeNull()
+    expect(v.stripMenu(s.getApp(), { panels: [] } as never, on)).toBeNull()
+  })
+
+  it.each([
+    ['file operations on', on, ['Or drag a folder onto the tab strip']],
+    ['only copying allowed', { master: true, move: false, copy: true }, ['Or drag a folder onto the tab strip']],
+    ['only moving allowed', { master: true, move: true, copy: false }, ['Or drag a folder onto the tab strip']],
+    ['file operations off', { master: false, move: true, copy: true }, []],
+    ['moving and copying off', { master: true, move: false, copy: false }, []],
+  ])('shows the drag hint only when the tree drags folders: %s', (_what, ops, want) => {
+    expect(notes(v.stripMenu(s.getApp(), dock.getPanel('tree')!.group as never, ops))).toEqual(want)
   })
 })
 

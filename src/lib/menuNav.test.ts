@@ -111,10 +111,12 @@ describe('submenus', () => {
     expect(out.nav).toEqual(inSub(1))
   })
 
-  it('removing a row that is not the last keeps focus at the same place', () => {
+  it('removing a row that is not the last keeps focus at the same place, as a new state so focus moves to the next row', () => {
     const rows: MenuEntry[] = [item('m', { sub: [item('x', { onRemove: () => undefined }), item('y'), item('z')] })]
     const nav: MenuNav = { open: true, index: 0, sub: 0, subIndex: 0 }
-    expect(menuKey(nav, rows, 'Delete')).toEqual({ nav: { ...nav, subIndex: 0 }, remove: [0, 0] })
+    const out = menuKey(nav, rows, 'Delete')!
+    expect(out).toEqual({ nav: { ...nav, subIndex: 0 }, remove: [0, 0] })
+    expect(out.nav).not.toBe(nav)
   })
 
   it('removing the only row leaves nothing focused, so focus goes to the panel', () => {
@@ -134,6 +136,11 @@ describe('submenus', () => {
     expect(menuKey({ open: true, index: 1, sub: null, subIndex: -1 }, rows, 'Delete')).toEqual({
       nav: { open: true, index: 0, sub: null, subIndex: -1 }, remove: [1],
     })
+    const middle: MenuEntry[] = [item('a'), item('r', { onRemove: () => undefined }), item('b')]
+    const nav: MenuNav = { open: true, index: 1, sub: null, subIndex: -1 }
+    const out = menuKey(nav, middle, 'Delete')!
+    expect(out).toEqual({ nav, remove: [1] })
+    expect(out.nav).not.toBe(nav)
   })
 
   it('Tab closes from inside a submenu too', () => {
