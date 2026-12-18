@@ -35,7 +35,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/FileOpsUI.tsx`, `src/SettingsMenu.tsx` | the Undo toast, the conflict dialog, Cmd-Z handling and the Edit menu swap; the toolbar Settings popup |
 | `src/lib/settings.ts`, `settingsStore.ts` | program settings (`fileOps` switches), validated on load (unit tested), and the live store the tree reads |
 | `src/lib/noteSaver.ts`, `keys.ts`, `themeModel.ts` | note saving (one write at a time, flush on close, drafts), the typing-in-a-field check, theme types |
-| `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview; links open in the browser |
+| `src/panes/MarkdownView.tsx` | rendered Markdown for the viewer and the note preview, in its `.markdown` box; headings get `user-content-` ids; `MdLink` renders each link |
+| `src/lib/mdLinks.ts`, `headings.ts`, `followLink.ts` | Markdown links: `resolveLink` (pure: href and viewed file to a web URL, a file with a line or heading, a same-document heading, or nothing), GitHub heading slugs and the rehype plugin that sets ids, and following a link (root checks, `openFile`, notices) (unit tested) |
 | `src/lib/api.ts` | typed wrappers over every Tauri command |
 | `src/lib/fileKind.ts` | extension to viewer mapping, csv parser, formatters (unit tested) |
 | `src/UpdateBar.tsx`, `src/lib/releaseUpdate.ts` | the update status and Check for update button (hidden in dev mode): the local updater's progress, or for a downloaded build the release check, the install confirm and its states (`releaseUpdate.ts`, unit tested, no I/O) |
@@ -113,6 +114,14 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   - `margin.theme.v1`: dark, light or system.
   File-operation undo history is per session and not saved. Add a new field to its checker too. Renaming or
   reshaping one needs a new storage key version, or old saved state breaks the app on launch.
+- **Markdown links.** A link opens a file only through `openLinkedFile` in `followLink.ts`: the path resolved against
+  the viewed file's folder must be inside the open folder both as written and after `canonicalize_path` (a symlink
+  escaping the root is refused), and then goes through `openFile` like the tree. A missing file says "File not
+  found", a path outside "Outside the open folder"; a folder is revealed in the tree (`revealFolder`). `http:` and
+  `https:` open in the browser (`openUrl`); every other scheme (`mailto:`, `javascript:`, `data:`, `vbscript:`) and
+  `//host` do nothing. File and heading links render with no `href`, so a middle click or the context menu cannot
+  point the window at them; Cmd-click acts like a click. The href and resolved path appear only as tooltip text.
+  A link in a file the AI opened follows the same path and no other.
 - Run `task check` before calling a change done. It is the same gate the auto-updater applies.
 
 ## Running and shipping a change
@@ -364,5 +373,12 @@ other states. Sample data is fictional by design; never put real paths or file n
   and floating groups stay under toolbar popups, the tree's context menu (portalled to `body`), the toast, the conflict and
   sign-in dialogs, and Quick Look. Give anything new a `--z-*` value, not a raw number.
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.
+- Markdown link details (`resolveLink`): the path part is percent-decoded once, then `.`, `..` and repeated slashes
+  collapse; a query is dropped; `#L42`, `#L42-L50` and `#L42-50` jump to line 42 through `jumpTo` (the Markdown
+  viewer switches to Source for it); any other fragment is a heading. `file.ts:42` is a file named `file.ts:42`, and
+  backslashes have no meaning. `file:` links need an empty or `localhost` host. Heading ids are GitHub's slug with
+  the `user-content-` prefix (the one footnotes use), so a heading never takes an app id; `#x` finds
+  `user-content-x` inside its own preview only. A heading in another Markdown file waits in `anchorTo` until that
+  file's preview mounts. A link that fails shows a tab notice and keeps no broken style.
 - Tabs are keyed by the path they were opened with. The bridge sends canonical paths and the tree sends the path it
   lists, so a file the tree reaches through a symlinked folder inside the root can have two tabs, one per path.

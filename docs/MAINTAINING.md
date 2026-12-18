@@ -23,6 +23,7 @@ it in writing.
 | Every git process runs through `git_ops::Git`, which applies `repo_guard` so a repository's own config cannot run a program. | `git_ops.rs` (`impl Git`, `repo_guard`) | `no_repository_config_vector_runs_a_program`, `repo_guard_*` |
 | The release updater downloads only from `jpoirier-nfit/margin`, follows redirects only to GitHub hosts, sends no credentials, and verifies the `.sha256` before mounting. | `release_update::REPO`, `API_URL`, `check_url`, `check_redirect`, `parse_checksum` | `release_update.rs` tests (fakes and temp folders) |
 | Network use is limited to fetch (and sign-in test), the bridge on 127.0.0.1, and the updater. | see CLAUDE.md "Network" | per module |
+| A Markdown link opens a file only through `openFile`, after the path is inside the open folder as written and once canonical; only `http:` and `https:` leave the app, through `openUrl`. | `followLink.ts` `openLinkedFile`, `mdLinks.ts` `resolveLink` | `followLink.test.ts`, `mdLinks.test.ts`, `MarkdownView.test.tsx` |
 | No personal data, secrets, tokens, real paths or internal company names in this public repo, including test fixtures and screenshot data (`src/screenshot/fake.ts` is fictional by design). | review | review (section 4 checklist) |
 
 ## 2. Map of the code
@@ -51,6 +52,7 @@ it in writing.
 |---|---|
 | app shell and toolbar | `App.tsx`, `main.tsx`, `ToolbarExtras.tsx`, `SettingsMenu.tsx`, `UpdateBar.tsx`, `ConnectClaude.tsx`, `AiPresence.tsx` |
 | panes (one dockview panel each) | `panes/TreePane.tsx`, `ViewerPane.tsx`, `RecentPane.tsx`, `ChangesPane.tsx`, `GitPane.tsx`, `DiffView.tsx`, `NoteEditor.tsx`, `MarkdownView.tsx` |
+| Markdown links and headings | `lib/mdLinks.ts` (pure resolver), `lib/headings.ts` (slugs, heading ids, scroll), `lib/followLink.ts` (root checks, then `openFile`) |
 | layout | `lib/dock.ts`, `lib/dockLayout.ts`, `lib/panes.ts`, `lib/treePanes.ts`, `PaneActions.tsx` |
 | state | `lib/store.ts` (app store), `lib/gitStore.ts`, `lib/fileOpsStore.ts`, `lib/settingsStore.ts`, `lib/hiddenStore.ts`; `lib/persisted.ts` validates every saved key |
 | tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `PinBar.tsx` |
@@ -312,6 +314,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | `.git/index` changes are filtered as noise, so a staging-only change does not refresh the git panes | `src-tauri/src/lib.rs` `is_noise` and its test asserting `/.git/index` is noise |
 | An intermittent cargo test failure is unexplained. The test helper `free_port` picks ports below the ephemeral range to avoid the most likely race; whether that is the cause is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
 | Two mutants in the AI presence work survive because they sit inside a React effect; killing them needs a DOM test dependency | PR #5 |
+| The same holds for Markdown links: removing the `PendingHeading` effect in `MarkdownView.tsx` (a heading in another file) or passing no `path` from `TextBody` in `ViewerPane.tsx` survives the tests | `src/panes/MarkdownView.tsx`, `src/panes/ViewerPane.tsx` |
 | `margin_get_state` and `margin_list_notes` walk the whole root on every call (`fs_ops::recent_files`); slow on large trees | `bridge.rs` `get_state`, `list_notes`; a speed pass is on branch `perf/NO-JIRA-fast-bridge-reads` (local branch, not a PR; the evidence becomes its PR number once opened) |
 
 ### Planned work
@@ -328,5 +331,5 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 ### Not verified in a live window
 
 Real drag and drop, native menus, Cmd-W/Cmd-Q handling, the quit guard's prompt, real 1Password and `gh`
-prompts, a real Trash round trip (PR #1); the AI presence layout, live event and Option-click (PR #5).
+prompts, a real Trash round trip (PR #1); the AI presence layout, live event and Option-click (PR #5); Markdown link clicks, the line jump and the heading scroll.
 Agents check layout through `SCENE=... scripts/screenshot.sh` renders only; live behaviour needs the owner.

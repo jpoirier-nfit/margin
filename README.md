@@ -33,7 +33,9 @@ the hosts you approve. A repository whose own settings would run a program durin
 
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
-Spreadsheets as real tables. Even files that aren't text.
+Spreadsheets as real tables. Even files that aren't text. In Markdown, a link to another file in the open folder
+opens it in Margin (`#L42` lands on that line), a `#heading` link scrolls to the heading, and a web link opens in
+your browser.
 
 **Search everything.**
 One search box finds a file by name or by what's written inside it. Click a result and you land on the exact line.
