@@ -22,7 +22,8 @@ it in writing.
 | The bridge token is never printed, logged or sent to the UI. | `bridge::Config` (Debug hides it), `bridge.json` written 0600 by `write_config` | `config_debug_output_hides_the_token`, `no_payload_the_ui_gets_carries_the_token`, `config_file_is_0600_even_over_a_leftover_temp_file_or_symlink` |
 | Every git process runs through `git_ops::Git`, which applies `repo_guard` so a repository's own config cannot run a program. | `git_ops.rs` (`impl Git`, `repo_guard`) | `no_repository_config_vector_runs_a_program`, `repo_guard_*` |
 | The release updater downloads only from `jpoirier-nfit/margin`, follows redirects only to GitHub hosts, sends no credentials, and verifies the `.sha256` before mounting. | `release_update::REPO`, `API_URL`, `check_url`, `check_redirect`, `parse_checksum` | `release_update.rs` tests (fakes and temp folders) |
-| Network use is limited to fetch (and sign-in test), the bridge on 127.0.0.1, and the updater. | see CLAUDE.md "Network" | per module |
+| Network use is limited to fetch (and sign-in test), the bridge on 127.0.0.1, the updater, and the web pane probe (a TCP connect to a loopback port). | see CLAUDE.md "Network" | per module |
+| Web panes get no IPC, never the bridge token, and show only http(s) on 127.0.0.1, localhost or [::1]. `checkWebUrl` is the single validator, mirrored in Rust; frames navigate only where it allows. | `src/lib/webUrl.ts`, `web_pane::check_url`, `may_navigate` in `lib.rs`, `WEB_FRAME_SANDBOX` in `panes/WebPane.tsx`, the CSP `frame-src` | `webUrl.test.ts` and `check_url_agrees_with_the_frontend_on_every_shared_case` (shared `webUrlCases.json`), `frames_may_go_only_to_the_app_or_an_allowed_web_pane_address`, `no_capability_reaches_a_web_page_and_there_is_no_global_tauri`, `the_app_frames_only_the_asset_protocol_and_the_three_loopback_hosts`, `WebPane.test.tsx` |
 | No personal data, secrets, tokens, real paths or internal company names in this public repo, including test fixtures and screenshot data (`src/screenshot/fake.ts` is fictional by design). | review | review (section 4 checklist) |
 
 ## 2. Map of the code
@@ -43,6 +44,7 @@ it in writing.
 | `bridge.rs` | the local MCP server: auth, tools, `bridge.json`, the activity record |
 | `release_update.rs` | release check and install logic behind the `Net` and `Tools` traits |
 | `release_sys.rs` | the real HTTPS client and system tools (`hdiutil`, `ditto`, `codesign`, `xattr`) |
+| `web_pane.rs` | the web pane address rule (`check_url`) and the server probe |
 | `main.rs` | entry point, calls `lib::run` |
 
 ### Frontend, `src/`
@@ -57,6 +59,7 @@ it in writing.
 | bridge and AI presence | `lib/bridge.ts`, `lib/presence.ts`, `AiPresence.tsx` |
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |
 | Tauri command wrappers | `lib/api.ts` (every command, typed) |
+| web panes | `panes/WebPane.tsx`, `WebPaneSettings.tsx`, `lib/webUrl.ts`, `lib/webUrlCases.json`, `lib/webBookmarks.ts`, `lib/webPanes.ts`; guide in [WEB-PANES.md](WEB-PANES.md) |
 | screenshots | `src/screenshot/` (fake project), `scripts/screenshot.sh` |
 
 ### What to read first for a common change
@@ -66,6 +69,7 @@ it in writing.
 | add or change a bridge tool | section 1 table; `bridge.rs` `handle`, `tool_definitions`, `call_tool`, `confine`; the pin test `tools_list_has_five_read_only_tools_with_schemas`; `lib/bridge.ts` if the UI reacts. A tool that writes is out of scope without the owner. |
 | add a pane | `lib/panes.ts` (ids, layout repair), `lib/dock.ts` (View menu), an existing pane such as `panes/RecentPane.tsx`; panes share state through stores, never directly |
 | add a filesystem or git query | CLAUDE.md "Rules": `fs_ops.rs` or `git_ops.rs` (through `Git`) with a test, a thin `async` command in `lib.rs`, a wrapper in `lib/api.ts` |
+| change what a web pane may show or do | section 1 table; CLAUDE.md "Web panes get no IPC"; `lib/webUrl.ts` with `webUrlCases.json` and `web_pane.rs` together; `WEB_FRAME_SANDBOX`; [WEB-PANES.md](WEB-PANES.md). Widening the allowlist or the sandbox needs the owner. |
 | add a persisted setting | CLAUDE.md "Persisted state"; `lib/persisted.ts` and its tests; a reshape needs a new key version |
 | change the updater | CLAUDE.md "Network" and "Running and shipping"; `release_update.rs` (logic, tested with fakes), `release_sys.rs` (real tools, ignored tests), `UpdateBar.tsx`, `lib/releaseUpdate.ts` |
 | change the release | CLAUDE.md "Releasing"; `.github/workflows/cut-release.yml`, `release.yml`, `scripts/release-lib.sh`, `scripts/bump-version.sh`, and the step tests `scripts/test-cut-release.sh` |
@@ -187,6 +191,13 @@ Write paths (`notes_ops.rs`, `file_ops.rs`):
       `OpenOptions`, `rename`, `remove_`.
 - [ ] Operations run only in a root in `OPEN_ROOTS`, never home, above it, `/` or a system folder.
 - [ ] Nothing is deleted permanently; renames stay `RENAME_EXCL`; partial multi-item failures put items back.
+
+Web panes:
+
+- [ ] `checkWebUrl` and `web_pane::check_url` change together, and a new case goes in `webUrlCases.json`.
+- [ ] The frame's sandbox gains no `allow-top-navigation*`, `allow-popups*`, `allow-downloads` or `allow-modals`; no
+      capability names a remote URL; `withGlobalTauri` stays off; `frame-src` stays the loopback hosts.
+- [ ] Every frame `src` comes from `resolveWebPane`, which checks the address again.
 
 Git:
 

@@ -64,6 +64,7 @@ const SHORTCUTS: [string, string][] = [
   ['Option-drag', 'Copy instead of move when dropping on a folder'],
   ['Delete, Cmd-Backspace', 'Move the selection to the Trash'],
   ['Cmd-Z, Cmd-Shift-Z', 'Undo and redo file operations (outside text fields)'],
+  ['In a web pane', 'Keys go to the page; Cmd-W and Undo leave Margin alone. How to write one: Settings, Web panes'],
 ]
 
 export function ShortcutsHelp() {

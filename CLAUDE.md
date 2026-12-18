@@ -18,6 +18,9 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/panes/` | one dockview panel each: `TreePane` (the files tree, under a breadcrumb of its root (`Breadcrumb`, with the pure path logic in `lib/crumbs.ts` and the navigation in `lib/paneNav.ts`) and a `..` row (`UpRow`), with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
 | `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
+| `src/panes/WebPane.tsx`, `src/WebPaneSettings.tsx` | a web pane (`web:<n>`): the sandboxed frame, its header (address, Reload, Open in browser), the server-down message with Retry, the lock mark and the locked-close question; the Web panes section of Settings and of the View menu |
+| `src/lib/webUrl.ts`, `webUrlCases.json`, `webBookmarks.ts`, `webPanes.ts` | `checkWebUrl`, the one address rule for web panes, and its shared cases; bookmark list logic and parsing; what a pane loads (`resolveWebPane`), locking, closing and its load steps (`webPaneStep`) (unit tested, no I/O) |
+| `src-tauri/src/web_pane.rs` | `check_url`, the address rule in Rust (the navigation guard and the probe use it), and `probe`, a TCP connect to the page's port with nothing sent |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/syncFailure.ts`, `panes/SyncFailureView.tsx` | a failed fetch as the UI shows it: kinds, backoff per kind, the calm message with Copy buttons |
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
@@ -86,8 +89,18 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   asking. The release updater (`release_update.rs`) writes only outside reviewed trees: the app bundle it
   replaces, a staging folder next to it, `previous/Margin.app`, `installed-release` and `update-status.json` in
   the state dir, and a download folder in `~/Library/Caches/Margin/release-update/`.
-- **Network.** Margin reaches the network in three places only: `git_ops::fetch` (and the sign-in test), the
-  bridge (127.0.0.1 only), and the release updater. The updater sends only unauthenticated HTTPS GETs to
+- **Web panes get no IPC.** A web pane's page is an iframe sandboxed to `allow-scripts allow-same-origin
+  allow-forms` (`WEB_FRAME_SANDBOX`). Tauri injects its scripts and invoke key into the main frame only, the frame's
+  origin is never the app's (`checkWebUrl` refuses `appOrigin`), and no capability lists a remote URL
+  (`no_capability_reaches_a_web_page_and_there_is_no_global_tauri`). Do not add `allow-top-navigation*`,
+  `allow-popups*`, a `remote` capability or `withGlobalTauri`. `checkWebUrl` (`webUrl.ts`) is the single validator,
+  mirrored by `web_pane::check_url`; both run `webUrlCases.json`. Every frame navigation passes `may_navigate` in
+  `lib.rs`, which emits `web-pane-blocked` for a refused one. The CSP's `frame-src` lists only the asset protocol and
+  the three loopback hosts. The bridge cannot open or drive a web pane; it reports one as a pane of kind `other`.
+- **Network.** Margin reaches the network in four places only: `git_ops::fetch` (and the sign-in test), the
+  bridge (127.0.0.1 only), the release updater, and the web pane probe (`web_pane::probe`, a TCP connect to
+  127.0.0.1 or ::1 on an address `check_url` allows, closed at once with nothing sent; the page itself is loaded by
+  the frame). The updater sends only unauthenticated HTTPS GETs to
   `api.github.com` (`/repos/jpoirier-nfit/margin/releases/latest`; a redirect may lead only to
   `api.github.com`) and to release downloads on `github.com` (a redirect may lead only to `github.com`,
   `objects.githubusercontent.com` or `release-assets.githubusercontent.com`), at most 5 redirects, each https
@@ -105,11 +118,14 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
     `hidden: true` while it is a chip),
     checked field by field in `persisted.ts`. Back/forward history is per session and not saved.
   - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored. A
-    split pane is saved in it as `split:<n>` with its file in `params.path`.
+    split pane is saved in it as `split:<n>` with its file in `params.path`, a web pane as `web:<n>` with its
+    bookmark id in `params.bookmark` (at most `MAX_WEB_PANES`, 6, kept by `capWebPanes`; `restoreLayout` in
+    `dock.ts`).
   - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
   - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
   - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
-  - `margin.settings.v1`: `fileOps` switches (`parseSettings` in `settings.ts`).
+  - `margin.settings.v1`: `fileOps` switches and `webBookmarks` (`parseSettings` in `settings.ts`, `parseBookmarks`
+    in `webBookmarks.ts`, which drops each entry whose id, name or address fails its check).
   - `margin.theme.v1`: dark, light or system.
   File-operation undo history is per session and not saved. Add a new field to its checker too. Renaming or
   reshaping one needs a new storage key version, or old saved state breaks the app on launch.
@@ -336,8 +352,8 @@ tabs belong to their root, so another root's chips appear when that root is open
 ## Screenshots
 
 `task screenshot` renders `docs/screenshot.png` from the real UI and the fake project in `src/screenshot/fake.ts`
-(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|authdialog|repos|float|balance|maximize|minimums|dragover|dragover-light|ops|hidden|popups|files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast bash scripts/screenshot.sh <out.png>` renders
-other states. Sample data is fictional by design; never put real paths or file names in it.
+(needs Google Chrome). `SCENE=notes|search|diff|pins|light|create|reopen|tabs|doctabs|git|fetcherror|authdialog|repos|float|balance|maximize|minimums|dragover|dragover-light|ops|hidden|popups|files-drag|files-menu|files-conflict|files-settings|files-settings-light|files-toast|web|web-down|web-settings bash scripts/screenshot.sh <out.png>` renders
+other states (`web` needs a page served on 127.0.0.1:8080, see `docs/WEB-PANES.md`). Sample data is fictional by design; never put real paths or file names in it.
 
 ## Gotchas
 
@@ -347,7 +363,7 @@ other states. Sample data is fictional by design; never put real paths or file n
   (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths. The asset
   protocol picks a MIME type from a file's bytes, so the viewer frames a `.pdf` only after checking it starts
   with `%PDF-`. `tauri.conf.json` sets a CSP for the app window (none in dev); a navigation guard in `lib.rs`
-  keeps the window on the app.
+  keeps the window and its frames on the app and the web pane addresses.
 - Markdown images on the web (`http://`, `https://`, `//`) render as a "click to load" button in `MarkdownView`,
   per image and not remembered; `remoteImageUrl` in `src/lib/remoteImage.ts` decides what counts as remote. A
   clicked image is fetched over https, because `img-src` allows `https:` and not `http:`. The tradeoff: once

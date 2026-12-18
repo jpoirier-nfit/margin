@@ -70,6 +70,12 @@ One click on *Connect Claude* gives Claude Code a way to see what you have open 
 file in the open folder (files like `.env` included), and bring up a file, a diff or a side-by-side pane for you. It
 can change what Margin shows, never a file.
 
+**Your local tools beside your files.**
+Bookmark a page served on your own machine (http or https on 127.0.0.1, localhost or [::1]) in *Settings* and
+open it in a web pane: a dashboard, a build status page, a docs preview. The page runs sandboxed, with no access to
+Margin, your files or the Claude bridge, and cannot leave those addresses. Lock a bookmark to keep its pane open.
+How to write one: [docs/WEB-PANES.md](docs/WEB-PANES.md).
+
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
 Preview always stay. Clutter like `.DS_Store` is dimmed and kept out of your lists. Dark and light themes.
