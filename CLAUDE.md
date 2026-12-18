@@ -13,6 +13,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | path | what |
 |---|---|
 | `src/main.tsx` | entry; an `ErrorBoundary` shows a render crash with Reload and a reset of saved `margin.*` state |
+| `src/frameGuard.ts` | imported first by `main.tsx`; clears the page and stops if the app is loaded inside a frame |
 | `src/App.tsx` | toolbar (root picker, search, View menu, Settings, Connect Claude), dockview pane layout (saved to localStorage) |
 | `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
 | `src/panes/` | one dockview panel each: `TreePane` (the files tree, under a breadcrumb of its root (`Breadcrumb`, with the pure path logic in `lib/crumbs.ts` and the navigation in `lib/paneNav.ts`) and a `..` row (`UpRow`), with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
@@ -95,12 +96,17 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   (`no_capability_reaches_a_web_page_and_there_is_no_global_tauri`). Do not add `allow-top-navigation*`,
   `allow-popups*`, a `remote` capability or `withGlobalTauri`. `checkWebUrl` (`webUrl.ts`) is the single validator,
   mirrored by `web_pane::check_url`; both run `webUrlCases.json`. Every frame navigation passes `may_navigate` in
-  `lib.rs`, which emits `web-pane-blocked` for a refused one. The CSP's `frame-src` lists only the asset protocol and
-  the three loopback hosts. The bridge cannot open or drive a web pane; it reports one as a pane of kind `other`.
+  `lib.rs` (`guard_navigation`), which emits `web-pane-blocked` for a refused one. The guard cannot tell frames apart,
+  so what it lets any frame reach is the app document, `about:`, an `asset://localhost` file that starts with
+  `%PDF-` (`is_pdf_asset`) and a `check_url` address; keep that list that short. `on_page_load` (main frame only)
+  sends the window back to the app if it ever shows anything else (`is_app_document`). The CSP's `frame-src` lists
+  `asset:` and the three loopback hosts and sets `frame-ancestors 'none'`, but WebKit does not apply
+  `frame-ancestors` to the custom scheme, so `src/frameGuard.ts`, imported first in `main.tsx`, stops the app
+  from running inside a frame. The bridge cannot open or drive a web pane; it reports one as a pane of kind `other`.
 - **Network.** Margin reaches the network in four places only: `git_ops::fetch` (and the sign-in test), the
   bridge (127.0.0.1 only), the release updater, and the web pane probe (`web_pane::probe`, a TCP connect to
-  127.0.0.1 or ::1 on an address `check_url` allows, closed at once with nothing sent; the page itself is loaded by
-  the frame). The updater sends only unauthenticated HTTPS GETs to
+  127.0.0.1 or ::1 on an address `check_url` allows, closed at once with nothing sent, at most `MAX_PROBES` (4) at
+  once; the page itself is loaded by the frame). The updater sends only unauthenticated HTTPS GETs to
   `api.github.com` (`/repos/jpoirier-nfit/margin/releases/latest`; a redirect may lead only to
   `api.github.com`) and to release downloads on `github.com` (a redirect may lead only to `github.com`,
   `objects.githubusercontent.com` or `release-assets.githubusercontent.com`), at most 5 redirects, each https
@@ -124,7 +130,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
   - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
   - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
-  - `margin.settings.v1`: `fileOps` switches and `webBookmarks` (`parseSettings` in `settings.ts`, `parseBookmarks`
+  - `margin.settings.v1`: `fileOps` switches, `webBookmarks` and `webBookmarkSeq`, the counter
+    bookmark ids come from so a deleted id is never reused (`parseSettings` in `settings.ts`, `parseBookmarks`
     in `webBookmarks.ts`, which drops each entry whose id, name or address fails its check).
   - `margin.theme.v1`: dark, light or system.
   File-operation undo history is per session and not saved. Add a new field to its checker too. Renaming or
@@ -363,7 +370,7 @@ other states (`web` needs a page served on 127.0.0.1:8080, see `docs/WEB-PANES.m
   (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths. The asset
   protocol picks a MIME type from a file's bytes, so the viewer frames a `.pdf` only after checking it starts
   with `%PDF-`. `tauri.conf.json` sets a CSP for the app window (none in dev); a navigation guard in `lib.rs`
-  keeps the window and its frames on the app and the web pane addresses.
+  keeps the window and its frames on the app, PDF files and the web pane addresses.
 - Markdown images on the web (`http://`, `https://`, `//`) render as a "click to load" button in `MarkdownView`,
   per image and not remembered; `remoteImageUrl` in `src/lib/remoteImage.ts` decides what counts as remote. A
   clicked image is fetched over https, because `img-src` allows `https:` and not `http:`. The tradeoff: once

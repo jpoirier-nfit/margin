@@ -41,17 +41,31 @@ It can:
 
 It cannot:
 
-- call Margin: the frame gets none of the app's scripts, so it has no access to Tauri commands (`invoke`,
-  `__TAURI__`), and its address is a different origin from Margin's window, so it cannot reach the window's
-  scripts. Tauri refuses any command from a page that is not the app itself, since no capability names a remote
-  address.
-- read your files: the frame cannot reach the app's file access, and the file previews Margin serves answer only
-  the app's own origin
+- call Margin. Tauri puts its scripts and the key every command needs into Margin's own page only, so the frame has
+  no `invoke`, no `__TAURI__` and no key, and its address is a different origin from Margin's window, so it cannot
+  reach the window's scripts. WebKit still lets every frame post to the `ipc` message handler wry registers
+  (`window.webkit.messageHandlers.ipc`); Tauri drops such a message for its missing key and would refuse the command
+  anyway, since no capability names a remote address. Each dropped message prints the expected key to Margin's
+  standard error. A page cannot read that output (it goes to the terminal running `task dev`, and nowhere for the
+  installed app); the key is made at launch and stays the same until Margin quits.
+- read the contents of your files. A frame may show a local file only when the file starts with `%PDF-`, the check
+  the preview makes before it shows a PDF; any other local file is refused, whatever its name. The files Margin
+  serves answer only Margin's own origin, so a page's own requests for them fail.
 - reach the Claude bridge: the bridge token is never in the UI. The AI has no tool that opens, reads or drives a
   web pane.
-- leave the allowed addresses: every navigation of the frame, a redirect included, goes through the same check, and
-  one that fails is cancelled with a notice in the pane
-- replace Margin's window, open popups or new windows, download files or show alert dialogs
+- leave the allowed addresses: each navigation of the frame or a frame inside it, a redirect included, goes through
+  Margin's check, and one that fails is cancelled with a notice in the pane. The check also lets a frame go to
+  Margin's own page (`tauri://localhost`), a PDF as above and `about:blank`; Margin's page refuses to run inside a
+  frame.
+- replace Margin's window, open popups or new windows, download files or show alert dialogs. If the window itself
+  ever shows anything but Margin's page, Margin loads its page again.
+
+What the page can still learn: it can embed a local file as an image, script or media element. It cannot read the
+file, but whether the element loads tells it whether the file exists and, for an image, its size. Margin's previews
+need any file to be servable this way, so this is not closed; treat a web pane like a browser tab on your machine.
+
+In dev mode (`task dev`) the app itself is served from `http://localhost:1420`. A pane refuses that address, but a
+page could put it in a frame of its own; Margin's page refuses to run there too.
 
 Margin itself sends nothing to the page. Before it loads the frame it opens a TCP connection to the page's port and
 closes it again, to tell a stopped server from a slow page.
@@ -89,6 +103,8 @@ Notes:
   as its address stays on the allowed hosts. Reload in the pane header loads the bookmark's address again.
 - **No secrets in cookies.** The page runs with the cookies and storage of its origin, shared with any other page
   on that host and port. Do not rely on a web pane to keep a secret apart from other local pages.
+- **Undo and Select All inside the page.** Margin's Edit menu items for Undo, Redo and Select All do nothing while a
+  web pane has focus, so Cmd-Z, Cmd-Shift-Z and Cmd-A do not reach a text field in the page. Copy, cut and paste work.
 - **Hidden tabs are not loaded.** Only the pane in front has a frame. Switching to another tab removes the frame,
   and switching back loads the page again, so a page that polls stops polling while hidden. Keep state you want
   to survive that on the server or in the page's storage.
@@ -107,7 +123,9 @@ A locked bookmark's pane:
 - asks before its tab's x (or a middle click) closes it
 - stays open through View, Reset layout
 
-Every web pane, locked or not, is saved with the layout and comes back on launch. On launch the pane looks up its
+Deleting or unlocking a locked bookmark in Settings asks first. Every web pane, locked or not, is saved with the
+layout and comes back on launch; when a saved layout holds more than 6, locked ones are kept first, and any locked
+one that does not fit is named in a notice. On launch the pane looks up its
 bookmark again and checks the address again: a removed bookmark or an address that no longer passes the check shows
 an error in the pane and loads nothing.
 
@@ -119,9 +137,10 @@ Select All do not undo file operations.
 | what you see | why, and what to do |
 |---|---|
 | "Nothing is answering at ..." with Retry | No server listens on that port. Start it, check the port, then Retry. |
-| "Blocked a page in a web pane from going to ..." | The page or its server tried to go to an address outside the allowed hosts, often a redirect to a login page or to `0.0.0.0`. Change the server to stay on 127.0.0.1, localhost or [::1]. Open in browser shows the page outside Margin. |
+| "Blocked a page in a web pane from going to ..." (shown in the web pane in front, or the only one on screen) | The page or its server tried to go to an address outside the allowed hosts, often a redirect to a login page or to `0.0.0.0`. Change the server to stay on 127.0.0.1, localhost or [::1]. Open in browser shows the page outside Margin. |
 | "This address is not allowed" | The bookmark's address no longer passes the check, or it is Margin's own address. Edit the bookmark. |
 | "This bookmark was removed" | The pane's bookmark was deleted. Close the pane, or add the bookmark again. |
 | The page loads but scripts or styles are missing | An `https://` page that loads `http://` resources from another host is blocked as mixed content, as in a browser. Serve the page and its resources over the same scheme. |
+| "More than 4 servers are being checked at once" after Retry | Margin checks at most 4 servers at a time. Retry again. |
 | A blank pane that stays on Loading | The server accepted the connection but has not answered. Check its log, then Reload. |
 | The page starts over when you switch tabs | Hidden panes are not loaded (see above). |
