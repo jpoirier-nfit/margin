@@ -357,7 +357,7 @@ describe('what the owner made this session, which the tree keeps on screen', () 
     const { treeRows } = await import('./treeFilter')
     const { selectAll } = await import('./treeSelection')
     const listing = [{ path: '/r/.DS_Store', hidden: true }, { path: '/r/a.md', hidden: false }]
-    const sel = selectAll(treeRows(listing, { showHidden: false, keep: [] }).map((x) => x.path))
+    const sel = selectAll(treeRows(listing, { showHidden: false, keep: [], git: {}, dirtyDirs: new Set() }).map((x) => x.path))
     await ops.perform('/r', { op: 'trash', paths: sel.paths })
     expect(fs.list()).toEqual(['/T/1-a.md', '/r/.DS_Store'])
   })

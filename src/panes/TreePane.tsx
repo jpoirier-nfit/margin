@@ -13,7 +13,8 @@ import {
   undo, useFileOps,
 } from '../lib/fileOpsStore'
 import type { FileAction } from '../lib/fileOps'
-import { useHidden } from '../lib/hiddenStore'
+import { withShowInTree } from '../lib/hidden'
+import { setHidden, useHidden } from '../lib/hiddenStore'
 import { isTextEntry } from '../lib/keys'
 import { baseNameRange, nameError } from '../lib/names'
 import { errorText } from '../lib/opText'
@@ -28,7 +29,7 @@ import {
   clickSelection, contextSelection, dropTarget, emptySelection, nameOf, parentOf, pasteTarget, selectAll, topLevel,
   type DropOver, type TreeSelection,
 } from '../lib/treeSelection'
-import { paneFilter, treeRows, type TreeFilter } from '../lib/treeFilter'
+import { allHiddenNote, filterOf, treeRows, type TreeFilter } from '../lib/treeFilter'
 import type { PaneView } from '../lib/treePanes'
 import { Breadcrumb } from './Breadcrumb'
 import { UpRow } from './UpRow'
@@ -40,7 +41,7 @@ interface MenuState {
 }
 
 /** What one pane's rows need to draw and handle file operations. */
-interface RowContext {
+export interface RowContext {
   pane: string
   root: string
   flags: FileOpsSettings
@@ -59,6 +60,25 @@ interface RowContext {
 /** The paths being dragged from a files pane; drag data cannot be read during dragover. */
 let dragging: string[] | null = null
 
+/** Makes the note, folder or file a "name it" row names in `parent` and returns its path. With file operations on
+ *  it goes through them so Undo covers it; otherwise the notes rules apply. New note always makes a note; only
+ *  New file takes any name. Either way the tree keeps the new item on screen for the session. */
+export async function createNamed(
+  root: string, parent: string, kind: 'note' | 'folder' | 'file', name: string, pane: string, viaOps: boolean,
+): Promise<string> {
+  if (viaOps) {
+    const action: FileAction = kind === 'folder'
+      ? { op: 'createFolder', parent, name }
+      : { op: 'createFile', parent, name, ...(kind === 'file' && { anyType: true }) }
+    const record = await perform(root, action, pane, true)
+    return record.items[0]?.to ?? parent
+  }
+  const path = kind === 'folder' ? await api.createFolder(root, parent, name) : await api.createNote(root, parent, name)
+  noteMade([path])
+  onFsChanged([path])
+  return path
+}
+
 /** The inline "name it" row shown inside the folder that will receive the new note, folder or file. */
 function NewRow({ parent, depth, pane, flags }: { parent: string; depth: number; pane: string; flags: FileOpsSettings }) {
   const app = useApp()
@@ -70,23 +90,8 @@ function NewRow({ parent, depth, pane, flags }: { parent: string; depth: number;
   const submit = async () => {
     if (!app.root || submitted.current) return
     submitted.current = true
-    const root = app.root
-    // With file operations on, new items go through them so Undo covers them; otherwise the notes rules
-    // apply. New note always makes a note; only New file takes any name.
-    const viaOps = flags.master
     try {
-      let path: string
-      if (viaOps) {
-        const action: FileAction = kind === 'folder'
-          ? { op: 'createFolder', parent, name }
-          : { op: 'createFile', parent, name, ...(kind === 'file' && { anyType: true }) }
-        const record = await perform(root, action, pane, true)
-        path = record.items[0]?.to ?? parent
-      } else {
-        path = kind === 'folder' ? await api.createFolder(root, parent, name) : await api.createNote(root, parent, name)
-        noteMade([path])
-        onFsChanged([path])
-      }
+      const path = await createNamed(app.root, parent, kind, name, pane, flags.master)
       setCreating(null)
       expand(parent)
       if (kind === 'folder') expand(path)
@@ -240,7 +245,34 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
         {dirty && <span className="dot" />}
       </div>
       {open && app.creating?.parent === entry.path && <NewRow parent={entry.path} depth={depth + 1} pane={ctx.pane} flags={ctx.flags} />}
-      {open && treeRows(children, ctx.filter).map((c) => <Node key={c.path} entry={c} depth={depth + 1} view={view} ctx={ctx} parentHidden={dim} />)}
+      {open && <TreeRows entries={children} depth={depth + 1} view={view} ctx={ctx} parentHidden={dim} />}
+    </>
+  )
+}
+
+/** One folder listing's rows: the entries the pane's filter draws, each with its open children. */
+export function TreeRows({ entries, depth, view, ctx, parentHidden = false }: {
+  entries: Entry[]
+  depth: number
+  view: PaneView
+  ctx: RowContext
+  parentHidden?: boolean
+}) {
+  return <>{treeRows(entries, ctx.filter).map((e) => <Node key={e.path} entry={e} depth={depth} view={view} ctx={ctx} parentHidden={parentHidden} />)}</>
+}
+
+/** The root listing's rows, and when the filter leaves out every entry, a note that turns hidden files on. */
+export function RootRows({ entries, view, ctx }: { entries: Entry[]; view: PaneView; ctx: RowContext }) {
+  const hidden = useHidden()
+  const note = allHiddenNote(entries, ctx.filter)
+  return (
+    <>
+      <TreeRows entries={entries} depth={0} view={view} ctx={ctx} />
+      {note && (
+        <button className="hidden-note tree-hidden-note" onClick={() => setHidden(withShowInTree(hidden, true))}>
+          {note}
+        </button>
+      )}
     </>
   )
 }
@@ -380,9 +412,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     root,
     flags,
     sel,
-    filter: paneFilter(paneId, showInTree, {
-      selection: sel.paths, selected: app.selected, cursor: view.cursor, renaming: fo.renaming, made: fo.made,
-    }),
+    filter: filterOf(paneId, showInTree, fo, app, view),
     cut: new Set(fo.clipboard?.mode === 'cut' ? fo.clipboard.paths : []),
     dropDir,
     onRowClick: (e, entry) => {
@@ -540,9 +570,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
       >
         {showsUpRow(root, home) && <UpRow onUp={nav.up} onNoDrop={clearDrop} />}
         {app.creating?.parent === root && <NewRow parent={root} depth={0} pane={paneId} flags={flags} />}
-        {treeRows(top, ctx.filter).map((e) => (
-          <Node key={e.path} entry={e} depth={0} view={view} ctx={ctx} />
-        ))}
+        <RootRows entries={top} view={view} ctx={ctx} />
       </div>
       {ops && dropHint && <div className="tree-hint">{dropHint}</div>}
       {menu && createPortal(

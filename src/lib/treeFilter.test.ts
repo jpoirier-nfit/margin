@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { paneFilter, shownInTree, treeRows, type TreeFilter } from './treeFilter'
+import { allHiddenNote, filterOf, shownInTree, treeRows, type TreeFilter } from './treeFilter'
 import { clickSelection, selectAll, emptySelection } from './treeSelection'
 
-const off: TreeFilter = { showHidden: false, keep: [] }
-const on: TreeFilter = { showHidden: true, keep: [] }
+const NONE = { git: {}, dirtyDirs: new Set<string>() }
+const off: TreeFilter = { showHidden: false, keep: [], ...NONE }
+const on: TreeFilter = { showHidden: true, keep: [], ...NONE }
+const keeping = (...keep: string[]): TreeFilter => ({ ...off, keep })
 const e = (path: string, hidden = false, isDir = false) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), hidden, is_dir: isDir })
 
 describe('shownInTree', () => {
@@ -12,11 +14,14 @@ describe('shownInTree', () => {
     ['a hidden file with the switch off', e('/r/.DS_Store', true), off, false],
     ['a hidden file with the switch on', e('/r/.DS_Store', true), on, true],
     ['a visible file with the switch on', e('/r/a.md'), on, true],
-    ['a hidden file that is kept', e('/r/.DS_Store', true), { showHidden: false, keep: ['/r/.DS_Store'] }, true],
-    ['a hidden folder holding a kept path', e('/r/__pycache__', true, true), { showHidden: false, keep: ['/r/__pycache__/x.pyc'] }, true],
-    ['a hidden file whose name only starts like a kept path', e('/r/.DS_Store', true), { showHidden: false, keep: ['/r/.DS_Store2'] }, false],
-    ['a hidden folder next to a kept sibling', e('/r/__pycache__', true, true), { showHidden: false, keep: ['/r/__pycache__x/y'] }, false],
-    ['a hidden file inside a kept folder', e('/r/kept/.DS_Store', true), { showHidden: false, keep: ['/r/kept'] }, false],
+    ['a hidden file that is kept', e('/r/.DS_Store', true), keeping('/r/.DS_Store'), true],
+    ['a hidden folder holding a kept path', e('/r/__pycache__', true, true), keeping('/r/__pycache__/x.pyc'), true],
+    ['a hidden file whose name only starts like a kept path', e('/r/.DS_Store', true), keeping('/r/.DS_Store2'), false],
+    ['a hidden folder next to a kept sibling', e('/r/__pycache__', true, true), keeping('/r/__pycache__x/y'), false],
+    ['a hidden file inside a kept folder', e('/r/kept/.DS_Store', true), keeping('/r/kept'), false],
+    ['a hidden tracked file with a git change', e('/r/x.pyc', true), { ...off, git: { '/r/x.pyc': 'modified' } }, true],
+    ['a hidden folder holding a git change', e('/r/__pycache__', true, true), { ...off, dirtyDirs: new Set(['/r/__pycache__']) }, true],
+    ['a hidden file next to a git change', e('/r/y.pyc', true), { ...off, git: { '/r/x.pyc': 'modified' }, dirtyDirs: new Set(['/r']) }, false],
   ])('%s', (_name, entry, filter, shown) => {
     expect(shownInTree(entry, filter)).toBe(shown)
   })
@@ -48,7 +53,7 @@ describe('treeRows over a whole tree', () => {
   })
 
   it('a kept file inside a hidden folder brings the folder, and the folder shows its visible children only', () => {
-    const f = { showHidden: false, keep: ['/r/__pycache__/x.pyc'] }
+    const f = keeping('/r/__pycache__/x.pyc')
     expect(drawn(LISTING, '/r', OPEN, f)).toEqual([
       '/r/__pycache__', '/r/__pycache__/x.pyc', '/r/__pycache__/readme.md', '/r/docs', '/r/docs/b.md', '/r/a.md', '/r/only-junk',
     ])
@@ -68,24 +73,52 @@ describe('treeRows over a whole tree', () => {
   })
 })
 
-describe('paneFilter', () => {
-  const parts = { selection: ['/r/s1', '/r/s2'], selected: '/r/sel', cursor: '/r/cur', renaming: { pane: 'tree', path: '/r/ren' }, made: ['/r/new'] }
+describe('filterOf', () => {
+  const fo = {
+    selections: { tree: { paths: ['/r/s1', '/r/s2'], anchor: '/r/s1' }, other: { paths: ['/r/o'], anchor: '/r/o' } },
+    renaming: { pane: 'tree', path: '/r/ren' },
+    clipboard: { mode: 'cut' as const, paths: ['/r/clip'] },
+    made: ['/r/new'],
+  }
+  const app = { selected: '/r/sel', git: { '/r/g': 'modified' }, dirtyDirs: new Set(['/r']) }
 
-  it('carries the switch and keeps the selection, the selected file, the cursor, the renaming row and what was made', () => {
-    expect(paneFilter('tree', false, parts)).toEqual({ showHidden: false, keep: ['/r/s1', '/r/s2', '/r/sel', '/r/cur', '/r/ren', '/r/new'] })
-    expect(paneFilter('tree', true, parts).showHidden).toBe(true)
+  it('carries the switch and the git state, and keeps the selection, selected file, cursor, renaming row, clipboard and what was made', () => {
+    expect(filterOf('tree', false, fo, app, { cursor: '/r/cur' })).toEqual({
+      showHidden: false, keep: ['/r/s1', '/r/s2', '/r/sel', '/r/cur', '/r/ren', '/r/clip', '/r/new'], git: app.git, dirtyDirs: app.dirtyDirs,
+    })
+    expect(filterOf('tree', true, fo, app, { cursor: null }).showHidden).toBe(true)
   })
 
-  it('keeps a row being renamed only in the pane that renames it', () => {
-    expect(paneFilter('files:2', false, parts).keep).not.toContain('/r/ren')
+  it("keeps another pane's selection and renaming row out", () => {
+    const keep = filterOf('other', false, fo, app, { cursor: null }).keep
+    expect(keep).toContain('/r/o')
+    expect(keep).not.toContain('/r/s1')
+    expect(keep).not.toContain('/r/ren')
   })
 
   it('leaves out the parts that are not set', () => {
-    expect(paneFilter('tree', false, { selection: [], selected: null, cursor: null, renaming: null, made: [] }).keep).toEqual([])
+    const empty = { selections: {}, renaming: null, clipboard: null, made: [] }
+    expect(filterOf('tree', false, empty, { ...app, selected: null }, { cursor: null }).keep).toEqual([])
   })
 
   it('a just-made hidden file stays on screen after the selection moves elsewhere', () => {
-    const f = paneFilter('tree', false, { selection: ['/r/a.md'], selected: '/r/a.md', cursor: null, renaming: null, made: ['/r/.DS_Store'] })
+    const f = filterOf('tree', false, { ...fo, made: ['/r/.DS_Store'] }, { ...app, selected: '/r/a.md' }, { cursor: null })
     expect(treeRows(LISTING['/r'], f).map((x) => x.path)).toEqual(['/r/.DS_Store', '/r/docs', '/r/a.md', '/r/only-junk'])
+  })
+
+  it('a hidden file on the cut clipboard stays on screen', () => {
+    const f = filterOf('tree', false, { ...fo, made: [], clipboard: { mode: 'cut', paths: ['/r/.DS_Store'] } }, app, { cursor: null })
+    expect(shownInTree(e('/r/.DS_Store', true), f)).toBe(true)
+  })
+})
+
+describe('allHiddenNote', () => {
+  it.each([
+    ['no entries', [], off, null],
+    ['some drawn', [e('/r/a.md'), e('/r/.DS_Store', true)], off, null],
+    ['every one left out', [e('/r/.DS_Store', true), e('/r/x.pyc', true)], off, '2 hidden. Show hidden files'],
+    ['every one hidden but the switch on', [e('/r/.DS_Store', true)], on, null],
+  ])('%s', (_name, entries, filter, note) => {
+    expect(allHiddenNote(entries, filter)).toBe(note)
   })
 })
