@@ -736,6 +736,20 @@ mod tests {
         post(&headers(&[]), &body, ui, &opened).body.unwrap()
     }
 
+    /// `call`, repeated until the list in the answer is fresh: a cold walk can outlast the cold wait
+    /// while the suite loads the disk. At most 30 s.
+    fn fresh_reply(ui: &Mutex<UiState>, tool: &str, args: Value) -> Value {
+        let flag = if tool == "margin_get_state" { "recent_stale" } else { "stale" };
+        let started = Instant::now();
+        loop {
+            let reply = call(ui, tool, args.clone());
+            if reply["result"]["structuredContent"][flag] != json!(true) || started.elapsed() > Duration::from_secs(30) {
+                return reply;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn ui_for(root: &Path) -> Mutex<UiState> {
         Mutex::new(UiState { root: Some(root.to_string_lossy().into_owned()), ..Default::default() })
     }
@@ -947,12 +961,12 @@ mod tests {
         fs::File::options().write(true).open(root.join("old.md")).unwrap().set_modified(past).unwrap();
         let ui = ui_for(&root);
 
-        let all = call(&ui, "margin_list_notes", json!({}));
+        let all = fresh_reply(&ui, "margin_list_notes", json!({}));
         let notes = all["result"]["structuredContent"]["notes"].as_array().unwrap().clone();
         let names: Vec<_> = notes.iter().map(|n| n["path"].as_str().unwrap().rsplit('/').next().unwrap().to_string()).collect();
         assert_eq!(names, ["inner.txt", "old.md"]);
 
-        let sub = call(&ui, "margin_list_notes", json!({"dir": "sub"}));
+        let sub = fresh_reply(&ui, "margin_list_notes", json!({"dir": "sub"}));
         assert_eq!(sub["result"]["structuredContent"]["notes"].as_array().unwrap().len(), 1);
         assert!(is_tool_error(&call(&ui, "margin_list_notes", json!({"dir": ".."}))));
     }
@@ -966,9 +980,9 @@ mod tests {
         fs::write(root.join(".DS_Store"), "junk").unwrap();
         let ui = ui_for(&root);
 
-        let notes = call(&ui, "margin_list_notes", json!({}));
+        let notes = fresh_reply(&ui, "margin_list_notes", json!({}));
         assert_eq!(notes["result"]["structuredContent"]["notes"].as_array().unwrap().len(), 1);
-        let state = call(&ui, "margin_get_state", json!({}));
+        let state = fresh_reply(&ui, "margin_get_state", json!({}));
         assert_eq!(state["result"]["structuredContent"]["recent_changed"].as_array().unwrap().len(), 1);
         let read = call(&ui, "margin_read_file", json!({"path": ".DS_Store"}));
         assert!(!is_tool_error(&read), "an explicit read of a hidden file still works");
@@ -986,7 +1000,7 @@ mod tests {
             dirty: true,
             pinned: vec!["/x/p.md".into()],
         });
-        let s = call(&ui, "margin_get_state", json!({}))["result"]["structuredContent"].clone();
+        let s = fresh_reply(&ui, "margin_get_state", json!({}))["result"]["structuredContent"].clone();
         assert_eq!(s["selected_file"], "/x/sel.md");
         assert_eq!(s["open_note"], "/x/note.md");
         assert_eq!(s["note_has_unsaved_edits"], true);
@@ -1575,7 +1589,7 @@ mod tests {
         let s = structured(call(&ui, "margin_get_state", json!({"recent": false})));
         assert!(s.get("recent_changed").is_none(), "{s}");
         assert_eq!((s["root"].clone(), s["note_has_unsaved_edits"].clone()), (json!(root.to_string_lossy()), json!(true)));
-        let full = structured(call(&ui, "margin_get_state", json!({"recent": true})));
+        let full = structured(fresh_reply(&ui, "margin_get_state", json!({"recent": true})));
         assert_eq!(full["recent_changed"].as_array().unwrap().len(), 1);
         assert_eq!(full["recent_stale"], false);
         assert!(is_tool_error(&call(&ui, "margin_get_state", json!({"recent": "no"}))), "a non-boolean is refused");
@@ -1606,9 +1620,10 @@ mod tests {
         let root = fs::canonicalize(d.path()).unwrap();
         fs::write(root.join("first.md"), "1").unwrap();
         let ui = ui_for(&root);
-        assert_eq!(structured(call(&ui, "margin_list_notes", json!({})))["notes"].as_array().unwrap().len(), 1);
+        assert_eq!(structured(fresh_reply(&ui, "margin_list_notes", json!({})))["notes"].as_array().unwrap().len(), 1);
         fs::write(root.join("second.md"), "2").unwrap();
-        let bound = Duration::from_secs(5) + Duration::from_secs(2);
+        // TTL, then one walk; the slack covers a suite that saturates the disk while it runs.
+        let bound = recent_cache::LIMITS.ttl + recent_cache::LIMITS.cold_wait + Duration::from_secs(10);
         let started = Instant::now();
         let (notes, recent) = loop {
             let notes = paths(&structured(call(&ui, "margin_list_notes", json!({})))["notes"]);
@@ -1631,10 +1646,10 @@ mod tests {
         fs::write(a.join("in-a.md"), "a").unwrap();
         fs::write(b.join("in-b.md"), "b").unwrap();
         let ui = ui_for(&a);
-        assert!(paths(&structured(call(&ui, "margin_get_state", json!({})))["recent_changed"])[0].ends_with("in-a.md"));
+        assert!(paths(&structured(fresh_reply(&ui, "margin_get_state", json!({})))["recent_changed"])[0].ends_with("in-a.md"));
         ui.lock().unwrap().root = Some(b.to_string_lossy().into_owned());
-        let recent = paths(&structured(call(&ui, "margin_get_state", json!({})))["recent_changed"]);
-        let notes = paths(&structured(call(&ui, "margin_list_notes", json!({})))["notes"]);
+        let recent = paths(&structured(fresh_reply(&ui, "margin_get_state", json!({})))["recent_changed"]);
+        let notes = paths(&structured(fresh_reply(&ui, "margin_list_notes", json!({})))["notes"]);
         assert_eq!(recent, [b.join("in-b.md").to_string_lossy()]);
         assert_eq!(notes, [b.join("in-b.md").to_string_lossy()]);
     }
@@ -1649,8 +1664,8 @@ mod tests {
         std::os::unix::fs::symlink(outside.path().join("escaped.md"), root.join("link.md")).unwrap();
         let ui = ui_for(&root);
         let want = [root.join("inside.md").to_string_lossy().into_owned()];
-        assert_eq!(paths(&structured(call(&ui, "margin_list_notes", json!({})))["notes"]), want);
-        assert_eq!(paths(&structured(call(&ui, "margin_get_state", json!({})))["recent_changed"]), want);
+        assert_eq!(paths(&structured(fresh_reply(&ui, "margin_list_notes", json!({})))["notes"]), want);
+        assert_eq!(paths(&structured(fresh_reply(&ui, "margin_get_state", json!({})))["recent_changed"]), want);
         assert!(is_tool_error(&call(&ui, "margin_list_notes", json!({"dir": "linkdir"}))));
     }
 }
