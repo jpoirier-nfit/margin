@@ -116,13 +116,18 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 
 - `task dev` runs the app with hot reload. A frontend edit shows in the open window within about a
   second and keeps state. A Rust edit recompiles (30 to 90 seconds) and relaunches the window.
-- The installed app is `~/Applications/Margin.app`. A LaunchAgent (`task agent:install`, loaded
-  only when the owner asks) watches this repo's `main` branch: when it moves, `scripts/auto-update.sh`
+- An installed app updates one of two ways. A build made from a local checkout (`task install`, into
+  `~/Applications/Margin.app`) follows that checkout's local `main`; a downloaded build, usually in
+  `/Applications`, follows the latest published GitHub release (`release_update.rs`, below). For the
+  local-checkout build, a LaunchAgent (`scripts/agent.sh`, `task agent:install`, loaded
+  only when the owner asks) watches the local `main` branch: when it moves, `scripts/auto-update.sh`
   builds the committed tree, runs `task check`, swaps the app and restarts it. Layout, root and
   selection are restored from localStorage. A failed build leaves the running version alone and
   the app shows "Update failed".
-- Shipping to the installed app = merging to local `main`. Do that only when the owner says to ship.
-  Work happens on a branch; `main` is what the installed app follows. Use the `ship-change` skill.
+- Shipping to the local-checkout build = merging to local `main`. Do that only when the owner says to ship.
+  Work happens on a branch; local `main` is what that build follows. The `ship-change` skill is the owner's
+  local-checkout workflow: it merges the branch into local `main` and installs. Agents working through pull
+  requests do not use it.
 - `task rollback` restores the previous installed build of a local-checkout build. `task agent:status` shows
   updater state.
 - A build whose checkout is gone (a downloaded .dmg) updates from GitHub instead (`update_mode` says
@@ -193,12 +198,10 @@ Releases are built from `main` only, and a release is never published automatica
    needs.
 5. The run's summary shows the bump, the old and new version, the commit and tag, and links the draft.
    Review it, then publish it in GitHub. Downloaded copies see it only once it is published.
-6. Before cutting the first release that contains the release updater, run
-   `npx tauri build --target universal-apple-darwin` once on a Mac: the x86_64 half of `aws-lc-sys` has not
-   been built anywhere else.
-7. Try the first in-app update by hand on a real install (a published release, a copy in `/Applications`
-   installed from the previous .dmg) before telling anyone it works: App Management and Gatekeeper on a real
-   machine are not covered by the tests.
+6. v0.2.1 is the first release that contains the release updater, so an end-to-end in-app update needs a
+   published release newer than the installed one. Try it by hand on a real install (a copy in `/Applications`
+   installed from the v0.2.1 or later .dmg) before telling anyone it works: App Management on `/Applications` and
+   Gatekeeper on a real machine are unverified and not covered by the tests.
 
 To bump by hand instead, `task bump-version -- X.Y.Z` sets every version file and refuses a version that is
 not greater than the current one. It does not commit, and on any failure or Ctrl-C it puts every version
