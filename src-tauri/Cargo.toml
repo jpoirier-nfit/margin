@@ -53,4 +53,6 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
+# mock_app and MockRuntime, for tests against the real asset scope and commands.
+tauri = { version = "2", features = ["test"] }
 tempfile = "3"

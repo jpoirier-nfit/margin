@@ -8,7 +8,7 @@ import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
-import { useMediaAllowed } from '../lib/previewAccess'
+import { checkPdf, pdfFrameLeft, useMediaPath, type PdfCheck } from '../lib/previewAccess'
 import { GitTabs, useDiffShown } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
@@ -163,25 +163,20 @@ export const pdfFrameSrc = (path: string, rev: number) => `${api.pdfUrl(path)}?v
 /** Frames the file only once its first bytes say it is a PDF; anything else shows as text. The frame's scheme checks
  *  the bytes again as it serves them. */
 function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean }) {
-  const [real, setReal] = useState<boolean | null>(null)
-  const src = pdfFrameSrc(path, rev)
+  const [check, setCheck] = useState<PdfCheck | null>(null)
   useEffect(() => {
     let live = true
-    setReal(null)
-    api
-      .readHex(path, 5)
-      .then(async (dump) => {
-        const pdf = isPdfDump(dump)
-        if (pdf) await api.allowPdf(path)
-        if (live) setReal(pdf)
-      })
-      .catch(() => live && setReal(false))
+    setCheck(null)
+    checkPdf(path, isPdfDump)
+      .then((c) => live && setCheck(c))
+      .catch(() => live && setCheck({ kind: 'text' }))
     return () => {
       live = false
     }
   }, [path, rev])
-  if (real === null) return <div className="empty">Loading…</div>
-  if (real) return <iframe className="pdf" src={src} title={path} />
+  if (check === null) return <div className="empty">Loading…</div>
+  if (check.kind === 'pdf') return <PdfFrame src={pdfFrameSrc(check.named, rev)} title={path} />
+  if (check.kind === 'refused') return <div className="empty">This PDF cannot be shown: {check.reason}</div>
   return (
     <>
       <div className="note">This file is named .pdf but is not a PDF, so it is shown as text.</div>
@@ -196,13 +191,34 @@ function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean
   )
 }
 
+/** The PDF frame. It has no sandbox (WebKit shows nothing in a sandboxed PDF frame), so a link clicked in the PDF
+ *  is not followed: the frame goes back to the PDF. */
+function PdfFrame({ src, title }: { src: string; title: string }) {
+  const loads = useRef(0)
+  const [gen, setGen] = useState(0)
+  const [left, setLeft] = useState(false)
+  const onLoad = () => {
+    loads.current += 1
+    if (!pdfFrameLeft(loads.current)) return
+    loads.current = 0
+    setLeft(true)
+    setGen((g) => g + 1)
+  }
+  return (
+    <>
+      {left && <div className="note">Margin does not follow links inside a PDF.</div>}
+      <iframe key={gen} className="pdf" src={src} title={title} onLoad={onLoad} />
+    </>
+  )
+}
+
 /** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. */
 export function Body({ path, rev, zoom = false }: { path: string; rev: number; zoom?: boolean }) {
   const kind = kindOf(path)
-  const allowed = useMediaAllowed(path, kind === 'image' || kind === 'video' || kind === 'audio')
-  const src = `${api.assetUrl(path)}?v=${rev}`
-  if (allowed === null) return <div className="empty">Loading…</div>
-  if (!allowed) return <div className="empty">This file cannot be shown.</div>
+  const named = useMediaPath(path, kind === 'image' || kind === 'video' || kind === 'audio')
+  if (named === null) return <div className="empty">Loading…</div>
+  if (named === false) return <div className="empty">This file cannot be shown.</div>
+  const src = `${api.assetUrl(named)}?v=${rev}`
   if (zoom && (kind === 'image' || kind === 'video')) return <ZoomMedia path={path} src={src} type={kind} />
   switch (kind) {
     case 'image':

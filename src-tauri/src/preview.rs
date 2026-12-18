@@ -2,20 +2,24 @@
 //! URL of these schemes, so each one serves only files the UI has shown in a preview:
 //!
 //! - images, video and audio through Tauri's asset protocol, whose scope starts empty (`tauri.conf.json`) and gains
-//!   one file at a time (`media_file`), and only a file the protocol would answer as `image/`, `video/` or `audio/`:
-//!   no browser runs those as a script or a stylesheet. A frame never navigates to `asset:` (`is_app_url` in `lib.rs`).
+//!   one file at a time (`allow_media`), and only a file the protocol would answer as `image/`, `video/` or `audio/`
+//!   when it is added: no browser runs those as a script or a stylesheet. The protocol picks the type again on each
+//!   request, so a file rewritten later can be sent as another type; it still cannot be a frame, because a frame never
+//!   navigates to `asset:` (`is_app_url` in `lib.rs`). The UI names the canonical path `allow_media` returns: Tauri's
+//!   scope check follows one symlink step without resolving a relative target, so a symlink's own path never matches.
 //! - PDFs through `margin-pdf://localhost/<path>` (`PDF_SCHEME`), the one scheme the preview's PDF frame uses. The
 //!   handler reads the file once, checks those bytes start with `%PDF-` and answers them as `application/pdf`
-//!   whatever the file is called (`pdf_response`).
+//!   whatever the file is called (`pdf_response`). Tauri counts a custom scheme as a local origin for commands, so
+//!   this scheme must never send anything but those bytes.
 //!
-//! Neither serves a path inside Margin's state folder (`bridge.json` lives there).
+//! Neither serves a path inside Margin's state folder (`bridge.json` lives there; `keep_state_out`).
 
 use crate::bridge;
 use std::{
     collections::HashSet,
     io::Read,
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex},
+    sync::{Condvar, LazyLock, Mutex},
 };
 use tauri::http::{Response, StatusCode, header};
 
@@ -23,8 +27,42 @@ use tauri::http::{Response, StatusCode, header};
 pub const PDF_SCHEME: &str = "margin-pdf";
 /// What a PDF response allows. WebKit shows nothing in a frame whose response is sandboxed, so this has no `sandbox`.
 pub const PDF_CSP: &str = "default-src 'none'";
-/// The largest PDF the preview frames.
+/// The largest PDF the preview frames; a larger one is refused.
 pub const PDF_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// The most PDFs read at once. Each read holds the whole file in memory; one more waits for a slot.
+pub const PDF_READS: usize = 2;
+
+/// Counts reads in flight; `take` waits while `PDF_READS` run.
+struct ReadGate {
+    running: Mutex<usize>,
+    freed: Condvar,
+}
+
+struct ReadSlot<'a>(&'a ReadGate);
+
+impl ReadGate {
+    const fn new() -> Self {
+        Self { running: Mutex::new(0), freed: Condvar::new() }
+    }
+
+    fn take(&self) -> ReadSlot<'_> {
+        let mut n = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        while *n >= PDF_READS {
+            n = self.freed.wait(n).unwrap_or_else(|e| e.into_inner());
+        }
+        *n += 1;
+        ReadSlot(self)
+    }
+}
+
+impl Drop for ReadSlot<'_> {
+    fn drop(&mut self) {
+        *self.0.running.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+static PDF_GATE: ReadGate = ReadGate::new();
 
 /// The PDFs shown in a preview this session, canonical.
 static PDFS: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Mutex::default);
@@ -56,16 +94,24 @@ pub fn media_file(path: &str, state: &Path) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
-/// Adds `path` to the asset scope through `allow_file` when it is a media file (`media_file`); nothing otherwise.
-pub fn allow_media(path: &str, state: &Path, allow_file: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    allow_file(&media_file(path, state)?)
+/// Adds `path` to `scope` when it is a media file (`media_file`) and returns the canonical path the UI must name.
+pub fn allow_media(path: &str, state: &Path, scope: &tauri::scope::fs::Scope) -> Result<String, String> {
+    let canon = media_file(path, state)?;
+    scope.allow_file(&canon).map_err(|e| format!("{path}: {e}"))?;
+    Ok(canon.to_string_lossy().into_owned())
 }
 
-/// Lets the PDF frame show `path`.
-pub fn allow_pdf(path: &str, state: &Path) -> Result<(), String> {
+/// Keeps Margin's state folder out of `scope`, whatever is added to it later.
+pub fn keep_state_out(scope: &tauri::scope::fs::Scope, state: &Path) -> Result<(), String> {
+    scope.forbid_directory(state, true).map_err(|e| format!("{}: {e}", state.display()))
+}
+
+/// Lets the PDF frame show `path` and returns the canonical path the UI names.
+pub fn allow_pdf(path: &str, state: &Path) -> Result<String, String> {
     let canon = previewable(path, state)?;
+    let named = canon.to_string_lossy().into_owned();
     PDFS.lock().unwrap_or_else(|e| e.into_inner()).insert(canon);
-    Ok(())
+    Ok(named)
 }
 
 /// The answer to a `margin-pdf:` request whose URL path is `uri_path`: the file's bytes when it was allowed and
@@ -95,10 +141,14 @@ fn read_allowed_pdf(uri_path: &str, allowed: &HashSet<PathBuf>) -> Result<Vec<u8
     if !allowed.contains(&canon) {
         return Err("not shown in a preview".into());
     }
-    let (file, _) = bridge::open_regular(&canon)?;
+    let (file, size) = bridge::open_regular(&canon)?;
+    if size > PDF_MAX_BYTES {
+        return Err("larger than the PDF limit".into());
+    }
+    let _slot = PDF_GATE.take();
     let mut bytes = Vec::new();
-    file.take(PDF_MAX_BYTES).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-    if !bytes.starts_with(b"%PDF-") {
+    file.take(PDF_MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > PDF_MAX_BYTES || !bytes.starts_with(b"%PDF-") {
         return Err("not a PDF".into());
     }
     Ok(bytes)
@@ -211,16 +261,103 @@ mod tests {
             assert!(media_file(&p, &state).unwrap_err().contains("not an image, video or audio file"), "{name}");
         }
         assert!(media_file(&put("pdf.png", b"%PDF-1.7"), &state).is_err());
-        let mut scoped = Vec::new();
-        assert!(allow_media(&put("leak.png", b"var KEY = 1;"), &state, |p| {
-            scoped.push(p.to_path_buf());
-            Ok(())
-        }).is_err());
-        allow_media(&png, &state, |p| {
-            scoped.push(p.to_path_buf());
-            Ok(())
-        }).unwrap();
-        assert_eq!(scoped, vec![fs::canonicalize(&png).unwrap()]);
+    }
+
+    fn empty_scope() -> (tauri::App<tauri::test::MockRuntime>, tauri::scope::fs::Scope) {
+        let app = tauri::test::mock_app();
+        let scope = tauri::scope::fs::Scope::new(&app, &tauri::utils::config::FsScope::AllowedPaths(vec![])).unwrap();
+        (app, scope)
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0";
+
+    #[test]
+    fn the_scope_allows_the_canonical_path_allow_media_returns_for_any_name_or_symlink() {
+        let (_app, scope) = empty_scope();
+        let t = tempfile::tempdir().unwrap();
+        let dir = fs::canonicalize(t.path()).unwrap();
+        let state = dir.join("state");
+        fs::write(dir.join("real.png"), PNG).unwrap();
+        std::os::unix::fs::symlink("real.png", dir.join("rel.png")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real.png"), dir.join("abs.png")).unwrap();
+        fs::create_dir(dir.join("sub")).unwrap();
+        std::os::unix::fs::symlink("../real.png", dir.join("sub/up.png")).unwrap();
+        let odd = ["a b#c%d?e.png", "caf\u{e9}.png", "[x]*.png", ".hidden.png", "100%.png"];
+        for name in odd {
+            fs::write(dir.join(name), PNG).unwrap();
+        }
+        assert!(!scope.is_allowed(dir.join("real.png")), "the scope starts empty");
+        for name in ["rel.png", "abs.png", "sub/up.png"] {
+            let named = allow_media(dir.join(name).to_str().unwrap(), &state, &scope).unwrap();
+            assert_eq!(named, dir.join("real.png").to_str().unwrap(), "{name}");
+            assert!(scope.is_allowed(&named), "{name}");
+        }
+        for name in odd {
+            let named = allow_media(dir.join(name).to_str().unwrap(), &state, &scope).unwrap();
+            assert!(scope.is_allowed(&named), "{name}");
+        }
+        fs::write(dir.join("other.png"), PNG).unwrap();
+        assert!(!scope.is_allowed(dir.join("other.png")), "only the files added");
+        fs::write(dir.join("leak.png"), b"var KEY = 1;").unwrap();
+        assert!(allow_media(dir.join("leak.png").to_str().unwrap(), &state, &scope).is_err());
+        assert!(!scope.is_allowed(dir.join("leak.png")));
+    }
+
+    #[test]
+    fn the_state_folder_stays_out_of_the_scope_even_when_a_file_there_is_added() {
+        let (_app, scope) = empty_scope();
+        let t = tempfile::tempdir().unwrap();
+        let state = fs::canonicalize(t.path()).unwrap().join("Margin");
+        fs::create_dir(&state).unwrap();
+        fs::write(state.join("bridge.json"), b"{}").unwrap();
+        fs::write(state.join("icon.png"), PNG).unwrap();
+        keep_state_out(&scope, &state).unwrap();
+        scope.allow_file(state.join("bridge.json")).unwrap();
+        scope.allow_directory(t.path(), true).unwrap();
+        assert!(!scope.is_allowed(state.join("bridge.json")));
+        assert!(!scope.is_allowed(state.join("icon.png")));
+    }
+
+    #[test]
+    fn a_pdf_over_the_limit_is_refused_not_cut_off() {
+        let t = tempfile::tempdir().unwrap();
+        let big = t.path().join("big.pdf");
+        let at = t.path().join("at.pdf");
+        for (p, len) in [(&big, PDF_MAX_BYTES + 1), (&at, PDF_MAX_BYTES)] {
+            let f = fs::File::create(p).unwrap();
+            std::io::Write::write_all(&mut &f, b"%PDF-1.7\n").unwrap();
+            f.set_len(len).unwrap();
+        }
+        assert_eq!(pdf_response_from(&url_path(&big), &allowed(&[&big])).status(), StatusCode::NOT_FOUND);
+        let r = pdf_response_from(&url_path(&at), &allowed(&[&at]));
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.body().len() as u64, PDF_MAX_BYTES);
+    }
+
+    #[test]
+    fn no_more_than_pdf_reads_run_at_once_and_a_finished_one_lets_the_next_in() {
+        let gate = std::sync::Arc::new(ReadGate::new());
+        let held: Vec<_> = (0..PDF_READS).map(|_| gate.take()).collect();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let g = gate.clone();
+        let waiter = std::thread::spawn(move || {
+            let _slot = g.take();
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "a third read waits");
+        drop(held);
+        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("a freed slot lets it run");
+        waiter.join().unwrap();
+        assert_eq!(*gate.running.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn allow_pdf_returns_the_canonical_path() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = fs::canonicalize(t.path()).unwrap();
+        fs::write(dir.join("d.pdf"), b"%PDF-1.7").unwrap();
+        std::os::unix::fs::symlink("d.pdf", dir.join("rel.pdf")).unwrap();
+        assert_eq!(allow_pdf(dir.join("rel.pdf").to_str().unwrap(), &dir.join("state")).unwrap(), dir.join("d.pdf").to_str().unwrap());
     }
 
     #[test]

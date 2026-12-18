@@ -197,6 +197,11 @@ mod tests {
         assert!(csp.contains("connect-src ipc: http://ipc.localhost;"), "a web pane needs no connect-src: {csp}");
         // No page, a web pane's included, can frame the app itself.
         assert!(csp.split(';').map(str::trim).any(|d| d == "frame-ancestors 'none'"), "{csp}");
+        // The preview's images, video and audio come through the asset protocol.
+        for d in ["img-src", "media-src"] {
+            let sources = csp.split(';').map(str::trim).find_map(|x| x.strip_prefix(d).map(str::trim)).unwrap();
+            assert!(sources.split(' ').any(|x| x == "asset:"), "{d} needs asset: {csp}");
+        }
         // The asset protocol starts with nothing in scope; the preview adds one file at a time (`preview.rs`).
         assert_eq!(conf["app"]["security"]["assetProtocol"]["scope"], serde_json::json!([]));
     }

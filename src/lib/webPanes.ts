@@ -62,9 +62,11 @@ export async function closeWebPane(
 
 /**
  * The web pane that shows a refused navigation. The guard cannot say which frame tried it, so the notice goes to the
- * web pane in front when it is the active pane, else to the only web pane on screen, else to none.
+ * web pane in front when it is the active pane, else to the only web pane on screen, else to none. While a preview's
+ * PDF frame has focus the refusal is a link clicked in the PDF, which no web pane tried, so it goes to none.
  */
-export function blockedNoticePane(panes: readonly { id: string; visible: boolean }[], activeId: string | undefined): string | null {
+export function blockedNoticePane(panes: readonly { id: string; visible: boolean }[], activeId: string | undefined, pdfFocused = false): string | null {
+  if (pdfFocused) return null
   const shown = panes.filter((p) => isWebPane(p.id) && p.visible)
   if (activeId !== undefined && shown.some((p) => p.id === activeId)) return activeId
   return shown.length === 1 ? shown[0].id : null

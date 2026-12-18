@@ -103,18 +103,22 @@ async fn read_hex(path: String, max_bytes: u64) -> Result<String, String> {
     fs_ops::read_hex(&path, max_bytes)
 }
 
-/// Lets the asset protocol serve `path` to the preview's image, video or audio element (see `preview.rs`).
+/// Lets the asset protocol serve `path` to the preview's image, video or audio element and returns the canonical
+/// path the element must name (see `preview.rs`).
 #[tauri::command]
-async fn allow_media(app: AppHandle, path: String) -> Result<(), String> {
-    preview::allow_media(&path, &state_dir(), |canon| {
-        app.asset_protocol_scope().allow_file(canon).map_err(|e| format!("{path}: {e}"))
-    })
+async fn allow_media<R: tauri::Runtime>(app: AppHandle<R>, path: String) -> Result<String, String> {
+    preview::allow_media(&path, &state_dir(), &app.asset_protocol_scope())
 }
 
-/// Lets the preview's PDF frame show `path` (see `preview.rs`).
+/// Lets the preview's PDF frame show `path` and returns the canonical path the frame names (see `preview.rs`).
 #[tauri::command]
-async fn allow_pdf(path: String) -> Result<(), String> {
+async fn allow_pdf(path: String) -> Result<String, String> {
     preview::allow_pdf(&path, &state_dir())
+}
+
+/// Keeps the state folder (`bridge.json`) out of the asset scope for the whole session.
+fn keep_state_out_of_assets<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    preview::keep_state_out(&app.asset_protocol_scope(), &state_dir())
 }
 
 #[tauri::command]
@@ -670,8 +674,8 @@ pub fn run() {
         })
         .manage(WatchState::default())
         .setup(|app| {
-            if let Err(e) = app.asset_protocol_scope().forbid_directory(state_dir(), true) {
-                eprintln!("asset scope: could not keep out {}: {e}", state_dir().display());
+            if let Err(e) = keep_state_out_of_assets(app.handle()) {
+                eprintln!("asset scope: could not keep out the state folder: {e}");
             }
             bridge::init(app.handle());
             Ok(())
@@ -734,7 +738,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileOpsFlags, app_home, blocked_notice, guard_navigation, is_app_document, is_app_url, is_noise, keep_main_frame_on_app, may_navigate, mode_for, start_update_check};
+    use super::{FileOpsFlags, app_home, blocked_notice, guard_navigation, is_app_document, is_app_url, is_noise, keep_main_frame_on_app, keep_state_out_of_assets, may_navigate, state_dir, allow_media, mode_for, start_update_check};
 
     #[test]
     fn file_ops_flags_refuse_when_the_master_or_the_feature_switch_is_off() {
@@ -818,6 +822,34 @@ mod tests {
                 assert!(!ok(u, dev), "{u}");
             }
         }
+    }
+
+    #[test]
+    fn the_allow_media_command_puts_the_canonical_file_in_the_app_scope_and_nothing_else() {
+        let app = tauri::test::mock_app();
+        let t = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(t.path()).unwrap();
+        std::fs::write(dir.join("real.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0").unwrap();
+        std::os::unix::fs::symlink("real.png", dir.join("rel.png")).unwrap();
+        std::fs::write(dir.join("notes.txt"), b"secret").unwrap();
+        let scope = tauri::Manager::asset_protocol_scope(app.handle());
+        assert!(!scope.is_allowed(dir.join("real.png")));
+        let named = tauri::async_runtime::block_on(allow_media(app.handle().clone(), dir.join("rel.png").to_string_lossy().into()));
+        assert_eq!(named.as_deref(), Ok(dir.join("real.png").to_str().unwrap()));
+        assert!(scope.is_allowed(dir.join("real.png")));
+        assert!(tauri::async_runtime::block_on(allow_media(app.handle().clone(), dir.join("notes.txt").to_string_lossy().into())).is_err());
+        assert!(!scope.is_allowed(dir.join("notes.txt")));
+    }
+
+    #[test]
+    fn setup_keeps_the_state_folder_out_of_the_asset_scope() {
+        let app = tauri::test::mock_app();
+        keep_state_out_of_assets(app.handle()).unwrap();
+        let scope = tauri::Manager::asset_protocol_scope(app.handle());
+        scope.allow_file(state_dir().join("bridge.json")).unwrap();
+        scope.allow_directory(state_dir(), true).unwrap();
+        assert!(!scope.is_allowed(state_dir().join("bridge.json")));
+        assert!(!scope.is_allowed(state_dir().join("update-status.json")));
     }
 
     #[test]

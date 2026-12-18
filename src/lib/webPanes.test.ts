@@ -157,4 +157,8 @@ describe('blockedNoticePane', () => {
   ] as [string, { id: string; visible: boolean }[], string | undefined, string | null][])('goes to %s', (_, panes, active, want) => {
     expect(blockedNoticePane(panes, active)).toBe(want)
   })
+
+  it('goes to no pane while a PDF frame has focus, since a link in the PDF tried it', () => {
+    expect(blockedNoticePane([pane('web:1')], 'web:1', true)).toBeNull()
+  })
 })

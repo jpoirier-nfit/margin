@@ -78,7 +78,7 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
       {notice && (
         <div className="web-notice" role="status">
           <span>
-            Blocked a page in a web pane from going to <code>{notice}</code>. Web panes show only http and https on 127.0.0.1 and localhost.
+            Blocked a page from going to <code>{notice}</code>. Web panes show only http and https on 127.0.0.1 and localhost.
           </span>
           <button className="toast-x" title="Dismiss" onClick={onDismissNotice}>x</button>
         </div>
@@ -146,7 +146,8 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
     const off = listen<string>('web-pane-blocked', (e) => {
       const dock = getDock()
       const panes = (dock?.panels ?? []).map((p) => ({ id: p.id, visible: p.api.isVisible }))
-      if (blockedNoticePane(panes, dock?.activePanel?.id) === api.id) setNotice(String(e.payload))
+      const pdfFocused = document.activeElement instanceof HTMLIFrameElement && document.activeElement.classList.contains('pdf')
+      if (blockedNoticePane(panes, dock?.activePanel?.id, pdfFocused) === api.id) setNotice(String(e.payload))
     })
     return () => void off.then((f) => f(), () => undefined)
   }, [api])

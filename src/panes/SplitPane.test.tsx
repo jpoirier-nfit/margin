@@ -16,7 +16,7 @@ vi.mock('../lib/api', () => ({
   },
 }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: () => undefined }))
-vi.mock('../lib/previewAccess', () => ({ useMediaAllowed: () => true }))
+vi.mock('../lib/previewAccess', async (orig) => ({ ...(await orig<typeof import('../lib/previewAccess')>()), useMediaPath: (p: string) => p }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 
 let split: typeof import('./SplitPane')
