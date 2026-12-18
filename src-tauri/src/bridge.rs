@@ -1480,6 +1480,25 @@ mod tests {
     }
 
     #[test]
+    fn every_bridge_command_the_frontend_invokes_is_registered() {
+        let frontend = include_str!("../../src/lib/bridge.ts");
+        let handlers = include_str!("lib.rs");
+        let mut invoked = vec![];
+        for part in frontend.split("invoke").skip(1) {
+            let Some(start) = part.find("('") else { continue };
+            if !part[..start].chars().all(|c| c.is_alphanumeric() || "<>| ".contains(c)) {
+                continue;
+            }
+            let name = &part[start + 2..];
+            invoked.push(&name[..name.find('\'').unwrap()]);
+        }
+        assert!(invoked.contains(&"bridge_agent_prompt") && invoked.len() >= 5, "{invoked:?}");
+        for name in invoked {
+            assert!(handlers.contains(&format!("bridge::{name},")), "{name} is invoked but not registered in lib.rs");
+        }
+    }
+
+    #[test]
     fn the_agent_prompt_is_how_to_connect_then_the_instructions_with_no_path_port_or_token() {
         let prompt = bridge_agent_prompt();
         assert!(prompt.starts_with("You can use Margin"));
