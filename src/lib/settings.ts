@@ -2,7 +2,8 @@
  *  default field by field; a corrupt one does too, except for the switches that guard writes (`master`,
  *  `trash`), which fall back to off. Loading never throws. */
 
-import { readJson } from './persisted'
+import { isRecord, readJson } from './persisted'
+import { clampFont, FONT_DEFAULT, parseSavedZoom, type SavedZoom } from './zoom'
 
 export const SETTINGS_KEY = 'margin.settings.v1'
 
@@ -18,8 +19,18 @@ export interface FileOpsSettings {
   newFileAnyType: boolean
 }
 
+/** Media types that keep their own saved zoom. */
+export type MediaType = 'image' | 'video'
+
+/** The text preview font size in pixels, and the zoom a newly shown image or video starts at. */
+export interface PreviewSettings {
+  fontSize: number
+  mediaZoom: Record<MediaType, SavedZoom>
+}
+
 export interface Settings {
   fileOps: FileOpsSettings
+  preview: PreviewSettings
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -32,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
     trash: true,
     newFileAnyType: false,
   },
+  preview: { fontSize: FONT_DEFAULT, mediaZoom: { image: 'fit', video: 'fit' } },
 }
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
@@ -39,15 +51,26 @@ const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fa
 /** Switches that stay off when their saved value is present but not a boolean. */
 const FAIL_CLOSED: readonly (keyof FileOpsSettings)[] = ['master', 'trash']
 
+/** A font size or zoom that is not a finite number, or out of range, falls back or is clamped. */
+function parsePreview(saved: unknown): PreviewSettings {
+  const p = isRecord(saved) ? saved : {}
+  const zoom = isRecord(p.mediaZoom) ? p.mediaZoom : {}
+  return {
+    fontSize: clampFont(p.fontSize),
+    mediaZoom: { image: parseSavedZoom(zoom.image), video: parseSavedZoom(zoom.video) },
+  }
+}
+
 /** Parses a saved settings string. */
 export function parseSettings(raw: string | null): Settings {
-  const saved = readJson(raw).fileOps
+  const json = readJson(raw)
+  const saved = json.fileOps
   const s = typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? (saved as Record<string, unknown>) : {}
   const d = DEFAULT_SETTINGS.fileOps
   const fileOps = Object.fromEntries(
     (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], k in s && FAIL_CLOSED.includes(k) ? false : d[k])]),
   ) as unknown as FileOpsSettings
-  return { fileOps }
+  return { fileOps, preview: parsePreview(json.preview) }
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>
