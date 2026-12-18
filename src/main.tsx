@@ -1,3 +1,4 @@
+import './frameGuard'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import 'dockview-react/dist/styles/dockview.css'

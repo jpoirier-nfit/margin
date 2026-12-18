@@ -6,11 +6,30 @@
 //! closes it, sending nothing, so the UI can tell a stopped server from a slow page.
 
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 pub const MAX_URL_CHARS: usize = 2048;
 const HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
+/// The most probes that run at once; one more is refused, and the pane offers Retry.
+pub const MAX_PROBES: usize = 4;
+static PROBES: AtomicUsize = AtomicUsize::new(0);
+
+/// A probe slot, given back when dropped.
+struct Slot<'a>(&'a AtomicUsize);
+
+impl<'a> Slot<'a> {
+    fn take(count: &'a AtomicUsize) -> Option<Self> {
+        count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_PROBES).then_some(n + 1)).ok().map(|_| Slot(count))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 const HOST_RULE: &str = "Only 127.0.0.1, localhost and [::1] are allowed.";
 
@@ -77,7 +96,12 @@ fn any_listening(addrs: &[SocketAddr], timeout: Duration) -> bool {
 
 /// Whether a server answers at an allowed address. A refused address is an error, and nothing is dialled.
 pub fn probe(raw: &str) -> Result<bool, String> {
+    probe_with(raw, &PROBES)
+}
+
+fn probe_with(raw: &str, count: &AtomicUsize) -> Result<bool, String> {
     let url = check_url(raw)?;
+    let _slot = Slot::take(count).ok_or_else(|| format!("More than {MAX_PROBES} servers are being checked at once."))?;
     Ok(any_listening(&probe_addrs(&url), PROBE_TIMEOUT))
 }
 
@@ -146,18 +170,31 @@ mod tests {
     }
 
     #[test]
+    fn at_most_max_probes_run_at_once_and_a_finished_one_frees_its_slot() {
+        let count = AtomicUsize::new(0);
+        let held: Vec<_> = (0..MAX_PROBES).map(|_| Slot::take(&count).unwrap()).collect();
+        assert!(Slot::take(&count).is_none());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+        assert!(probe_with(&url, &count).unwrap_err().contains("at once"));
+        drop(held);
+        assert_eq!(probe_with(&url, &count), Ok(true));
+        assert_eq!(count.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
     fn nothing_listening_is_not_up() {
         // Port 0 cannot be connected to, so this needs no free port.
         assert!(!any_listening(&["127.0.0.1:0".parse().unwrap()], Duration::from_millis(200)));
     }
 
     #[test]
-    fn the_app_frames_only_the_asset_protocol_and_the_three_loopback_hosts() {
+    fn the_app_frames_only_pdfs_and_the_three_loopback_hosts_and_no_page_frames_the_app() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let csp = conf["app"]["security"]["csp"].as_str().unwrap();
         let frame_src = csp.split(';').map(str::trim).find_map(|d| d.strip_prefix("frame-src ")).unwrap();
         let mut got: Vec<String> = frame_src.split(' ').map(String::from).collect();
-        let mut want = vec!["asset:".to_string(), "http://asset.localhost".to_string()];
+        let mut want = vec!["asset:".to_string()];
         for scheme in ["http", "https"] {
             want.extend(HOSTS.iter().map(|h| format!("{scheme}://{h}:*")));
         }
@@ -165,6 +202,8 @@ mod tests {
         want.sort();
         assert_eq!(got, want);
         assert!(csp.contains("connect-src ipc: http://ipc.localhost;"), "a web pane needs no connect-src: {csp}");
+        // No page, a web pane's included, can frame the app itself.
+        assert!(csp.split(';').map(str::trim).any(|d| d == "frame-ancestors 'none'"), "{csp}");
     }
 
     /// A frame gets none of Tauri's scripts (they are injected into the main frame only), so it has no invoke key; and
