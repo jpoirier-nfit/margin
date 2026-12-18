@@ -3,7 +3,7 @@ import { api, type ChangedFile } from '../lib/api'
 import { refLabel } from '../lib/compare'
 import { parseUnifiedDiff, toSideBySide, type DiffLine, type Hunk } from '../lib/diff'
 import {
-  reviewedFor, selectionFor, setSideBySide, setViewMode, useGit, type AiDiff,
+  aiDiffFile, reviewedFor, selectionFor, setSideBySide, setViewMode, useGit, type AiDiff,
 } from '../lib/gitStore'
 import { isTextEntry } from '../lib/keys'
 import { useApp } from '../lib/store'
@@ -146,7 +146,7 @@ export function GitTabs({ path, rev, children }: { path: string; rev: number; ch
   const root = app.repo
   const ai = g.aiDiff?.path === path ? g.aiDiff : null
   const file = ai
-    ? { path: path.slice(ai.repo.length + 1), old_path: null, status: 'modified' as const, added: null, deleted: null, binary: false }
+    ? aiDiffFile(ai)
     : root && g.changes && g.loadedRepo === root
       ? g.changes.files.find((f) => `${root}/${f.path}` === path)
       : undefined

@@ -353,13 +353,14 @@ export const isAiTab = (app: Pick<AppState, 'pinned'>, tab: { path: string; sour
 
 /**
  * Closes a tab the AI opened (shown or hidden), for the bridge's `margin_close_my_tab`. A tab the owner opened or
- * pinned is never closed, nor a note with unsaved edits.
+ * pinned is never closed, nor a note with unsaved edits or the note in the editor.
  */
-export function closeAiTab(path: string): 'closed' | 'not-ai' | 'unsaved' | 'none' {
+export function closeAiTab(path: string): 'closed' | 'not-ai' | 'unsaved' | 'editing' | 'none' {
   const tab = state.tabs.tabs.find((t) => t.path === path)
   if (!tab) return 'none'
   if (!isAiTab(state, tab)) return 'not-ai'
   if (state.dirtyNotes.includes(path) || unsavedNotes().includes(path)) return 'unsaved'
+  if (path === state.editPath) return 'editing'
   setTabs(closeTab(state.tabs, path))
   return 'closed'
 }

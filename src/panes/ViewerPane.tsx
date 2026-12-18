@@ -2,7 +2,7 @@ import hljs from 'highlight.js/lib/common'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
-import { canHighlight, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
+import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { useTabScroll, ViewerTabs } from '../ViewerTabs'
@@ -79,14 +79,6 @@ function Csv({ text, delimiter }: { text: string; delimiter: string }) {
   )
 }
 
-function prettyJson(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2)
-  } catch {
-    return text
-  }
-}
-
 function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof kindOf>; rev: number }) {
   const [file, setFile] = useState<TextFile | null>(null)
   const [hex, setHex] = useState<string | null>(null)
@@ -149,11 +141,11 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
         <Csv text={file.content} delimiter={extOf(path) === 'tsv' ? '\t' : ','} />
       </>
     )
-  const text = kind === 'json' && !file.truncated ? prettyJson(file.content) : file.content
+  const { text, fileLines } = displayedText(kind, file.content, file.truncated)
   return (
     <>
       {note}
-      <Code text={text} path={path} fileLines={text === file.content} />
+      <Code text={text} path={path} fileLines={fileLines} />
     </>
   )
 }

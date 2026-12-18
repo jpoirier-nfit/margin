@@ -44,7 +44,8 @@ const MAX_PATH_BYTES: usize = 4096;
 const MAX_REF_CHARS: usize = 200;
 /// The most tabs, panes, pins and unsaved notes a UI report keeps.
 const MAX_REPORTED_ITEMS: usize = 64;
-/// The largest `margin_get_state` answer; longer lists are cut and the answer says `truncated`.
+/// The largest `margin_get_state` tool result, counting both copies of the state it carries (`structuredContent` and
+/// the escaped JSON text); longer lists are cut and the state says `truncated`.
 const MAX_STATE_BYTES: usize = 256 * 1024;
 /// The longest plain string (a pane id, a compare label) a UI report keeps.
 const MAX_LABEL_BYTES: usize = 256;
@@ -528,7 +529,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_get_state",
             "title": "Margin state",
-            "description": format!("Read-only. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes) and the display actions left this minute."),
+            "description": format!("Read-only. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes) and the display actions left this minute. Selection lines in the note editor refer to the editor's text, which may have unsaved edits, while margin_read_file returns the text on disk."),
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true}
         },
@@ -598,7 +599,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_close_my_tab",
             "title": "Close a tab the AI opened",
-            "description": display("Closes the preview tab, hidden AI tab or split pane the AI opened for this file, also when the file is gone. Never closes a tab the owner opened or pinned, or a note tab with unsaved edits (a split pane of that file still closes)."),
+            "description": display("Closes the preview tab, hidden AI tab or split pane the AI opened for this file, also when the file is gone. Never closes a tab the owner opened or pinned, a note tab with unsaved edits or the note the owner has open in the editor (a split pane of that file still closes)."),
             "inputSchema": {"type": "object", "properties": {"path": file_arg}, "required": ["path"]},
             "annotations": hand
         }
@@ -642,27 +643,43 @@ fn call_tool(params: &Value, shared: &Shared, show: &dyn Fn(&Display)) -> Result
         }
         _ => return Err(ToolFailure::Protocol(format!("Unknown tool: {name}"))),
     };
-    let text = serde_json::to_string(&out).unwrap_or_default();
-    Ok(json!({"content": [{"type": "text", "text": text}], "structuredContent": out}))
+    Ok(tool_result(out))
 }
 
-/// Halves the state's lists, longest first, until it serialises to at most `max` bytes; `truncated` says whether any
-/// list was cut. The selection is already at most `MAX_SELECTION_BYTES`.
+/// A tool result: the output as `structuredContent` and again as JSON text.
+fn tool_result(out: Value) -> Value {
+    let text = serde_json::to_string(&out).unwrap_or_default();
+    json!({"content": [{"type": "text", "text": text}], "structuredContent": out})
+}
+
+/// Halves the state's lists, longest first, until its whole tool result serialises to at most `max` bytes, keeping
+/// focused and visible tabs and panes before the rest; `truncated` says whether any list was cut. The selection is
+/// already at most `MAX_SELECTION_BYTES`.
 fn fit_state(mut state: Value, max: usize) -> Value {
     const LISTS: [&str; 5] = ["tabs", "panes", "pinned_files", "recent_changed", "ai_hidden_tabs"];
     state["truncated"] = json!(false);
-    while serde_json::to_vec(&state).map(|v| v.len()).unwrap_or(0) > max {
+    while serde_json::to_vec(&tool_result(state.clone())).map(|v| v.len()).unwrap_or(0) > max {
         let longest = LISTS
             .iter()
             .filter_map(|k| state.get(*k).and_then(Value::as_array).map(|a| (*k, a.len())))
             .max_by_key(|(_, n)| *n);
         let Some((key, n)) = longest.filter(|(_, n)| *n > 0) else { break };
         if let Some(list) = state[key].as_array_mut() {
-            list.truncate(n / 2);
+            keep_shown_first(list, n / 2);
         }
         state["truncated"] = json!(true);
     }
     state
+}
+
+/// Cuts `list` to `keep` entries, keeping focused or visible ones first and the original order.
+fn keep_shown_first(list: &mut Vec<Value>, keep: usize) {
+    let shown = |v: &Value| v.get("focused") == Some(&Value::Bool(true)) || v.get("visible") == Some(&Value::Bool(true));
+    let mut order: Vec<usize> = (0..list.len()).collect();
+    order.sort_by_key(|&i| !shown(&list[i]));
+    let mut kept: Vec<usize> = order.into_iter().take(keep).collect();
+    kept.sort_unstable();
+    *list = kept.into_iter().map(|i| list[i].clone()).collect();
 }
 
 /// Checks a display tool's arguments against the open folder and the UI snapshot and builds its action.
@@ -710,12 +727,15 @@ fn display_action(name: &str, args: &Value, ui: &UiState) -> Result<Display, Str
 }
 
 /// Refuses a new tab when the reported tabs are at the cap and none of them is one the AI may close to make room: a
-/// hidden tab or one the AI opened, without unsaved edits. The owner's tabs are never closed for the AI.
+/// hidden tab or one the AI opened, without unsaved edits and not the note in the editor. The owner's tabs are never
+/// closed for the AI.
 fn tab_room(path: &str, ui: &UiState) -> Result<(), String> {
     if ui.tab_cap == 0 || ui.tabs.iter().any(|t| t.path == path) || ui.tabs.len() < ui.tab_cap {
         return Ok(());
     }
-    let room = ui.tabs.iter().any(|t| (t.hidden || t.opened_by == "ai") && !ui.dirty_notes.contains(&t.path));
+    let room = ui.tabs.iter().any(|t| {
+        (t.hidden || t.opened_by == "ai") && !ui.dirty_notes.contains(&t.path) && ui.edit_path.as_ref() != Some(&t.path)
+    });
     if room {
         return Ok(());
     }
@@ -726,17 +746,19 @@ fn tab_room(path: &str, ui: &UiState) -> Result<(), String> {
 }
 
 /// `margin_close_my_tab`: the AI's split panes of the file always close; its tab closes unless it is a note with
-/// unsaved edits; a tab the owner opened never does.
+/// unsaved edits or the note in the editor; a tab the owner opened never does.
 fn close_action(path: &str, ui: &UiState) -> Result<Display, String> {
     let tab = ui.tabs.iter().find(|t| t.path == path);
     let ai_tab = tab.is_some_and(|t| t.opened_by == "ai");
     let ai_split = ui.panes.iter().any(|p| p.kind == "split" && p.path.as_deref() == Some(path));
     let dirty = ui.dirty_notes.iter().any(|p| p == path);
-    if ai_split || (ai_tab && !dirty) {
+    let editing = ui.edit_path.as_deref() == Some(path);
+    if ai_split || (ai_tab && !dirty && !editing) {
         return Ok(Display::Close { path: path.to_string() });
     }
     Err(match tab {
         Some(_) if dirty => format!("{path}: this note has unsaved edits; only the owner can close it"),
+        Some(_) if editing => format!("{path}: the owner has this note open in the editor; only the owner can close it"),
         Some(_) if !ai_tab => format!("{path}: the owner opened this tab; only tabs the AI opened can be closed"),
         _ => format!("{path}: no tab or split pane the AI opened shows this file"),
     })
@@ -819,14 +841,28 @@ pub fn confine(root: &Path, input: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
+/// Opens `path` without blocking and without following a final symlink, and keeps the handle only
+/// when it is a regular file. Checking the open handle closes the gap in which the confined path
+/// could be swapped for a pipe, socket, device or symlink after it was checked.
+fn open_regular(path: &Path) -> Result<(fs::File, u64), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let md = file.metadata().map_err(|e| e.to_string())?;
+    if !md.is_file() {
+        return Err("not a regular file".to_string());
+    }
+    Ok((file, md.len()))
+}
+
 fn read_file(root: &Path, input: &str, max: u64) -> Result<Value, String> {
     let path = confine(root, input)?;
-    // Opening a pipe, socket or device can block the request thread forever.
-    if !path.is_file() {
-        return Err(format!("{input}: not a regular file"));
-    }
+    let (handle, size) = open_regular(&path).map_err(|e| format!("{input}: {e}"))?;
     let cap = max.clamp(1, HARD_READ_BYTES);
-    let file = fs_ops::read_text(&path.to_string_lossy(), cap)?;
+    let file = fs_ops::read_text_from(handle, size, cap).map_err(|e| format!("{input}: {e}"))?;
     if file.binary {
         return Err(format!("{input}: binary file, refusing to read"));
     }
@@ -2149,6 +2185,42 @@ mod tests {
         assert!(error_text(&reply).contains("the owner opened this tab") && shown.is_empty(), "an unknown owner counts as the owner");
         let (reply, shown) = hand(&ui, "margin_close_my_tab", json!({"path": "b.bin"}));
         assert!(error_text(&reply).contains("no tab or split pane") && shown.is_empty(), "{reply}");
+        let (reply, shown) = hand(&ui, "margin_close_my_tab", json!({"path": "AI.md"}));
+        assert!(error_text(&reply).contains("no tab or split pane") && shown.is_empty(), "paths match exactly: {reply}");
+    }
+
+    #[test]
+    fn close_my_tab_never_closes_the_note_in_the_editor_but_closes_its_split() {
+        let (_d, root, _o) = hands_root();
+        let at = |p: &str| root.join(p).to_string_lossy().into_owned();
+        let ui = ui_with(&root, &[("n.md", "ai")], &[], 4);
+        ui.ui.lock().unwrap().edit_path = Some(at("n.md"));
+        let (reply, shown) = hand(&ui, "margin_close_my_tab", json!({"path": "n.md"}));
+        assert!(error_text(&reply).contains("open in the editor") && shown.is_empty(), "{reply}");
+        let with_split = ui_with(&root, &[("n.md", "ai")], &["n.md"], 4);
+        with_split.ui.lock().unwrap().edit_path = Some(at("n.md"));
+        let (_, shown) = hand(&with_split, "margin_close_my_tab", json!({"path": "n.md"}));
+        assert_eq!(shown, [Display::Close { path: at("n.md") }], "the split pane of that note still closes");
+    }
+
+    #[test]
+    fn close_my_tab_ignores_panes_that_are_not_split_panes() {
+        let (_d, root, _o) = hands_root();
+        let ui = ui_with(&root, &[], &["a.txt"], 4);
+        ui.ui.lock().unwrap().panes[0].kind = "preview".into();
+        let (reply, shown) = hand(&ui, "margin_close_my_tab", json!({"path": "a.txt"}));
+        assert!(error_text(&reply).contains("no tab or split pane") && shown.is_empty(), "{reply}");
+    }
+
+    #[test]
+    fn close_my_tab_refuses_the_open_folder_itself() {
+        let (_d, root, _o) = hands_root();
+        let ui = ui_with(&root, &[("", "ai")], &[], 4);
+        ui.ui.lock().unwrap().tabs[0].path = root.to_string_lossy().into_owned();
+        for path in [root.to_string_lossy().into_owned(), ".".to_string()] {
+            let (reply, shown) = hand(&ui, "margin_close_my_tab", json!({"path": path}));
+            assert!(error_text(&reply).contains("outside the open folder") && shown.is_empty(), "{path}: {reply}");
+        }
     }
 
     #[test]
@@ -2357,6 +2429,10 @@ mod tests {
             ..Default::default()
         };
         let b = raw.bounded();
+        let paths = UiState { root: Some("/r".into()), selected: Some("/r/a".into()), edit_path: Some("/r/n.md".into()), ..Default::default() }.bounded();
+        assert_eq!((paths.root.as_deref(), paths.selected.as_deref(), paths.edit_path.as_deref()), (Some("/r"), Some("/r/a"), Some("/r/n.md")));
+        let over = UiState { root: Some(long.clone()), selected: Some(long.clone()), edit_path: Some(long.clone()), ..Default::default() }.bounded();
+        assert_eq!((over.root, over.selected, over.edit_path), (None, None, None));
         assert_eq!(b.tabs.len(), MAX_REPORTED_ITEMS);
         assert!(b.panes.is_empty() && b.dirty_notes.is_empty() && b.focused_pane.is_none());
         let g = b.git_view.unwrap();
@@ -2456,6 +2532,15 @@ mod tests {
             u.tabs[1].hidden = true;
         }
         assert!(!is_tool_error(&hand(&hidden, "margin_open_file", json!({"path": "x.txt"})).0), "a hidden tab makes room");
+        hidden.ui.lock().unwrap().dirty_notes = vec![at("u2.txt")];
+        assert!(is_tool_error(&hand(&hidden, "margin_open_file", json!({"path": "x.txt"})).0), "not a hidden tab with unsaved edits");
+        {
+            let mut u = with_ai.ui.lock().unwrap();
+            u.dirty_notes.clear();
+            u.edit_path = Some(at("u2.txt"));
+        }
+        let (reply, _) = hand(&with_ai, "margin_open_file", json!({"path": "x.txt"}));
+        assert!(error_text(&reply).contains("taken by the owner's tabs"), "not the AI's tab when it is the note in the editor: {reply}");
         assert!(!is_tool_error(&hand(&ui_with(&root, &[("u1.txt", "user")], &[], 4), "margin_open_file", json!({"path": "x.txt"})).0), "no reported cap, no check");
     }
 
@@ -2524,13 +2609,40 @@ mod tests {
             panes: (0..64).map(|i| PaneInfo { id: format!("split:{i}"), kind: "split".into(), path: Some(long(i)), ..Default::default() }).collect(),
             ..Default::default()
         });
-        let s = call(&ui, "margin_get_state", json!({}))["result"]["structuredContent"].clone();
-        assert!(serde_json::to_vec(&s).unwrap().len() <= MAX_STATE_BYTES);
+        let result = call(&ui, "margin_get_state", json!({}))["result"].clone();
+        assert!(serde_json::to_vec(&result).unwrap().len() <= MAX_STATE_BYTES, "both copies of the state count");
+        let s = result["structuredContent"].clone();
+        assert!(serde_json::to_vec(&s).unwrap().len() > MAX_STATE_BYTES / 3, "cut no further than the total needs");
         assert_eq!(s["truncated"], true);
         assert!(!s["tabs"].as_array().unwrap().is_empty());
         let small = call(&ui_for(&root), "margin_get_state", json!({}))["result"]["structuredContent"].clone();
         assert_eq!(small["truncated"], false);
         assert_eq!(fit_state(json!({"tabs": [1, 2, 3, 4]}), 5)["tabs"], json!([]));
+    }
+
+    #[test]
+    fn get_state_keeps_focused_and_visible_tabs_and_panes_when_it_cuts() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        let long = |i: usize| format!("{}/{i}-{}", root.display(), "p".repeat(3_900));
+        let ui = Shared::default();
+        let mut tabs: Vec<TabInfo> = (0..64).map(|i| TabInfo { path: long(i), ..Default::default() }).collect();
+        tabs[63].focused = true;
+        tabs[62].visible = true;
+        let mut panes: Vec<PaneInfo> = (0..64).map(|i| PaneInfo { id: format!("split:{i}"), kind: "split".into(), path: Some(long(i)), ..Default::default() }).collect();
+        panes[63].focused = true;
+        report_state(&ui, UiState { root: Some(root.to_string_lossy().into_owned()), tabs, panes, ..Default::default() });
+        let s = call(&ui, "margin_get_state", json!({}))["result"]["structuredContent"].clone();
+        assert_eq!(s["truncated"], true);
+        let paths = |k: &str| s[k].as_array().unwrap().iter().map(|t| t["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let tabs = paths("tabs");
+        assert!(tabs.len() < 64 && tabs.contains(&long(63)) && tabs.contains(&long(62)), "{}", tabs.len());
+        assert_eq!(tabs[0], long(0), "the rest keep their order");
+        assert!(paths("panes").contains(&long(63)));
+
+        let mut list = vec![json!({"n": 0}), json!({"n": 1, "visible": true}), json!({"n": 2}), json!({"n": 3, "focused": true})];
+        keep_shown_first(&mut list, 3);
+        assert_eq!(list, [json!({"n": 0}), json!({"n": 1, "visible": true}), json!({"n": 3, "focused": true})]);
     }
 
     #[test]
@@ -2549,5 +2661,28 @@ mod tests {
         let (read, open) = rx.recv_timeout(Duration::from_secs(5)).expect("a FIFO must not block the request");
         assert!(error_text(&read).contains("not a regular file"), "{read}");
         assert!(error_text(&open).contains("not a file"), "{open}");
+    }
+
+    #[test]
+    fn read_file_refuses_a_checked_path_swapped_for_a_fifo_or_symlink() {
+        let (_d, root, _o) = hands_root();
+        fs::write(root.join("swap.txt"), "text").unwrap();
+        fs::write(root.join("other.txt"), "other").unwrap();
+        let checked = confine(&root, "swap.txt").unwrap();
+        assert_eq!(open_regular(&checked).unwrap().1, 4);
+
+        fs::remove_file(&checked).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&checked).status().unwrap().success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = checked.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(open_regular(&path).map(|(_, size)| size));
+        });
+        let fifo = rx.recv_timeout(Duration::from_secs(5)).expect("opening a FIFO must not block");
+        assert_eq!(fifo, Err("not a regular file".to_string()));
+
+        fs::remove_file(&checked).unwrap();
+        std::os::unix::fs::symlink(root.join("other.txt"), &checked).unwrap();
+        assert!(open_regular(&checked).is_err(), "a final symlink is not followed");
     }
 }

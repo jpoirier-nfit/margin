@@ -160,6 +160,14 @@ describe('the cap and Claude', () => {
     const r = openTab(t, f('new'), true, { pinned: [f(0)], dirty: [f(1)] }, 'claude')
     expect(r.closedClaudeTab).toBe(f(2))
   })
+
+  it('the tab in front is never the Claude tab replaced, even when it was shown least recently', () => {
+    const tabs = Array.from({ length: MAX_TABS }, (_, i) => ({ path: f(i), permanent: true, source: 'claude' as const }))
+    const t: Tabs = { tabs, active: f(0), recent: tabs.map((x) => x.path) }
+    const r = openTab(t, f('new'), true, none, 'claude')
+    expect(r.closedClaudeTab).toBe(f(1))
+    expect(paths(r.tabs)).toContain(f(0))
+  })
 })
 
 describe('promoteTab and moveTab', () => {
@@ -250,6 +258,15 @@ describe('hiding a Claude tab', () => {
     expect(r.closedHiddenTab).toBe(f('ai'))
     expect(paths(r.tabs)).not.toContain(f('ai'))
     expect(paths(r.tabs)).toContain(f(0))
+  })
+
+  it('at the cap a hidden tab with unsaved edits stays and another tab closes', () => {
+    let t = openAll(Array.from({ length: MAX_TABS - 1 }, (_, i) => f(i)), true)
+    t = hideTab(openTab(t, f('ai'), true, none, 'claude').tabs, f('ai'))
+    const r = openTab(t, f('new'), true, { pinned: [], dirty: [f('ai')] })
+    expect(r.closedHiddenTab).toBeUndefined()
+    expect(paths(r.tabs)).toContain(f('ai'))
+    expect(paths(r.tabs)).not.toContain(f(0))
   })
 
   it('refuses a tab the owner opened', () => {

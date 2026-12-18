@@ -270,6 +270,50 @@ describe('the display actions', () => {
     expect(g.getGit().aiDiff).toBeNull()
   })
 
+  it('the owner driving the diff view drops the AI base: the Changes list, File or Diff, or another diff tab', () => {
+    const aiBase = () => {
+      b.handleDisplay({ action: 'diff', path: CODE, repo: '/a', base: 'v9' })
+      expect(g.getGit().aiDiff).toEqual({ path: CODE, repo: '/a', base: 'v9' })
+    }
+    aiBase()
+    g.openDiff(CODE, true)
+    expect(g.getGit().aiDiff).toBeNull()
+    expect([g.getGit().viewMode, g.getGit().viewPath]).toEqual(['diff', CODE])
+    aiBase()
+    g.setViewMode('file')
+    expect(g.getGit().aiDiff).toBeNull()
+    aiBase()
+    g.showDiff(OTHER)
+    expect(g.getGit().aiDiff).toBeNull()
+  })
+
+  it('the AI base goes when its tab closes or the owner hides it', async () => {
+    vi.useFakeTimers()
+    const stop = b.startBridge(s.subscribe)
+    b.handleDisplay({ action: 'diff', path: CODE, repo: '/a', base: 'v9' })
+    s.openFile(OTHER, true)
+    expect(g.getGit().aiDiff?.path).toBe(CODE)
+    lastCall(0)
+    await s.closeFileTab(CODE)
+    expect(tab(CODE)?.hidden).toBe(true)
+    expect(g.getGit().aiDiff).toBeNull()
+
+    b.handleDisplay({ action: 'diff', path: NOTE, repo: '/a', base: 'v9' })
+    s.openFile(CODE, true)
+    expect(g.getGit().aiDiff?.path).toBe(NOTE)
+    b.handleDisplay({ action: 'close', path: NOTE })
+    expect(tab(NOTE)).toBeUndefined()
+    expect(g.getGit().aiDiff).toBeNull()
+    stop()
+  })
+
+  it('an AI base shows a media file as binary and a text file as text', () => {
+    expect(g.aiDiffFile({ path: '/a/r/img/logo.png', repo: '/a/r', base: 'v9' })).toEqual({
+      path: 'img/logo.png', old_path: null, status: 'modified', added: null, deleted: null, binary: true,
+    })
+    expect(g.aiDiffFile({ path: '/a/r/src/x.ts', repo: '/a/r', base: 'v9' })).toMatchObject({ path: 'src/x.ts', binary: false })
+  })
+
   it('diff is ignored unless the file is inside the repository it names and the open folder', () => {
     b.handleDisplay({ action: 'diff', path: CODE, repo: '/a/other' })
     b.handleDisplay({ action: 'diff', path: CODE })
@@ -386,6 +430,19 @@ describe('the display actions', () => {
 
     b.handleDisplay({ action: 'close', path: CODE })
     expect(tab(CODE)).toBeUndefined()
+    expect(s.closeAiTab(NOTE)).toBe('closed')
+  })
+
+  it('close never closes the note the owner has in the editor, but closes the AI\'s split pane of it', () => {
+    b.handleDisplay({ action: 'open', path: NOTE })
+    b.handleDisplay({ action: 'split', path: NOTE, direction: 'right' })
+    s.setEditPath(NOTE)
+    b.handleDisplay({ action: 'close', path: NOTE })
+    expect([tab(NOTE)?.path ?? null, tab(NOTE)?.source === 'claude']).toEqual([NOTE, true])
+    expect(s.getApp().editPath).toBe(NOTE)
+    expect(splits()).toEqual([])
+    expect(s.closeAiTab(NOTE)).toBe('editing')
+    s.setEditPath(null)
     expect(s.closeAiTab(NOTE)).toBe('closed')
   })
 

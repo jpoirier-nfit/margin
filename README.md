@@ -125,7 +125,8 @@ and paste again.
   Changes pane's base, or against a base it names, on that diff tab only: your Changes pane keeps its own), open a
   file in a pane to the right of or below the preview (at most three), and close a tab or pane it opened itself. It
   never writes, moves or deletes a file, never closes a tab you opened or pinned, not even to make room when your
-  tabs fill all 20 places (it is told no instead), and never closes a note with unsaved edits. Every tab and pane it
+  tabs fill all 20 places (it is told no instead), and never closes a note with unsaved edits or the note you have
+  open in the editor. Every tab and pane it
   opens carries the spark. While a note is open in the editor, what it opens goes to the background so your note
   keeps the keyboard. It is limited to 60 of these actions a minute. You can close anything it opened, the usual
   way, and a file you open yourself (double-click it, or its tab) becomes yours, spark gone.

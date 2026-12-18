@@ -245,19 +245,20 @@ action's with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, n
 
 | tool | kind | what it does |
 |---|---|---|
-| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left, `truncated` |
-| `margin_read_file` | read | any regular text file inside the root, `.env` included; refuses `.git/`, binary files and anything not a regular file (a FIFO would block the request thread), cuts at 200 KiB (at most 2 MiB) |
+| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left, `truncated`. Selection lines in the note editor refer to the editor's text, which may be unsaved; `margin_read_file` returns the disk text |
+| `margin_read_file` | read | any regular text file inside the root, `.env` included; refuses `.git/`, binary files and anything not a regular file: `open_regular` opens with `O_NONBLOCK \| O_NOFOLLOW` and checks the open handle, so a path swapped for a FIFO, device or symlink after `confine` is refused without blocking. Cuts at 200 KiB (at most 2 MiB) |
 | `margin_list_notes` | read | notes in the root or a subfolder, newest first, up to 200 |
 | `margin_open_file`, `margin_focus_file` | display | opens the file in a tab marked `source: 'claude'` and selects it in the tree |
-| `margin_open_diff` | display | `{path, base?}`: opens the file's tab on its Diff tab. The event carries the repository holding the file (`git_ops::find_repo_root`). Without `base` the tab shows the Changes pane's comparison (`showDiff`); with `base` (letters, digits, `._/@^~-`, at most 200, not starting with `-`) `showAiDiff` in `gitStore.ts` sets `aiDiff`, and that file's Diff tab compares `base` with that repository's working tree. `aiDiff` is in memory only and the owner's saved `selections` never change for it; an unknown base shows git's error on the tab. Refused outside a git repository |
+| `margin_open_diff` | display | `{path, base?}`: opens the file's tab on its Diff tab. The event carries the repository holding the file (`git_ops::find_repo_root`). Without `base` the tab shows the Changes pane's comparison (`showDiff`); with `base` (letters, digits, `._/@^~-`, at most 200, not starting with `-`) `showAiDiff` in `gitStore.ts` sets `aiDiff`, and that file's Diff tab compares `base` with that repository's working tree. `aiDiff` is in memory only and the owner's saved `selections` never change for it; an unknown base shows git's error on the tab, and a media or PDF file (`hasNoTextDiff` in `fileKind.ts`, through `aiDiffFile`) shows the binary notice. The owner driving the diff view (`openDiff`, `showDiff`, `setViewMode`) drops `aiDiff`, and so does closing or hiding its tab (`dropAiDiffUnlessOpen`, run on every store change by `startBridge`). Refused outside a git repository |
 | `margin_split_file` | display | `{path, direction: right\|below}`: opens a `SplitPane` beside the preview (`openSplitPane` in `dock.ts`); a file already split is shown again; refused at `MAX_SPLIT_PANES` (3, `panes.ts`, sent to the backend as `splitCap`); a restored layout keeps the first 3 (`capSplitPanes`) |
-| `margin_close_my_tab` | display | closes the AI's split panes of the file, always, and its tab (shown or hidden, `closeAiTab` in `store.ts`) unless that is a note with unsaved edits; never a tab the owner opened or pinned. The path is checked by its text only (`lexical_path`: no `..`, inside the root), so a tab whose file is gone still closes; it must match a reported AI tab or split pane |
+| `margin_close_my_tab` | display | closes the AI's split panes of the file, always, and its tab (shown or hidden, `closeAiTab` in `store.ts`) unless that is a note with unsaved edits or the note in the editor (`editPath`); never a tab the owner opened or pinned. The path is checked by its text only (`lexical_path`: no `..`, inside the root), so a tab whose file is gone still closes; it must match a reported AI tab or split pane |
 
 Every display action except close checks its path like `margin_read_file` (`confine`: inside the root, symlinks
 resolved, `.git/` refused) plus `checked_file`: at most 4096 bytes, no control characters, a regular file. A binary or
 very large file is shown, not read. An open, focus or diff is refused when the reported tabs are at `tabCap` (20,
-`MAX_TABS` in `tabs.ts`) and none is hidden or the AI's without unsaved edits (`tab_room`); `openTab` applies the same
-rule: for `source: 'claude'` it closes only a hidden tab or the oldest Claude tab, and otherwise refuses with a notice.
+`MAX_TABS` in `tabs.ts`) and none is hidden or the AI's without unsaved edits and not the note in the editor (`tab_room`); `openTab` applies the
+same rule: for `source: 'claude'` it closes only a hidden tab or the oldest Claude tab that is not in front, and
+otherwise refuses with a notice.
 The action then counts against the display rate limit and is emitted as the `bridge-open` event (`Display`, tagged by
 `action`: `open`, `diff`, `split`, `close`, with `path`, `background`, and `repo` and `base` or `direction`);
 `handleDisplay` in `bridge.ts` checks the path is under the root (and a diff's under its `repo`) again and carries it
@@ -269,8 +270,9 @@ result end with `REQUESTED_NOTE`, telling the AI to read `margin_get_state` for 
 
 Constants, all in `bridge.rs`: `DISPLAY_ACTIONS_PER_MINUTE` (60) over `DISPLAY_WINDOW` (60 s, a sliding window on a
 monotonic clock, `RateLimit`; one more is a tool error naming the wait), `MAX_SELECTION_BYTES` (8 KiB),
-`MAX_PATH_BYTES` (4096), `MAX_REF_CHARS` (200), `MAX_STATE_BYTES` (256 KiB: `fit_state` halves the longest list until
-`margin_get_state` fits and sets `truncated`), and `MAX_REPORTED_ITEMS` (64 tabs, panes, pins and unsaved notes) with
+`MAX_PATH_BYTES` (4096), `MAX_REF_CHARS` (200), `MAX_STATE_BYTES` (256 KiB for the whole `margin_get_state` result, both
+copies of the state counted: `fit_state` halves the longest list, keeping focused and visible tabs and panes first,
+until it fits and sets `truncated`), and `MAX_REPORTED_ITEMS` (64 tabs, panes, pins and unsaved notes) with
 `MAX_LABEL_BYTES` (256), which `UiState::bounded` applies to every UI report before it is stored (`report_state`; a
 root, selection or note path over 4096 bytes is dropped). A tool's text content is the compact JSON of its
 `structuredContent`.

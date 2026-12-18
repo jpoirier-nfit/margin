@@ -8,7 +8,7 @@ import type { BridgeStatus } from './bridgeNotice'
 import type { RefSel } from './compare'
 import { closeSplitPanes, getDock, openSplitPane, splitPath } from './dock'
 import { isNote, kindOf } from './fileKind'
-import { getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
+import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
 import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
 import { dropSelectionUnlessShown } from './selection'
 import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
@@ -167,6 +167,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   }
   const schedule = () => {
     dropSelectionUnlessShown((p) => shownPaths(getApp()).has(p))
+    dropAiDiffUnlessOpen((p) => getApp().tabs.tabs.some((t) => t.path === p && !isHiddenTab(t)))
     clearTimeout(timer)
     timer = setTimeout(push, DEBOUNCE_MS)
   }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { api, type Compare, type GitInfo } from './api'
+import { api, type ChangedFile, type Compare, type GitInfo } from './api'
+import { hasNoTextDiff } from './fileKind'
 import {
   defaultSelection, resolveSelection, type Mode, type RefSel, type Selection,
 } from './compare'
@@ -249,12 +250,13 @@ export const setAutoSync = (autoSync: boolean) => set({ autoSync })
 export const setSyncMinutes = (syncMinutes: number) => set({ syncMinutes })
 export const setSideBySide = (sideBySide: boolean) => set({ sideBySide })
 
+/** The owner picks File or Diff; the AI's base gives way to the Changes pane's comparison. */
 export function setViewMode(viewMode: ViewMode) {
-  set({ viewMode, viewPath: getApp().selected })
+  set({ viewMode, viewPath: getApp().selected, aiDiff: null })
 }
 
-/** Puts `absPath` on its diff tab, shown whenever its tab is in front. */
-export const showDiff = (absPath: string) => set({ viewMode: 'diff', viewPath: absPath })
+/** Puts `absPath` on its diff tab, shown whenever its tab is in front, with the Changes pane's comparison. */
+export const showDiff = (absPath: string) => set({ viewMode: 'diff', viewPath: absPath, aiDiff: null })
 
 export interface AiDiff {
   path: string
@@ -267,10 +269,25 @@ export interface AiDiff {
 export const showAiDiff = (absPath: string, repo: string, base: string | null) =>
   set({ viewMode: 'diff', viewPath: absPath, aiDiff: base ? { path: absPath, repo, base } : null })
 
-/** Selects a file and opens it on its diff tab. */
+/** Drops the AI's base once no open tab shows its file. */
+export function dropAiDiffUnlessOpen(open: (path: string) => boolean) {
+  if (state.aiDiff && !open(state.aiDiff.path)) set({ aiDiff: null })
+}
+
+/** The changed-file entry the diff tab of an AI base shows: `path` relative to the repository, binary for media. */
+export const aiDiffFile = (ai: AiDiff): ChangedFile => ({
+  path: ai.path.slice(ai.repo.length + 1),
+  old_path: null,
+  status: 'modified',
+  added: null,
+  deleted: null,
+  binary: hasNoTextDiff(ai.path),
+})
+
+/** Selects a file and opens it on its diff tab with the Changes pane's comparison. */
 export function openDiff(absPath: string, permanent = false) {
   openFile(absPath, permanent)
-  set({ viewMode: 'diff', viewPath: absPath })
+  set({ viewMode: 'diff', viewPath: absPath, aiDiff: null })
 }
 
 let infoStale = false

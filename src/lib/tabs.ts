@@ -112,10 +112,10 @@ export function openTabInBackground(t: Tabs, path: string, keep: Protected, sour
   return { ...opened, tabs: { ...opened.tabs, active: t.active, recent } }
 }
 
-/** The least recently shown tab Claude opened that is neither pinned nor dirty. */
+/** The least recently shown tab Claude opened that is not in front, pinned or dirty. */
 function oldestClaudeTab(t: Tabs, keep: Protected): string | null {
   const order = [...t.tabs].sort((a, b) => t.recent.indexOf(a.path) - t.recent.indexOf(b.path))
-  return order.find((x) => isClaudeTab(x) && !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path))?.path ?? null
+  return order.find((x) => isClaudeTab(x) && x.path !== t.active && !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path))?.path ?? null
 }
 
 /** The tab the cap closes: a preview tab first, otherwise the least recently shown permanent tab; never pinned or dirty. */
