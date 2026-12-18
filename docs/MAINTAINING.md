@@ -38,7 +38,7 @@ it in writing.
 | `git_auth.rs` | sign-in routes for a fetch that needs a login, approved hosts, the scoped credential helper |
 | `fetch_error.rs` | classifies a failed fetch and redacts credentials from URLs |
 | `search_ops.rs` | fuzzy name search and content search |
-| `hidden.rs` | the hide-system-files matcher (display only) |
+| `hidden.rs` | the hide-system-files matcher (display only); the files tree reads its `hidden` flag through `src/lib/treeFilter.ts` |
 | `notes_ops.rs` | write path 1: create folder, create note, save note |
 | `file_ops.rs` | write path 2: move, copy, duplicate, rename, new folder/file, Trash, put back, `OpenRoots` |
 | `bridge.rs` | the local MCP server: auth, tools, `bridge.json`, the activity record |
@@ -59,6 +59,7 @@ it in writing.
 | tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `PinBar.tsx` |
 | bridge and AI presence | `lib/bridge.ts`, `lib/presence.ts`, `AiPresence.tsx` |
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |
+| hidden files | `lib/hidden.ts`, `lib/hiddenStore.ts`, `HiddenMenu.tsx`, `lib/treeFilter.ts` (what the files tree draws) |
 | Tauri command wrappers | `lib/api.ts` (every command, typed) |
 | screenshots | `src/screenshot/` (fake project), `scripts/screenshot.sh` |
 
@@ -314,7 +315,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | In a linked worktree or submodule, HEAD and refs live outside the watched root, so a branch move there triggers no refresh (reasoned) | `src-tauri/src/lib.rs` `is_noise`, `watch_root`; `git_ops::fingerprint` reads the right dirs but only when polled |
 | `.git/index` changes are filtered as noise, so a staging-only change does not refresh the git panes | `src-tauri/src/lib.rs` `is_noise` and its test asserting `/.git/index` is noise |
 | An intermittent cargo test failure is unexplained. The test helper `free_port` picks ports below the ephemeral range to avoid the most likely race; whether that is the cause is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
-| Two mutants in the AI presence work survive because they sit inside a React effect; killing them needs a DOM test dependency | PR #5 |
+| Mutants that sit inside a React effect survive, because server-rendered tests never run effects; killing them needs a DOM test dependency. Two are in the AI presence work; one is the files tree's child rows: a folder's children load in an effect, so no test draws them, and drawing them without `TreeRows` (no hidden-file filter) passes | PR #5; `src/panes/TreePane.tsx` `Node` |
 | The same holds for Markdown links: removing the `PendingHeading` effect in `MarkdownView.tsx` (a heading in another file), passing no `path` from `TextBody` in `ViewerPane.tsx` or from the preview in `NoteEditor.tsx`, the `dropLinkRequests` effect in `TextBody` (`ViewerPane.tsx`) and the `restoresScroll` call in `useTabScroll` survive the tests | `src/panes/MarkdownView.tsx`, `src/panes/ViewerPane.tsx`, `src/panes/NoteEditor.tsx`, `src/ViewerTabs.tsx` |
 | Preview zoom wiring inside React effects and JSX handlers has no test: the `.viewer` `onKeyDown`, the preview body's `tabIndex`, the text wheel hook staying off for images, the `ResizeObserver`, the image `onLoad`, the media listener effect, the `keepMediaZoom` effect, `useKeepReadingPosition`'s effects and the font size on a `.pdf` shown as text (rendered after its byte check). The handlers they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PreviewZoom.tsx`, `src/panes/ViewerPane.tsx` |
 

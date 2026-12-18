@@ -79,12 +79,13 @@ can change what Margin shows, never a file.
 Each Files tab is a view with its own folder, titled with its path (`~/code`, `~/code/harbor-app`). The *+* at
 the end of the tabs makes a new view here (Cmd-T), opens another folder (Cmd-O) or one of your recent roots. With
 file operations on (*Settings*), you can also drag a folder from the tree onto the tabs. The *...* button next to
-the folder box holds *Browse...*, recent roots and the filters (respect `.gitignore`, hide system files), which
-apply to every view.
+the folder box holds *Browse...*, recent roots and the filters (respect `.gitignore`, hide system files, show
+hidden files in the tree), which apply to every view.
 
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
-Preview always stay. Clutter like `.DS_Store` is dimmed and kept out of your lists. Dark and light themes.
+Preview always stay. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you
+prefer). Dark and light themes.
 Margin remembers your layout, your open files and its window.
 
 ## Get it

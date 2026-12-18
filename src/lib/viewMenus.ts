@@ -9,6 +9,8 @@ import type { FileOpsSettings } from './settings'
 import { isTreePane } from './panes'
 import type { AppState } from './store'
 import { forgetRecentRoot, getApp, paneView, setRespectIgnore, setRoot } from './store'
+import { withShowInTree } from './hidden'
+import { getHidden, setHidden } from './hiddenStore'
 import { isTextEntry } from './keys'
 import type { Keyish } from './treeMenu'
 import { homeForm } from './treePanes'
@@ -41,11 +43,20 @@ export async function browseRoot() {
   if (dir) await setRoot(dir)
 }
 
+/** The "Show hidden files in the tree" toggle: off leaves hidden files out of every files tree, on draws them dimmed.
+ *  One global setting (`showInTree` in `margin.hidden.v1`), apart from which files count as hidden. */
+export const treeHiddenEntry = (showInTree: boolean): MenuEntry => ({
+  kind: 'item', id: 'hiddenInTree', label: 'Show hidden files in the tree', checked: showInTree, keepOpen: true,
+  title: showInTree ? 'Hidden files show in the tree, dimmed' : 'Hidden files are left out of the tree; a folder holding only hidden files looks empty',
+  onSelect: () => setHidden(withShowInTree(getHidden(), !getHidden().showInTree)),
+})
+
 /** The toolbar's "..." menu: Browse... and Recent roots act on the active view; the filters apply to every view. */
 export function optionsMenu(
   app: Pick<AppState, 'recents' | 'root' | 'home' | 'respectIgnore'>,
   openRoots: (string | null)[],
   showHidden: () => void,
+  showInTree: boolean,
 ): MenuEntry[] {
   return [
     { kind: 'item', id: 'browse', label: 'Browse...', title: 'Pick the root folder of this view', onSelect: () => void browseRoot() },
@@ -59,7 +70,8 @@ export function optionsMenu(
       kind: 'item', id: 'gitignore', label: 'Respect .gitignore', checked: app.respectIgnore, keepOpen: true,
       title: 'Hide files matched by .gitignore', onSelect: () => setRespectIgnore(!getApp().respectIgnore),
     },
-    { kind: 'item', id: 'hidden', label: 'Hide system files...', title: 'Choose which system files are dimmed', onSelect: showHidden },
+    { kind: 'item', id: 'hidden', label: 'Hide system files...', title: 'Choose which system files are hidden', onSelect: showHidden },
+    treeHiddenEntry(showInTree),
     { kind: 'sep' },
     { kind: 'note', text: 'Filters apply to all views' },
   ]

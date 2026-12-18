@@ -33,13 +33,16 @@ export function setHidden(next: HiddenSettings) {
   void sync()
 }
 
+export const getHidden = () => settings
+
 export function useHidden(): HiddenSettings {
   return useSyncExternalStore(
     (l) => {
       listeners.add(l)
       return () => listeners.delete(l)
     },
-    () => settings,
+    getHidden,
+    getHidden,
   )
 }
 

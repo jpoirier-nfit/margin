@@ -27,6 +27,8 @@ export interface ConflictQuestion {
   source: string
   destDir: string
   remaining: number
+  /** The item already there matches a hidden-file pattern, so the tree may not show it. */
+  existingHidden: boolean
   answer: (r: AskResult) => void
 }
 
@@ -38,17 +40,21 @@ export interface FileOpsState {
   selections: Record<string, TreeSelection>
   /** The row being renamed inline. */
   renaming: { pane: string; path: string } | null
+  /** What the owner's operations made this session (created, pasted, moved, renamed, duplicated), newest last,
+   *  at most `MAX_MADE`. The tree keeps these on screen when they match a hidden pattern. In memory only. */
+  made: string[]
   undoLabel: string | null
   redoLabel: string | null
   busy: boolean
 }
 
 export const TOAST_MS = 8000
+export const MAX_MADE = 200
 const ERROR_TOAST_MS = 14000
 
 const stack = new UndoStack()
 let state: FileOpsState = {
-  clipboard: null, toast: null, conflict: null, selections: {}, renaming: null, undoLabel: null, redoLabel: null, busy: false,
+  clipboard: null, toast: null, conflict: null, selections: {}, renaming: null, made: [], undoLabel: null, redoLabel: null, busy: false,
 }
 const listeners = new Set<() => void>()
 let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -126,6 +132,13 @@ export const setSelection = (pane: string, sel: TreeSelection) => set({ selectio
 export const startRename = (pane: string, path: string) => set({ renaming: { pane, path } })
 export const stopRename = () => set({ renaming: null })
 
+/** Records paths the owner just made, so the tree shows them even when they match a hidden pattern. */
+export function noteMade(paths: string[]) {
+  if (!paths.length) return
+  const made = [...state.made.filter((p) => !paths.includes(p)), ...paths]
+  set({ made: made.slice(-MAX_MADE) })
+}
+
 /** Every path an operation touched, for the tree refresh. */
 function touched(record: OpRecord): string[] {
   return record.items.flatMap((i) => [i.from, i.to, i.replaced?.original]).filter((p): p is string => !!p)
@@ -140,6 +153,7 @@ function settle(record: OpRecord, pane: string | null) {
   onFsChanged(touched(record))
   if (record.kind === 'trash' || record.kind === 'move' || record.kind === 'rename') void pruneMissingTabs()
   const results = record.items.map((i) => i.to).filter((p): p is string => !!p)
+  if (record.kind !== 'trash') noteMade(results)
   if (pane && record.kind !== 'trash' && results.length) {
     results.forEach((p) => expand(parentOf(p)))
     setSelection(pane, { paths: results, anchor: results[0] })
@@ -178,22 +192,30 @@ export async function perform(root: string, action: FileAction, pane: string | n
   }
 }
 
-/** Asks the conflict dialog about one item. */
-const ask = (destDir: string) => (source: string, remaining: number) =>
+/** Asks the conflict dialog about one item; `hiddenNames` are the lowercased names in `destDir` flagged hidden. */
+const ask = (destDir: string, hiddenNames: ReadonlySet<string> = new Set()) => (source: string, remaining: number) =>
   new Promise<AskResult>((resolve) =>
-    set({ conflict: { source, destDir, remaining, answer: (r) => { set({ conflict: null }); resolve(r) } } }),
+    set({
+      conflict: {
+        source, destDir, remaining, existingHidden: hiddenNames.has(nameOf(source).toLowerCase()),
+        answer: (r) => { set({ conflict: null }); resolve(r) },
+      },
+    }),
   )
 
 /** Moves or copies `sources` into `destDir`, asking about each name that is taken there. */
 export async function transfer(root: string, op: 'move' | 'copy', sources: string[], destDir: string, pane: string | null) {
   sources = topLevel(sources)
   let existing: string[] = []
+  const hiddenNames = new Set<string>()
   try {
-    existing = (await api.listDir(destDir, false)).map((e) => e.name)
+    const entries = await api.listDir(destDir, false)
+    existing = entries.map((e) => e.name)
+    entries.forEach((e) => e.hidden && hiddenNames.add(e.name.toLowerCase()))
   } catch {
     // the backend reports a missing folder when the operation runs
   }
-  const answers = await resolveConflicts(findConflicts(sources, destDir, existing), ask(destDir))
+  const answers = await resolveConflicts(findConflicts(sources, destDir, existing), ask(destDir, hiddenNames))
   if (!answers) return null
   const action = transferAction(op, sources, destDir, answers)
   if (!action) {
