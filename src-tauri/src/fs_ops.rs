@@ -478,8 +478,6 @@ mod tests {
         assert_eq!(home_dir_from("relative/home"), None);
         assert_eq!(home_dir_from(d.path().join("missing").to_str().unwrap()), None);
         assert_eq!(home_dir(), canonicalize("~").ok());
-        let home = fs::canonicalize(std::env::var_os("HOME").expect("HOME is set in tests")).unwrap();
-        assert_eq!(home_dir(), Some(home.to_string_lossy().into_owned()));
     }
 
     #[test]

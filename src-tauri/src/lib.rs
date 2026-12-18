@@ -46,7 +46,7 @@ async fn canonicalize_path(path: String) -> Result<String, String> {
 
 /// The home folder path only, for showing paths in `~` form.
 #[tauri::command]
-fn home_dir() -> Option<String> {
+async fn home_dir() -> Option<String> {
     fs_ops::home_dir()
 }
 
