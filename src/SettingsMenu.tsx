@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { AgentPromptSection } from './ConnectClaude'
 import { openGitAuthDialog } from './lib/gitAuth'
 import { setAutoSync, setSyncMinutes, useGit } from './lib/gitStore'
 import { SYNC_INTERVALS } from './lib/persisted'
@@ -99,6 +100,7 @@ export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
                 Hide system files...
               </button>
             </section>
+            <AgentPromptSection />
           </div>
         </>
       )}

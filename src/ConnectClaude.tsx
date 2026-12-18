@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { bridgeConnectCommand, bridgeStatus, copyText } from './lib/bridge'
+import { bridgeConnectCommand, bridgeStatus, copyAgentPrompt, copyText } from './lib/bridge'
 import { bridgeMovedNotice, type BridgeStatus } from './lib/bridgeNotice'
 
 /** A warning that stays until dismissed when the bridge had to move port and replace its token. */
@@ -45,5 +45,33 @@ export function ConnectClaude() {
       </button>
       {note && <span className="dim">{note}</span>}
     </>
+  )
+}
+
+/** What the "For AI agents" section in Settings says above its Copy button. */
+export const AGENT_PROMPT_HELP =
+  'Copies a prompt for an AI agent: how to use Margin as its display (show files and diffs here instead of in the chat, read what you have selected) and its limits. It holds no token and no path; the agent still needs Connect Claude.'
+
+/** The Settings section with the copyable agent prompt. The prompt comes from the backend and is never rendered. */
+export function AgentPromptSection() {
+  const [note, setNote] = useState<string | null>(null)
+
+  const copy = async () => {
+    try {
+      await copyAgentPrompt()
+      setNote('Copied. Paste it to your agent.')
+    } catch {
+      setNote('Could not copy the prompt.')
+    }
+    setTimeout(() => setNote(null), 6000)
+  }
+
+  return (
+    <section>
+      <div className="settings-title">For AI agents</div>
+      <div className="dim settings-help settings-note">{AGENT_PROMPT_HELP}</div>
+      <button className="settings-link" onClick={() => void copy()}>Copy agent prompt</button>
+      {note && <span className="dim settings-help">{note}</span>}
+    </section>
   )
 }

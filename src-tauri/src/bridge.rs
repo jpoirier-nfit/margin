@@ -544,6 +544,18 @@ absolute or relative to the open folder."
     )
 }
 
+/// The prompt Settings copies for an AI agent: how to connect, then the bridge's own instructions.
+fn agent_prompt() -> String {
+    format!(
+        "You can use Margin, a read-only review app on this Mac, as your display through its MCP server named margin \
+(its tools start with margin_). If you do not have those tools, ask the owner to click Connect Claude in Margin, \
+paste the command it copies into a terminal and start a new session.
+
+{}",
+        instructions()
+    )
+}
+
 /// The line every display action's description starts with, so the AI sees which tools change the display.
 const DISPLAY_NOTE: &str = "Display action: changes only what Margin shows, never a file.";
 /// What a display action's result means, in every display description and result.
@@ -1244,6 +1256,12 @@ pub fn bridge_activity(state: State<BridgeState>) -> Result<Activity, String> {
     state.activity.lock().map(|l| l.snapshot(Instant::now())).map_err(|e| e.to_string())
 }
 
+/// The agent prompt Settings copies. It takes no state, so it cannot carry the token or the port.
+#[tauri::command]
+pub fn bridge_agent_prompt() -> String {
+    agent_prompt()
+}
+
 #[tauri::command]
 pub fn bridge_connect_command(state: State<BridgeState>) -> Result<String, String> {
     let cfg = state.config.lock().map_err(|e| e.to_string())?;
@@ -1459,6 +1477,18 @@ mod tests {
         let longest = text.split(|c: char| !c.is_ascii_alphanumeric()).map(str::len).max().unwrap_or(0);
         assert!(longest < 20, "a token-like run of {longest} characters");
         assert!(text.is_ascii(), "plain ASCII, no emoji");
+    }
+
+    #[test]
+    fn the_agent_prompt_is_how_to_connect_then_the_instructions_with_no_path_port_or_token() {
+        let prompt = bridge_agent_prompt();
+        assert!(prompt.starts_with("You can use Margin"));
+        assert!(prompt.ends_with(&format!("\n\n{}", instructions())));
+        assert!(prompt.contains("click Connect Claude in Margin"));
+        assert!(!prompt.contains('/') && !prompt.contains('~') && !prompt.contains('\\'), "a path in the prompt");
+        assert!(!prompt.contains("127.0.0.1") && !prompt.contains(&PREFERRED_PORT.to_string()) && !prompt.contains("Bearer"));
+        let longest = prompt.split(|c: char| !c.is_ascii_alphanumeric()).map(str::len).max().unwrap_or(0);
+        assert!(longest < 20, "a token-like run of {longest} characters");
     }
 
     /// Every tool the bridge offers, in order: its name, whether it changes the display, its required

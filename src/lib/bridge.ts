@@ -188,6 +188,10 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
 }
 
 export const bridgeConnectCommand = () => invoke<string>('bridge_connect_command')
+/** The prompt for an AI agent: how to connect, then the bridge's MCP instructions. It never holds the token. */
+export const bridgeAgentPrompt = () => invoke<string>('bridge_agent_prompt')
+/** Copies the agent prompt (Settings, For AI agents). */
+export const copyAgentPrompt = async () => copyText(await bridgeAgentPrompt())
 export const bridgeStatus = () => invoke<BridgeStatus | null>('bridge_status')
 /** Reads the activity record (the full call count) into the presence store. */
 export const refreshActivity = () => invoke<Activity | null>('bridge_activity').then(noteActivity, () => {})
