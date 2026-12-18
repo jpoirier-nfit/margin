@@ -4,7 +4,7 @@
 
 use crate::fs_ops;
 use crate::git_ops;
-use crate::notes_ops::is_note_path;
+use crate::recent_cache::{self, Cache, RECENT_KEEP};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -21,7 +21,7 @@ const SERVER_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const DEFAULT_READ_BYTES: u64 = 200 * 1024;
 const HARD_READ_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
-const MAX_NOTES: usize = 200;
+const MAX_NOTES: usize = recent_cache::NOTES_KEEP;
 /// The UI calls the AI active while its last authenticated call is under this many seconds old;
 /// a hidden AI tab and the close protection follow it.
 pub const ACTIVE_SECS: u64 = 60;
@@ -297,8 +297,10 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_get_state",
             "title": "Margin state",
-            "description": "What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, and the git branch.",
-            "inputSchema": {"type": "object", "properties": {}},
+            "description": "What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, and the git branch. The file list comes from a walk at most a few seconds old: recent_stale is true when it is older or still being built, recent_truncated when the walk stopped at its size or time budget.",
+            "inputSchema": {"type": "object", "properties": {
+                "recent": {"type": "boolean", "description": "Include recent_changed (default true). Pass false for the UI state alone."}
+            }},
             "annotations": {"readOnlyHint": true}
         },
         {
@@ -332,7 +334,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_list_notes",
             "title": "List notes",
-            "description": "List .md, .markdown and .txt files in the open folder (or a subfolder), newest first, up to 200.",
+            "description": "List .md, .markdown and .txt files in the open folder (or a subfolder), newest first, up to 200. The list comes from a walk at most a few seconds old: stale is true when it is older or still being built, truncated when there are more notes or the walk stopped at its budget.",
             "inputSchema": {"type": "object", "properties": {"dir": {"type": "string", "description": "Subfolder to list; defaults to the open folder"}}},
             "annotations": {"readOnlyHint": true}
         }
@@ -357,7 +359,14 @@ fn call_tool(params: &Value, ui: &Mutex<UiState>, open: &dyn Fn(&str)) -> Result
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
     let snapshot = ui.lock().map(|g| g.clone()).unwrap_or_default();
     let out = match name {
-        "margin_get_state" => get_state(&snapshot)?,
+        "margin_get_state" => {
+            let recent = match args.get("recent") {
+                None | Some(Value::Null) => true,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(ToolFailure::Tool("recent must be a boolean".to_string())),
+            };
+            get_state(&snapshot, recent, recent_cache::shared())?
+        }
         "margin_read_file" => {
             let root = require_root(&snapshot)?;
             let path = string_arg(&args, "path")?;
@@ -372,7 +381,7 @@ fn call_tool(params: &Value, ui: &Mutex<UiState>, open: &dyn Fn(&str)) -> Result
         }
         "margin_list_notes" => {
             let root = require_root(&snapshot)?;
-            list_notes(&root, args.get("dir").and_then(Value::as_str))?
+            list_notes(&root, args.get("dir").and_then(Value::as_str), recent_cache::shared())?
         }
         _ => return Err(ToolFailure::Protocol(format!("Unknown tool: {name}"))),
     };
@@ -426,14 +435,14 @@ fn epoch_secs() -> f64 {
 }
 
 /// The repository holding the selected file, else the one holding the open folder, with its branch.
-fn git_repo_state(ui: &UiState, root: &str) -> Option<Value> {
+fn git_repo_state(ui: &UiState, root: &str, cache: &Cache) -> Option<Value> {
     let anchor = ui.selected.as_deref().filter(|s| Path::new(s).starts_with(root)).unwrap_or(root);
     let repo = git_ops::find_repo_root(anchor)?;
-    let branch = git_ops::current_branch(&repo)?;
+    let branch = cache.branch(&repo)?;
     Some(json!({"branch": branch, "repo": repo}))
 }
 
-fn get_state(ui: &UiState) -> Result<Value, String> {
+fn get_state(ui: &UiState, recent: bool, cache: &Arc<Cache>) -> Result<Value, String> {
     let now = epoch_secs();
     let mut state = json!({
         "root": ui.root,
@@ -441,24 +450,34 @@ fn get_state(ui: &UiState) -> Result<Value, String> {
         "open_note": ui.edit_path,
         "note_has_unsaved_edits": ui.dirty,
         "pinned_files": ui.pinned,
-        "recent_changed": [],
     });
+    if recent {
+        state["recent_changed"] = json!([]);
+    }
     if let Some(root) = ui.root.as_deref() {
-        let recent = fs_ops::recent_files(root, 10, true, 0.0, &crate::hidden::current(), false)
-            .map(|r| r.files)
-            .unwrap_or_default();
-        state["recent_changed"] = recent
-            .iter()
-            .map(|e| json!({"path": e.path, "modified": e.mtime, "age_seconds": (now - e.mtime).max(0.0).round()}))
-            .collect();
-        if let Some(git) = git_repo_state(ui, root) {
+        if recent {
+            let real = fs::canonicalize(root).map_or_else(|_| root.to_string(), |p| p.to_string_lossy().into_owned());
+            if let Ok(served) = cache.get(&real, crate::hidden::current()) {
+                state["recent_changed"] = served
+                    .listing
+                    .recent
+                    .iter()
+                    .take(RECENT_KEEP)
+                    .map(|e| json!({"path": e.path, "modified": e.mtime, "age_seconds": (now - e.mtime).max(0.0).round()}))
+                    .collect();
+                state["recent_stale"] = json!(served.stale);
+                state["recent_truncated"] = json!(served.listing.truncated);
+                state["recent_age_ms"] = json!(served.age.as_millis() as u64);
+            }
+        }
+        if let Some(git) = git_repo_state(ui, root, cache) {
             state["git"] = git;
         }
     }
     Ok(state)
 }
 
-fn list_notes(root: &Path, dir: Option<&str>) -> Result<Value, String> {
+fn list_notes(root: &Path, dir: Option<&str>, cache: &Arc<Cache>) -> Result<Value, String> {
     let base = match dir {
         Some(d) if !d.is_empty() => confine(root, d)?,
         _ => root.to_path_buf(),
@@ -466,20 +485,20 @@ fn list_notes(root: &Path, dir: Option<&str>) -> Result<Value, String> {
     if !base.is_dir() {
         return Err(format!("{}: not a folder", base.display()));
     }
-    let mut notes: Vec<(f64, u64, PathBuf)> = fs_ops::recent_files(&base.to_string_lossy(), 0, true, 0.0, &crate::hidden::current(), false)?
-        .files
-        .into_iter()
-        .filter(|e| is_note_path(Path::new(&e.path)))
-        .map(|e| (e.mtime, e.size, PathBuf::from(e.path)))
-        .collect();
-    notes.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let total = notes.len();
-    let list: Vec<Value> = notes
-        .into_iter()
+    let served = cache.get(&base.to_string_lossy(), crate::hidden::current())?;
+    let listing = &served.listing;
+    let list: Vec<Value> = listing
+        .notes
+        .iter()
         .take(MAX_NOTES)
-        .map(|(m, s, p)| json!({"path": p.to_string_lossy(), "size": s, "modified": m}))
+        .map(|e| json!({"path": e.path, "size": e.size, "modified": e.mtime}))
         .collect();
-    Ok(json!({"notes": list, "truncated": total > MAX_NOTES}))
+    Ok(json!({
+        "notes": list,
+        "truncated": listing.notes_total > MAX_NOTES || listing.truncated,
+        "stale": served.stale,
+        "age_ms": served.age.as_millis() as u64,
+    }))
 }
 
 // --- config and server ---------------------------------------------------------------------
@@ -1401,6 +1420,7 @@ mod tests {
 
     // --- reads on a large tree ---------------------------------------------------------------
 
+    use crate::notes_ops::is_note_path;
     use crate::perf_tree;
 
     fn large_ui() -> Mutex<UiState> {
@@ -1427,6 +1447,14 @@ mod tests {
             "tree: {} visible files ({} notes), {} under node_modules/target, built in {:.0} ms",
             tree.visible_files, tree.notes, tree.skipped_files, ms(tree.build)
         );
+        for (tool, flag) in [("margin_get_state", "recent_stale"), ("margin_list_notes", "stale")] {
+            let t = Instant::now();
+            let out = structured(call(&ui, tool, json!({})));
+            println!("tools/call {tool}, cold: {:.1} ms, {flag} {}", ms(t.elapsed()), out[flag]);
+        }
+        let t = Instant::now();
+        settled(&ui, "margin_get_state", json!({}), "recent_stale", Duration::from_secs(60));
+        println!("first walk finished {:.0} ms after the cold calls returned", ms(t.elapsed()));
         let first = Instant::now();
         fs_ops::recent_files(&root, 10, true, 0.0, &hide, false).unwrap();
         println!("recent_files(limit 10), first call: {:.1} ms", ms(first.elapsed()));
@@ -1434,7 +1462,12 @@ mod tests {
             ("recent_files(limit 10, respect ignore)", perf_tree::median(5, || drop(fs_ops::recent_files(&root, 10, true, 0.0, &hide, false)))),
             ("recent_files(limit 0, respect ignore)", perf_tree::median(5, || drop(fs_ops::recent_files(&root, 0, true, 0.0, &hide, false)))),
             ("recent_files(limit 0, no ignore)", perf_tree::median(5, || drop(fs_ops::recent_files(&root, 0, false, 0.0, &hide, false)))),
-            ("git_repo_state", perf_tree::median(5, || drop(git_repo_state(&snap, &root)))),
+            ("git_repo_state, uncached", perf_tree::median(5, || drop(git_repo_state(&snap, &root, &recent_cache::Cache::new(recent_cache::LIMITS))))),
+            ("git_repo_state, cached", {
+                let cache = recent_cache::Cache::new(recent_cache::LIMITS);
+                git_repo_state(&snap, &root, &cache);
+                perf_tree::median(5, || drop(git_repo_state(&snap, &root, &cache)))
+            }),
             ("tools/call margin_get_state", perf_tree::median(5, || drop(call(&ui, "margin_get_state", json!({})))))  ,
             ("tools/call margin_list_notes", perf_tree::median(5, || drop(call(&ui, "margin_list_notes", json!({}))))),
             ("tools/list", perf_tree::median(5, || {
@@ -1445,6 +1478,10 @@ mod tests {
         for (what, t) in rows {
             println!("{what}: median {:.2} ms", ms(t));
         }
+        std::thread::sleep(recent_cache::LIMITS.ttl);
+        let t = Instant::now();
+        let out = structured(call(&ui, "margin_get_state", json!({})));
+        println!("tools/call margin_get_state after the TTL: {:.2} ms, recent_stale {}", ms(t.elapsed()), out["recent_stale"]);
         let walked = fs_ops::recent_files(&root, 0, true, 0.0, &hide, false).unwrap();
         let unfiltered = fs_ops::recent_files(&root, 0, false, 0.0, &hide, false).unwrap();
         println!(
@@ -1558,7 +1595,7 @@ mod tests {
         let d = tempdir().unwrap();
         let root = fs::canonicalize(d.path()).unwrap();
         fs::write(root.join("a.md"), "a").unwrap();
-        let n = structured(call(&ui_for(&root), "margin_list_notes", json!({})));
+        let n = settled(&ui_for(&root), "margin_list_notes", json!({}), "stale", Duration::from_secs(10));
         assert_eq!((n["stale"].clone(), n["truncated"].clone()), (json!(false), json!(false)));
         assert!(n["age_ms"].is_u64(), "{n}");
     }

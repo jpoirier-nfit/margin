@@ -7,6 +7,7 @@ use std::{
     collections::HashMap,
     fs,
     io::Read,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -139,40 +140,60 @@ pub fn recent_files(
     hide: &Matcher,
     reveal: bool,
 ) -> Result<Recent, String> {
-    let root_path = Path::new(root);
-    if !root_path.is_dir() {
-        return Err(format!("{root}: not a directory"));
-    }
-    let mut hidden = 0;
-    let mut files: Vec<Entry> = walker(root_path, respect_ignore)
-        .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
-        .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .filter_map(|e| {
-            let md = e.metadata().ok()?;
-            let mut entry = entry_from(e.path(), &md);
-            if entry.mtime < since {
-                return None;
-            }
-            if !hide.is_empty() {
-                let rel = e.path().strip_prefix(root_path).ok()?.to_string_lossy();
-                if hide.is_hidden_rel(&rel, false) {
-                    hidden += 1;
-                    if !reveal {
-                        return None;
-                    }
-                    entry.hidden = true;
-                }
-            }
-            Some(entry)
-        })
-        .collect();
+    let mut files = Vec::new();
+    let hidden = walk_files(root, respect_ignore, since, hide, reveal, |e| {
+        files.push(e);
+        ControlFlow::Continue(())
+    })?;
     files.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
     if limit > 0 {
         files.truncate(limit);
     }
     Ok(Recent { files, hidden })
+}
+
+/// The walk behind `recent_files`: hands each listed file to `visit` in walk order, until `visit`
+/// breaks. Returns how many files the hide filter matched. Symlinks are not followed, and
+/// `.git` and `node_modules` folders are never entered.
+pub fn walk_files(
+    root: &str,
+    respect_ignore: bool,
+    since: f64,
+    hide: &Matcher,
+    reveal: bool,
+    mut visit: impl FnMut(Entry) -> ControlFlow<()>,
+) -> Result<usize, String> {
+    let root_path = Path::new(root);
+    if !root_path.is_dir() {
+        return Err(format!("{root}: not a directory"));
+    }
+    let mut hidden = 0;
+    let files = walker(root_path, respect_ignore)
+        .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
+        .build()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_some_and(|t| t.is_file()));
+    for e in files {
+        let Ok(md) = e.metadata() else { continue };
+        let mut entry = entry_from(e.path(), &md);
+        if entry.mtime < since {
+            continue;
+        }
+        if !hide.is_empty() {
+            let Ok(rel) = e.path().strip_prefix(root_path) else { continue };
+            if hide.is_hidden_rel(&rel.to_string_lossy(), false) {
+                hidden += 1;
+                if !reveal {
+                    continue;
+                }
+                entry.hidden = true;
+            }
+        }
+        if visit(entry).is_break() {
+            break;
+        }
+    }
+    Ok(hidden)
 }
 
 /// Parses `git status --porcelain=v1 -z` output into absolute path -> status, leaving out untracked
