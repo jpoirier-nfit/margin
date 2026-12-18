@@ -529,7 +529,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_get_state",
             "title": "Margin state",
-            "description": format!("Read-only. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes) and the display actions left this minute. The file list comes from a walk at most a few seconds old: recent_stale is true when it is older or still being built, recent_truncated when the walk stopped at its size or time budget. Selection lines in the note editor refer to the editor's text, which may have unsaved edits, while margin_read_file returns the text on disk."),
+            "description": format!("Read-only. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes) and the display actions left this minute. The file list and branch come from a cached walk and git check that may be older than the call: recent_stale and git.stale say when they are, recent_age_ms how old the list is, and recent_truncated says the walk stopped at its size or time budget. Selection lines in the note editor refer to the editor's text, which may have unsaved edits, while margin_read_file returns the text on disk."),
             "inputSchema": {"type": "object", "properties": {
                 "recent": {"type": "boolean", "description": "Include recent_changed (default true). Pass false for the UI state alone."}
             }},
@@ -566,7 +566,7 @@ fn tool_definitions() -> Value {
         {
             "name": "margin_list_notes",
             "title": "List notes",
-            "description": "Read-only. List .md, .markdown and .txt files in the open folder (or a subfolder), newest first, up to 200. The list comes from a walk at most a few seconds old: stale is true when it is older or still being built, truncated when there are more notes or the walk stopped at its budget.",
+            "description": "Read-only. List .md, .markdown and .txt files in the open folder (or a subfolder), newest first, up to 200. The list comes from a cached walk that may be older than the call: stale says when it is, age_ms how old it is, and truncated says there are more notes or the walk stopped at its budget.",
             "inputSchema": {"type": "object", "properties": {"dir": {"type": "string", "description": "Subfolder to list; defaults to the open folder"}}},
             "annotations": {"readOnlyHint": true}
         },
@@ -891,8 +891,13 @@ fn epoch_secs() -> f64 {
 fn git_repo_state(ui: &UiState, root: &str, cache: &Cache) -> Option<Value> {
     let anchor = ui.selected.as_deref().filter(|s| Path::new(s).starts_with(root)).unwrap_or(root);
     let repo = git_ops::find_repo_root(anchor)?;
+    // A branch git has not named in time is reported as unknown and stale; one git says there is
+    // none (an unborn branch) leaves `git` out.
     let (branch, stale) = cache.branch(&repo);
-    Some(json!({"branch": branch?, "repo": repo, "stale": stale}))
+    if branch.is_none() && !stale {
+        return None;
+    }
+    Some(json!({"branch": branch, "repo": repo, "stale": stale}))
 }
 
 fn one_of<'a>(value: &'a str, allowed: &[&'a str], otherwise: &'a str) -> &'a str {
@@ -3025,5 +3030,89 @@ mod tests {
             assert_eq!((s["git"]["branch"].clone(), s["git"]["stale"].clone()), (json!("main"), json!(false)));
         }
         assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    /// A cache whose walk counts its calls and lists nothing.
+    fn counting_cache(limits: recent_cache::Limits) -> (Arc<recent_cache::Cache>, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let walks = Arc::new(AtomicUsize::new(0));
+        let walker: Arc<recent_cache::Walker> = {
+            let walks = walks.clone();
+            Arc::new(move |_: &str, _: &crate::hidden::Matcher, _: &recent_cache::Limits, _: &std::sync::atomic::AtomicBool, _: &mut dyn FnMut(recent_cache::Listing)| {
+                walks.fetch_add(1, Ordering::SeqCst);
+                Ok(recent_cache::Listing::default())
+            })
+        };
+        (recent_cache::Cache::with(limits, walker, Arc::new(|_: &str| Some("main".to_string()))), walks)
+    }
+
+    #[test]
+    fn get_state_with_recent_false_starts_no_walk() {
+        use std::sync::atomic::Ordering;
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        let (cache, walks) = counting_cache(recent_cache::LIMITS);
+        let snap = UiState { root: Some(root.to_string_lossy().into_owned()), ..Default::default() };
+        get_state(&snap, &Shared::default(), false, &cache).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!((walks.load(Ordering::SeqCst), cache.walks(), cache.folder_count()), (0, 0, 0));
+    }
+
+    #[test]
+    fn a_symlinked_root_is_walked_once_under_its_real_path() {
+        use std::sync::atomic::Ordering;
+        let d = tempdir().unwrap();
+        let real = fs::canonicalize(d.path()).unwrap().join("real");
+        fs::create_dir(&real).unwrap();
+        let link = fs::canonicalize(d.path()).unwrap().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (cache, walks) = counting_cache(recent_cache::LIMITS);
+        let snap = UiState { root: Some(link.to_string_lossy().into_owned()), ..Default::default() };
+        get_state(&snap, &Shared::default(), true, &cache).unwrap();
+        list_notes(&real, None, &cache).unwrap();
+        get_state(&snap, &Shared::default(), true, &cache).unwrap();
+        assert_eq!((walks.load(Ordering::SeqCst), cache.folder_count()), (1, 1));
+        assert!(cache.has(&real.to_string_lossy()));
+    }
+
+    #[test]
+    fn get_state_reports_a_stale_branch_and_an_unknown_one_when_git_times_out() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        let snap = UiState { root: Some(root.to_string_lossy().into_owned()), ..Default::default() };
+        let (cache, _) = counting_cache(recent_cache::Limits { ttl: Duration::from_millis(100), ..recent_cache::LIMITS });
+        assert_eq!(get_state(&snap, &Shared::default(), false, &cache).unwrap()["git"]["stale"], false);
+        std::thread::sleep(Duration::from_millis(150));
+        let s = get_state(&snap, &Shared::default(), false, &cache).unwrap();
+        assert_eq!((s["git"]["branch"].clone(), s["git"]["stale"].clone()), (json!("main"), json!(true)));
+
+        let hung = recent_cache::Cache::with(
+            recent_cache::Limits { git_timeout: Duration::from_millis(50), ..recent_cache::LIMITS },
+            Arc::new(recent_cache::walk),
+            Arc::new(|_: &str| {
+                std::thread::sleep(Duration::from_millis(500));
+                Some("late".to_string())
+            }),
+        );
+        let s = get_state(&snap, &Shared::default(), false, &hung).unwrap();
+        assert_eq!(s["git"], json!({"repo": root.to_string_lossy(), "branch": null, "stale": true}));
+    }
+
+    #[test]
+    fn list_notes_subfolders_never_evict_the_open_root() {
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        for sub in ["a", "b", "c"] {
+            fs::create_dir(root.join(sub)).unwrap();
+        }
+        let (cache, _) = counting_cache(recent_cache::Limits { max_folders: 2, ..recent_cache::LIMITS });
+        let snap = UiState { root: Some(root.to_string_lossy().into_owned()), ..Default::default() };
+        get_state(&snap, &Shared::default(), true, &cache).unwrap();
+        for sub in ["a", "b", "c"] {
+            list_notes(&root, Some(sub), &cache).unwrap();
+        }
+        assert!(cache.has(&root.to_string_lossy()), "the open root is kept");
+        assert!(cache.has(&root.join("c").to_string_lossy()) && cache.folder_count() == 2);
     }
 }

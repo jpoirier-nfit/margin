@@ -38,8 +38,11 @@ pub struct Limits {
     pub publish_every: usize,
     /// Folders kept at once, and repositories whose branch is kept.
     pub max_folders: usize,
-    /// Walks running at once.
+    /// Walk threads alive at once, abandoned ones included. A folder other than the open root may
+    /// start one only while fewer than `max_walks - 1` are alive, so the root always has a slot.
     pub max_walks: usize,
+    /// Git branch checks alive at once.
+    pub max_git_checks: usize,
     /// Files in `margin_get_state`'s `recent_changed`.
     pub recent_keep: usize,
     /// Notes `margin_list_notes` returns at most.
@@ -57,6 +60,7 @@ pub const LIMITS: Limits = Limits {
     publish_every: 4096,
     max_folders: 8,
     max_walks: 2,
+    max_git_checks: 2,
     recent_keep: 10,
     notes_keep: 200,
     git_timeout: Duration::from_secs(10),
@@ -137,14 +141,19 @@ impl Newest {
 pub type Walker = dyn Fn(&str, &Matcher, &Limits, &AtomicBool, &mut dyn FnMut(Listing)) -> Result<Listing, String> + Send + Sync;
 
 /// Walks `base` the way `fs_ops::recent_files(base, 0, true, 0.0, hide, false)` does, keeping only
-/// the newest files and notes. Every entry the walk meets counts against `max_entries` and checks
-/// the clock and `cancel`; a walk that stops early returns `truncated: true`. `publish` gets the
+/// the newest files and notes. Every entry the walk meets counts against `max_entries`; before each
+/// one the walk checks the entry count, the clock and `cancel`, so a tree of exactly `max_entries`
+/// entries is complete and a walk that stops early returns `truncated: true`. `publish` gets the
 /// result so far every `publish_every` entries.
 pub fn walk(base: &str, hide: &Matcher, limits: &Limits, cancel: &AtomicBool, publish: &mut dyn FnMut(Listing)) -> Result<Listing, String> {
     let started = Instant::now();
     let (mut recent, mut notes) = (Newest::new(limits.recent_keep), Newest::new(limits.notes_keep));
     let (mut entries, mut notes_total, mut truncated) = (0usize, 0usize, false);
     fs_ops::walk_files(base, true, 0.0, hide, false, |item| {
+        if cancel.load(Ordering::Relaxed) || entries >= limits.max_entries || started.elapsed() >= limits.max_walk {
+            truncated = true;
+            return ControlFlow::Break(());
+        }
         entries += 1;
         if let Some(e) = item {
             if is_note_path(Path::new(&e.path)) {
@@ -152,10 +161,6 @@ pub fn walk(base: &str, hide: &Matcher, limits: &Limits, cancel: &AtomicBool, pu
                 notes.push(e.clone());
             }
             recent.push(e);
-        }
-        if cancel.load(Ordering::Relaxed) || entries >= limits.max_entries || started.elapsed() >= limits.max_walk {
-            truncated = true;
-            return ControlFlow::Break(());
         }
         if entries.is_multiple_of(limits.publish_every) {
             publish(Listing { recent: recent.sorted(), notes: notes.sorted(), notes_total, truncated: true });
@@ -201,8 +206,8 @@ struct Branch {
     name: Option<String>,
     /// When git last answered; `None` until it has.
     at: Option<Stamp>,
-    /// When the running git check started.
-    checking: Option<Instant>,
+    /// A git check for this repository is alive.
+    checking: bool,
 }
 
 pub(crate) type Brancher = dyn Fn(&str) -> Option<String> + Send + Sync;
@@ -214,6 +219,10 @@ pub struct Cache {
     folders: Mutex<HashMap<String, Folder>>,
     finished: Condvar,
     branches: Arc<Mutex<HashMap<String, Branch>>>,
+    /// Walk threads alive per folder, a walk the watchdog abandoned included.
+    alive: Mutex<HashMap<String, usize>>,
+    /// Git check threads alive.
+    git_alive: Arc<AtomicUsize>,
     /// Walks started, for tests.
     walks: AtomicUsize,
 }
@@ -224,7 +233,8 @@ pub fn shared() -> &'static Arc<Cache> {
     CACHE.get_or_init(|| Cache::new(LIMITS))
 }
 
-/// Clears a walk's `walking` when its thread ends without storing a result, a panic included.
+/// Runs when a walk thread ends, a panic included (in builds that unwind: release builds abort on a
+/// panic): clears the walk's `walking` if it stored no result, and counts the thread as gone.
 struct EndOfWalk {
     cache: Arc<Cache>,
     base: String,
@@ -237,6 +247,7 @@ impl Drop for EndOfWalk {
             f.walking = None;
             f.partial = None;
         }
+        self.cache.thread_ended(&self.base);
         self.cache.finished.notify_all();
     }
 }
@@ -256,7 +267,23 @@ fn put_branch(b: &mut HashMap<String, Branch>, max: usize, repo: &str, branch: B
 }
 
 fn store_branch(branches: &Mutex<HashMap<String, Branch>>, max: usize, repo: &str, name: Option<String>) {
-    put_branch(&mut lock_branches(branches), max, repo, Branch { name, at: Some(Stamp::now()), checking: None });
+    put_branch(&mut lock_branches(branches), max, repo, Branch { name, at: Some(Stamp::now()), checking: false });
+}
+
+/// Runs when a git check thread ends, however it ends: clears `checking` and counts the thread as gone.
+struct EndOfCheck {
+    branches: Arc<Mutex<HashMap<String, Branch>>>,
+    alive: Arc<AtomicUsize>,
+    repo: String,
+}
+
+impl Drop for EndOfCheck {
+    fn drop(&mut self) {
+        if let Some(b) = lock_branches(&self.branches).get_mut(&self.repo) {
+            b.checking = false;
+        }
+        self.alive.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Cache {
@@ -273,6 +300,8 @@ impl Cache {
             folders: Mutex::default(),
             finished: Condvar::new(),
             branches: Arc::default(),
+            alive: Mutex::default(),
+            git_alive: Arc::default(),
             walks: AtomicUsize::new(0),
         })
     }
@@ -312,7 +341,11 @@ impl Cache {
                 }
             }
         }
-        let running = folders.values().filter(|f| f.walking.is_some()).count();
+        let (running, alive_here) = {
+            let alive = self.alive_lock();
+            (alive.values().sum::<usize>(), alive.get(base).copied().unwrap_or(0))
+        };
+        let slots = if base == root { self.limits.max_walks } else { self.limits.max_walks.saturating_sub(1) };
         let folder = folders.entry(base.to_string()).or_insert_with(|| Folder::new(hide.clone()));
         if !Arc::ptr_eq(&folder.hide, &hide) {
             *folder = Folder::new(hide.clone());
@@ -322,7 +355,7 @@ impl Cache {
         {
             return Ok(self.served(listing, at));
         }
-        if folder.walking.is_none() && running < self.limits.max_walks {
+        if folder.walking.is_none() && alive_here == 0 && running < slots {
             self.start(folder, base, &hide);
         }
         if let Some((listing, at)) = &folder.done {
@@ -350,9 +383,11 @@ impl Cache {
 
     /// Starts a background walk of `base` for `folder`; a thread that cannot start leaves no walk.
     fn start(self: &Arc<Self>, folder: &mut Folder, base: &str, hide: &Arc<Matcher>) {
+        let base_key = base;
         let cancel = Arc::new(AtomicBool::new(false));
         folder.walking = Some(Running { cancel: cancel.clone(), started: Instant::now() });
         self.walks.fetch_add(1, Ordering::Relaxed);
+        *self.alive_lock().entry(base.to_string()).or_default() += 1;
         let (cache, base, hide) = (self.clone(), base.to_string(), hide.clone());
         let spawned = std::thread::Builder::new().name("margin-walk".into()).spawn(move || {
             let end = EndOfWalk { cache: cache.clone(), base: base.clone(), cancel: cancel.clone() };
@@ -361,6 +396,21 @@ impl Cache {
         });
         if spawned.is_err() {
             folder.walking = None;
+            self.thread_ended(base_key);
+        }
+    }
+
+    fn alive_lock(&self) -> MutexGuard<'_, HashMap<String, usize>> {
+        self.alive.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn thread_ended(&self, base: &str) {
+        let mut alive = self.alive_lock();
+        if let Some(n) = alive.get_mut(base) {
+            *n -= 1;
+            if *n == 0 {
+                alive.remove(base);
+            }
         }
     }
 
@@ -392,65 +442,92 @@ impl Cache {
 
     /// The branch git names in `repo` (`git rev-parse --abbrev-ref HEAD`), and whether that answer
     /// is `ttl` old or older. The first ask, and any ask while it runs, waits up to `git_timeout`
-    /// for git and answers `None`, stale, when it does not finish. A later ask returns the last answer at once; once it is
-    /// stale, one background check replaces it, and a check running past `git_timeout` no longer
-    /// blocks a new one.
+    /// for git and answers `None`, stale, when it does not finish. A later ask returns the last
+    /// answer at once; once it is stale, one background check replaces it. A repository gets no new
+    /// check while one is alive, and at most `max_git_checks` are alive, so a hung git holds a thread
+    /// until it exits and the answer stays stale meanwhile.
     pub fn branch(&self, repo: &str) -> (Option<String>, bool) {
-        let (limits, branches, brancher) = (self.limits, self.branches.clone(), self.brancher.clone());
-        let check = move |repo: String| {
-            let name = brancher(&repo);
-            store_branch(&branches, limits.max_folders, &repo, name.clone());
-            name
-        };
+        let limits = self.limits;
+        let asked = Instant::now();
         let mut b = lock_branches(&self.branches);
-        // Another request's first check is running: wait for its answer, within the same timeout.
-        while let Some(since) = b.get(repo).filter(|e| e.at.is_none()).and_then(|e| e.checking)
-            && since.elapsed() < limits.git_timeout
-        {
+        while b.get(repo).is_some_and(|e| e.at.is_none() && e.checking) && asked.elapsed() < limits.git_timeout {
             drop(b);
             std::thread::sleep(Duration::from_millis(5));
             b = lock_branches(&self.branches);
         }
-        if let Some(entry) = b.get_mut(repo) {
+        if let Some(entry) = b.get(repo).filter(|e| e.at.is_some() || e.checking) {
             let stale = entry.at.is_none_or(|s| s.age() >= limits.ttl);
-            if stale && entry.checking.is_none_or(|t| t.elapsed() > limits.git_timeout) {
-                entry.checking = Some(Instant::now());
-                let repo = repo.to_string();
-                let _ = std::thread::Builder::new().name("margin-branch".into()).spawn(move || drop(check(repo)));
+            let answer = (entry.name.clone(), stale);
+            if stale && !entry.checking {
+                drop(self.check(&mut b, repo));
             }
-            return (entry.name.clone(), stale);
+            return answer;
         }
-        put_branch(&mut b, limits.max_folders, repo, Branch { name: None, at: None, checking: Some(Instant::now()) });
+        let Some(rx) = self.check(&mut b, repo) else { return (None, true) };
         drop(b);
-        let (tx, rx) = mpsc::channel();
-        let repo = repo.to_string();
-        let _ = std::thread::Builder::new().name("margin-branch".into()).spawn(move || {
-            let _ = tx.send(check(repo));
-        });
-        match rx.recv_timeout(limits.git_timeout) {
+        match rx.recv_timeout(limits.git_timeout.saturating_sub(asked.elapsed())) {
             Ok(name) => (name, false),
             Err(_) => (None, true),
         }
     }
 
+    /// Starts a git check of `repo` unless `max_git_checks` are alive; its receiver gets the answer.
+    fn check(&self, b: &mut HashMap<String, Branch>, repo: &str) -> Option<mpsc::Receiver<Option<String>>> {
+        let limits = self.limits;
+        if self.git_alive.fetch_add(1, Ordering::SeqCst) >= limits.max_git_checks {
+            self.git_alive.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        match b.get_mut(repo) {
+            Some(entry) => entry.checking = true,
+            None => put_branch(b, limits.max_folders, repo, Branch { name: None, at: None, checking: true }),
+        }
+        let (tx, rx) = mpsc::channel();
+        let (brancher, branches, alive, key) = (self.brancher.clone(), self.branches.clone(), self.git_alive.clone(), repo.to_string());
+        let spawned = std::thread::Builder::new().name("margin-branch".into()).spawn(move || {
+            let _end = EndOfCheck { branches: branches.clone(), alive, repo: key.clone() };
+            let name = brancher(&key);
+            store_branch(&branches, limits.max_folders, &key, name.clone());
+            let _ = tx.send(name);
+        });
+        if spawned.is_err() {
+            self.git_alive.fetch_sub(1, Ordering::SeqCst);
+            if let Some(entry) = b.get_mut(repo) {
+                entry.checking = false;
+            }
+            return None;
+        }
+        Some(rx)
+    }
+
     #[cfg(test)]
-    pub fn walks(&self) -> usize {
+    pub(crate) fn walks(&self) -> usize {
         self.walks.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
-    fn folder_count(&self) -> usize {
+    pub(crate) fn folder_count(&self) -> usize {
         self.lock().len()
     }
 
     #[cfg(test)]
-    fn walking(&self) -> usize {
+    pub(crate) fn walking(&self) -> usize {
         self.lock().values().filter(|f| f.walking.is_some()).count()
     }
 
     #[cfg(test)]
-    fn has(&self, base: &str) -> bool {
+    pub(crate) fn has(&self, base: &str) -> bool {
         self.lock().contains_key(base)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alive_threads(&self) -> usize {
+        self.alive_lock().values().sum()
+    }
+
+    #[cfg(test)]
+    fn git_threads(&self) -> usize {
+        self.git_alive.load(Ordering::SeqCst)
     }
 
     #[cfg(test)]
@@ -670,39 +747,23 @@ mod tests {
 
     #[test]
     fn the_branch_is_cached_for_the_ttl() {
-        let (_d, root) = small_root();
-        let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .arg("-C")
-                .arg(&root)
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let current = Arc::new(Mutex::new("main".to_string()));
+        let brancher = {
+            let current = current.clone();
+            Arc::new(move |_: &str| Some(current.lock().unwrap().clone()))
         };
-        git(&["init", "-q", "-b", "main"]);
-        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
-        let ttl = Duration::from_secs(2);
-        let cache = Cache::new(Limits { ttl, ..LIMITS });
-        assert_eq!(cache.branch(&root).0.as_deref(), Some("main"));
-        let asked = Instant::now();
-        git(&["checkout", "-q", "-b", "other"]);
-        assert!(asked.elapsed() < ttl, "the checkout took the whole TTL");
-        assert_eq!(cache.branch(&root).0.as_deref(), Some("main"), "inside the TTL");
-        std::thread::sleep((ttl + Duration::from_millis(50)).saturating_sub(asked.elapsed()));
-        assert_eq!(cache.branch(&root).0.as_deref(), Some("main"), "the last answer while git runs again");
-        let started = Instant::now();
-        while cache.branch(&root).0.as_deref() != Some("other") && started.elapsed() < Duration::from_secs(10) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(cache.branch(&root).0.as_deref(), Some("other"));
+        let ttl = Duration::from_secs(1);
+        let cache = Cache::with(Limits { ttl, ..LIMITS }, Arc::new(walk), brancher);
+        assert_eq!(cache.branch("repo"), (Some("main".to_string()), false));
+        *current.lock().unwrap() = "other".to_string();
+        let inside = cache.branch("repo");
+        std::thread::sleep(ttl + Duration::from_millis(20));
+        assert_eq!(cache.branch("repo"), (Some("main".to_string()), true), "the last answer while git runs again");
+        until(|| cache.branch("repo").0.as_deref() == Some("other"));
+        assert_eq!(cache.branch("repo").0.as_deref(), Some("other"));
+        assert_eq!(inside, (Some("main".to_string()), false), "inside the TTL");
     }
+
 
     // --- budgets, watchdog and generations, with stand-in walks --------------------------------
 
@@ -758,7 +819,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hung_walk_is_abandoned_and_its_late_result_never_stored() {
+    fn a_hung_walk_is_abandoned_its_thread_still_counts_and_its_late_result_is_never_stored() {
         let (_d, root) = small_root();
         let release = Arc::new(AtomicBool::new(false));
         let calls = Arc::new(AtomicUsize::new(0));
@@ -779,17 +840,72 @@ mod tests {
         let cache = with_walker(budget, walker);
         let hide = defaults();
         assert!(cache.get(&root, &root, hide.clone()).unwrap().stale);
-        assert_eq!(cache.walking(), 1);
         until(|| calls.load(Ordering::SeqCst) == 1);
         std::thread::sleep(Duration::from_millis(150));
-        cache.get(&root, &root, hide.clone()).unwrap();
-        assert_eq!(cache.walks(), 2, "the hung walk was abandoned and another started");
-        until(|| cache.walking() == 0);
-        assert_eq!(cache.get(&root, &root, hide.clone()).unwrap().listing.notes_total, 2);
+        for _ in 0..20 {
+            let served = cache.get(&root, &root, hide.clone()).unwrap();
+            assert!(served.stale && served.listing.truncated);
+        }
+        assert_eq!(cache.walking(), 0, "the watchdog abandoned the hung walk");
+        assert_eq!((cache.walks(), cache.alive_threads()), (1, 1), "no second walk while the hung thread lives");
         release.store(true, Ordering::SeqCst);
-        until(|| calls.load(Ordering::SeqCst) >= 2);
-        std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(cache.get(&root, &root, hide).unwrap().listing.notes_total, 2, "the abandoned walk's result is dropped");
+        until(|| cache.alive_threads() == 0);
+        assert!(cache.get(&root, &root, hide.clone()).unwrap().stale, "the late result was not stored");
+        until(|| cache.walking() == 0 && cache.walks() == 2);
+        let served = cache.get(&root, &root, hide).unwrap();
+        assert_eq!((served.stale, served.listing.notes_total), (false, 2));
+    }
+
+    #[test]
+    fn hung_walks_never_hold_more_threads_than_the_walk_cap() {
+        let release = Arc::new(AtomicBool::new(false));
+        let walker = stand_in({
+            let release = release.clone();
+            move |_| {
+                while !release.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(marked(1))
+            }
+        });
+        let budget = Limits { max_walk: Duration::from_millis(20), watchdog_slack: Duration::from_millis(20), ..limits(60_000, 0) };
+        let cache = with_walker(budget, walker);
+        let dirs: Vec<_> = (0..5).map(|_| small_root()).collect();
+        for round in 0..4 {
+            for (_, d) in &dirs {
+                cache.get(d, d, defaults()).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            assert!(cache.alive_threads() <= 2, "round {round}: {} threads", cache.alive_threads());
+        }
+        assert_eq!(cache.walks(), 2);
+        release.store(true, Ordering::SeqCst);
+        until(|| cache.alive_threads() == 0);
+    }
+
+    #[test]
+    fn a_subfolder_walk_leaves_the_open_root_a_slot() {
+        let release = Arc::new(AtomicBool::new(false));
+        let walker = stand_in({
+            let release = release.clone();
+            move |_| {
+                until(|| release.load(Ordering::SeqCst));
+                Ok(marked(1))
+            }
+        });
+        let cache = with_walker(limits(60_000, 0), walker);
+        let (_r, root) = small_root();
+        let (a, b) = (format!("{root}/a"), format!("{root}/b"));
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        cache.get(&root, &a, defaults()).unwrap();
+        assert_eq!(cache.walks(), 1);
+        assert!(cache.get(&root, &b, defaults()).unwrap().stale);
+        assert_eq!(cache.walks(), 1, "a second subfolder waits");
+        cache.get(&root, &root, defaults()).unwrap();
+        assert_eq!(cache.walks(), 2, "the root takes the reserved slot");
+        release.store(true, Ordering::SeqCst);
+        until(|| cache.alive_threads() == 0);
     }
 
     #[test]
@@ -805,9 +921,11 @@ mod tests {
                 Ok(marked(7))
             }
         });
-        let cache = with_walker(limits(60_000, 2000), walker);
+        let cache = with_walker(limits(60_000, 5000), walker);
+        let started = Instant::now();
         let first = cache.get(&root, &root, defaults()).unwrap();
         assert!(first.stale && first.listing.truncated, "answered without a listing");
+        assert!(started.elapsed() < Duration::from_secs(2), "the waiter returns when the walk ends, not at its deadline");
         until(|| cache.walking() == 0);
         assert_eq!(cache.walking(), 0);
         let second = cache.get(&root, &root, defaults()).unwrap();
@@ -817,8 +935,10 @@ mod tests {
     #[test]
     fn a_walk_whose_folder_vanished_leaves_no_folder_and_no_walk() {
         let (_d, root) = small_root();
-        let cache = with_walker(limits(60_000, 2000), stand_in(|_| Err("gone".to_string())));
+        let cache = with_walker(limits(60_000, 5000), stand_in(|_| Err("gone".to_string())));
+        let started = Instant::now();
         let served = cache.get(&root, &root, defaults()).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2), "the waiter returns when the folder goes");
         assert!(served.stale && served.listing.truncated);
         until(|| cache.folder_count() == 0);
         assert_eq!((cache.folder_count(), cache.walking()), (0, 0));
@@ -852,9 +972,10 @@ mod tests {
         cache.get(&root, &root, other.clone()).unwrap();
         until(|| saw_cancel.load(Ordering::SeqCst));
         assert!(saw_cancel.load(Ordering::SeqCst), "dropping the folder cancels its walk");
-        std::thread::sleep(Duration::from_millis(250));
-        let served = cache.get(&root, &root, other).unwrap();
-        assert_eq!((served.stale, served.listing.notes_total), (false, 2));
+        until(|| cache.alive_threads() == 0);
+        let served = fresh(&cache, &root, &other);
+        assert_eq!((served.stale, served.listing.notes_total), (false, 2), "the old walk's result never landed");
+        assert_eq!(cache.walks(), 2, "the new rules walked once the old thread ended");
     }
 
     #[test]
@@ -932,25 +1053,50 @@ mod tests {
     }
 
     #[test]
-    fn a_hung_git_answers_none_within_the_timeout_and_a_later_ask_checks_again() {
+    fn a_hung_git_answers_none_within_the_timeout_and_holds_one_thread_per_repository_up_to_the_cap() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        let brancher = {
+            let (calls, release) = (calls.clone(), release.clone());
+            Arc::new(move |_: &str| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                until(|| release.load(Ordering::SeqCst));
+                Some("late".to_string())
+            })
+        };
+        let cache = Cache::with(Limits { git_timeout: Duration::from_millis(100), ..LIMITS }, Arc::new(walk), brancher);
+        for ask in 0..3 {
+            let started = Instant::now();
+            assert_eq!(cache.branch("repo"), (None, true), "ask {ask}");
+            assert!(started.elapsed() < Duration::from_millis(1000), "ask {ask} took {:?}", started.elapsed());
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no second check while the first is alive");
+        assert_eq!(cache.branch("other"), (None, true));
+        assert_eq!(cache.branch("third"), (None, true));
+        assert_eq!((calls.load(Ordering::SeqCst), cache.git_threads()), (2, 2), "at most max_git_checks alive");
+        release.store(true, Ordering::SeqCst);
+        until(|| cache.git_threads() == 0);
+        assert_eq!(cache.branch("repo"), (Some("late".to_string()), false), "the late answer is kept");
+    }
+
+    #[test]
+    fn concurrent_first_asks_run_git_once() {
         let calls = Arc::new(AtomicUsize::new(0));
         let brancher = {
             let calls = calls.clone();
             Arc::new(move |_: &str| {
                 calls.fetch_add(1, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_secs(3));
-                Some("late".to_string())
+                std::thread::sleep(Duration::from_millis(200));
+                Some("main".to_string())
             })
         };
-        let cache = Cache::with(Limits { git_timeout: Duration::from_millis(100), ..LIMITS }, Arc::new(walk), brancher);
-        for ask in 0..2 {
-            let started = Instant::now();
-            assert_eq!(cache.branch("repo"), (None, true), "ask {ask}");
-            assert!(started.elapsed() < Duration::from_millis(1000), "ask {ask} took {:?}", started.elapsed());
-        }
-        until(|| calls.load(Ordering::SeqCst) >= 2);
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(calls.load(Ordering::SeqCst), 2, "a check past the timeout no longer blocks one more, and only one");
+        let cache = Cache::with(LIMITS, Arc::new(walk), brancher);
+        let answers: Vec<_> = std::thread::scope(|sc| {
+            let handles: Vec<_> = (0..4).map(|_| sc.spawn(|| cache.branch("repo"))).collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert!(answers.iter().all(|a| *a == (Some("main".to_string()), false)), "{answers:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -978,7 +1124,10 @@ mod tests {
         let waited = waiter.join().unwrap();
         assert_eq!(waited.listing.notes_total, 0, "the waiter's rules were replaced: {waited:?}");
         assert!(waited.stale);
-        assert_eq!(other.listing.notes_total, 2);
+        assert!(other.stale, "the old walk's thread still runs, so the new rules wait for it");
+        until(|| cache.alive_threads() == 0);
+        let other = Arc::new(Matcher::none());
+        assert_eq!(fresh(&cache, &root, &other).listing.notes_total, 2);
     }
 
     #[test]
@@ -987,5 +1136,17 @@ mod tests {
         assert!(before_sleep.age() >= Duration::from_secs(600));
         let clock_moved_back = Stamp { mono: Instant::now() - Duration::from_millis(50), wall: SystemTime::now() + Duration::from_secs(600) };
         assert!(clock_moved_back.age() >= Duration::from_millis(50), "the monotonic clock still counts");
+    }
+
+    #[test]
+    fn a_tree_of_exactly_max_entries_is_complete_and_one_more_entry_truncates() {
+        let (_d, root) = small_root();
+        fs::write(Path::new(&root).join("second.md"), "2").unwrap();
+        // Three entries: the root folder and two files.
+        let never = AtomicBool::new(false);
+        let exact = walk(&root, &defaults(), &Limits { max_entries: 3, ..LIMITS }, &never, &mut |_| {}).unwrap();
+        assert_eq!((exact.truncated, exact.recent.len()), (false, 2));
+        let short = walk(&root, &defaults(), &Limits { max_entries: 2, ..LIMITS }, &never, &mut |_| {}).unwrap();
+        assert_eq!((short.truncated, short.recent.len()), (true, 1));
     }
 }
