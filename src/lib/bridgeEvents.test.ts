@@ -81,3 +81,13 @@ describe('startBridge and the pane tools', () => {
     await vi.waitFor(() => expect(tauri.handlers.has('bridge-pane')).toBe(false))
   })
 })
+
+describe('isAiPaneIn', () => {
+  it('lets a bridge-pane request drive only a split pane in the dock that is under the open folder', async () => {
+    const { isAiPaneIn } = await import('./bridge')
+    const splits = new Set(['/r/a.ts', '/elsewhere/b.ts', '/rx/c.ts'])
+    const may = isAiPaneIn('/r', splits)
+    expect(['/r/a.ts', '/elsewhere/b.ts', '/rx/c.ts', '/r/d.ts'].map((p) => may(p))).toEqual([true, false, false, false])
+    expect(isAiPaneIn(null, splits)('/r/a.ts')).toBe(false)
+  })
+})

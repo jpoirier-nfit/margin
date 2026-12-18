@@ -156,6 +156,9 @@ function shownPaths(app: AppState): Set<string> {
   return shown
 }
 
+/** Whether a `bridge-pane` request may drive `path`: a split pane in the dock (`splits`) under the open folder. */
+export const isAiPaneIn = (root: string | null, splits: ReadonlySet<string | null>) => (path: string) => root !== null && isUnder(root, path) && splits.has(path)
+
 /** Pushes UI state to the backend bridge and handles its open requests. Returns a cleanup. */
 export function startBridge(subscribe: (l: () => void) => () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -185,7 +188,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   const offActivity = listen<Activity>('bridge-activity', (e) => noteActivity(e.payload))
   const offPane = listen<PaneRequest>('bridge-pane', (e) => {
     const root = getApp().root
-    handlePaneRequest(e.payload, (p) => root !== null && isUnder(root, p) && splitPaths().has(p))
+    handlePaneRequest(e.payload, isAiPaneIn(root, splitPaths()))
   })
   void refreshActivity()
   return () => {

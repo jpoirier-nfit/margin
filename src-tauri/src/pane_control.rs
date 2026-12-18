@@ -1577,6 +1577,51 @@ mod tests {
     }
 
     #[test]
+    fn an_equal_seq_replaces_the_stored_model_and_a_full_store_takes_no_new_pane() {
+        let rig = rig();
+        let a = rig.at("a.txt");
+        let panes = &rig.shared.panes;
+        panes.store(model_for(&a, 10, 3));
+        panes.store(model_for(&a, 10, 1));
+        assert_eq!(panes.model(&a).unwrap().highlights.len(), 1, "an answer as new as the stored model replaces it");
+        panes.report(vec![model_for(&a, 10, 2)]);
+        assert_eq!(panes.model(&a).unwrap().highlights.len(), 2, "so does a report as new as it");
+        panes.report((0..MAX_REPORTED_PANES as u64).map(|i| model_for(&format!("/p/{i}"), 1, 0)).collect());
+        panes.store(model_for("/p/new", 1, 0));
+        assert!(panes.model("/p/new").is_none(), "a full store takes no new pane");
+        panes.store(model_for("/p/0", 2, 4));
+        assert_eq!(panes.model("/p/0").unwrap().highlights.len(), 4, "but still updates one it holds");
+    }
+
+    #[test]
+    fn notes_count_characters_not_bytes_and_the_scroll_fraction_rounds_to_three_places() {
+        let rig = rig();
+        let a = rig.at("a.txt");
+        let wide = "\u{e9}".repeat(MAX_TEXT_CHARS);
+        assert!(!is_error(&call(&rig, "margin_pane_highlight", json!({"path": a, "id": "n", "line": 1, "note": wide}))));
+        let over = format!("{wide}\u{e9}");
+        assert!(error_text(&call(&rig, "margin_pane_highlight", json!({"path": a, "id": "n", "line": 1, "note": over}))).contains("got 201"));
+        for (fraction, want) in [(0.1236, 0.124), (0.1234, 0.123), (1.0, 1.0)] {
+            let m = PaneModel { scroll_fraction: fraction, ..model_for(&a, 1, 0) };
+            assert_eq!(model_json(&a, Some(&m), None)["scroll_fraction"], json!(want), "{fraction}");
+        }
+    }
+
+    #[test]
+    fn a_media_pane_compares_size_only_so_its_empty_hash_is_not_stale() {
+        let rig = rig();
+        let bin = rig.at("bin.dat");
+        rig.shared.panes.report(vec![PaneModel { loaded: Some(Loaded { size: 4, hash: String::new(), truncated: false }), ..model_for(&bin, 1, 0) }]);
+        let s = out(&call(&rig, "margin_get_state", json!({})));
+        let m = s["pane_models"].as_array().unwrap().iter().find(|m| m["path"] == json!(bin)).cloned().unwrap();
+        assert_eq!(m["fingerprint"]["size"], 4);
+        assert_eq!(m["stale"], false, "{m}");
+        fs::write(&bin, [0u8, 1, 2, 0, 9]).unwrap();
+        let s = out(&call(&rig, "margin_get_state", json!({})));
+        assert_eq!(s["pane_models"].as_array().unwrap().iter().find(|m| m["path"] == json!(bin)).unwrap()["stale"], true);
+    }
+
+    #[test]
     fn a_full_model_is_cut_to_16_kib_with_exact_counts_and_get_state_stays_under_256_kib() {
         let rig = rig();
         let full = |path: &str| PaneModel {
