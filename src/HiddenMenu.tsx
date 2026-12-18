@@ -48,7 +48,7 @@ export function HiddenMenu() {
         />
       </label>
       <div className="dim hidden-help">
-        * and ? match within a name; a trailing / matches folders only.
+        * and ? match within a name; a trailing / matches folders only; a line of only * and ? is ignored.
       </div>
       <TreeHiddenSwitch on={s.showInTree} onChange={(on) => setHidden(withShowInTree(s, on))} />
     </div>
