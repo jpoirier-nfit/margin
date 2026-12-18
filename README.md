@@ -54,6 +54,11 @@ Markdown only, and Margin saves as you go. It is deliberately not a code editor.
 Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd-2 and so on. Go back and forward
 through what you've looked at, or press Space for a quick look at anything.
 
+**Going up a directory.**
+Each Files pane shows its folder's path above the tree, with `~` for your home folder. Click any folder in the
+path, the up arrow, or the `..` row at the top of the tree, or press Cmd-Up in the pane, to open the folder above
+in that pane. Back (Cmd-[) returns to where you were.
+
 **Tidy up as you go.**
 Drag files into folders, rename, copy or move them to the Trash, and take any of it back with Cmd-Z. Turn any of
 it off in *Settings*. Margin changes files only inside a folder you open, never with your home folder or a system
