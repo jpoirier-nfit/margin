@@ -35,7 +35,8 @@ the hosts you approve. A repository whose own settings would run a program durin
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
 Spreadsheets as real tables. Even files that aren't text. Make text larger or smaller with the - and + in the
 preview's header, Cmd-+ and Cmd--, or Cmd-scroll; the text reflows and Margin keeps the size. Scroll or pinch on
-a picture or video to zoom in where the pointer is, drag or Shift-scroll to move around, and pick *Fit* or *100%*.
+a picture or video to zoom in where the pointer is, Shift-scroll or drag to move around a zoomed one (on a video,
+drag above its controls), and pick *Fit* or *100%*.
 
 **Search everything.**
 One search box finds a file by name or by what's written inside it. Click a result and you land on the exact line.

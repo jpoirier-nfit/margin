@@ -362,16 +362,23 @@ other states. Sample data is fictional by design; never put real paths or file n
   WebKit enables the Edit menu items). Cmd-Z and Cmd-Shift-Z undo file operations anywhere outside a text field. The Edit menu's
   Undo, Redo and Select All are swapped at launch (with Close Tab, in `closeTab.ts`) for items that send a focused text field
   `execCommand` and everything else to the tree; a key press that reaches both handlers runs once.
-- Preview zoom is set from the Preview pane only. Text previews (code, Markdown, CSV, hex) share one font size, 8 to 40 px,
-  set through `--preview-font` on `TextZoom`; the styles size from it, so text reflows and is never transformed. Images and
-  video are sized, not transformed: a plain wheel or a pinch zooms at the pointer (1% to 3200% of the file's pixels), Shift-wheel
-  pans, a zoomed image also drags, and the position is clamped so the file never leaves the pane. A file shown for the first
-  time starts at its type's saved zoom (Fit at first); every change is saved as that type's zoom; a file keeps its own zoom while
-  its tab is open. Cmd-+ (or Cmd-=), Cmd-- and Cmd-0 act only while focus is in the Preview pane and not in a text field
-  (the native menu has no zoom items and webview zoom hotkeys are off, so nothing else takes them). PDF keeps its embedded
-  viewer's own zoom. Audio, quick look and the note editor do not zoom, and while a Diff tab shows (the owner's comparison or one
-  the AI asked for) the zoom controls, keys and wheel are off. A split pane the AI opened shows text at the same font size but
-  has no zoom controls, keys or wheel of its own, and its images and video do not zoom.
+- Preview zoom is set from the Preview pane only. Text previews (code, Markdown, CSV, hex, and a `.pdf` shown as text) share
+  one font size, 8 to 40 px, set through `--preview-font` on `TextZoom`; the styles size from it, so text reflows and is never
+  transformed. When the size changes, the text at the top stays at the top (`useKeepReadingPosition`, scaling the scroll
+  position by the content's growth), and other tabs' saved positions scale with it. Images and video are sized, not
+  transformed: a plain wheel zooms at the pointer (1% to 3200% of the file's pixels), Cmd or Ctrl with the wheel (or a pinch)
+  zooms faster, Shift alone pans and Shift with Cmd or Ctrl zooms. A file zoomed past the pane pans by dragging, on a video only
+  above its 48 px controls strip; a press that moves less than 3 px stays a click. The position is clamped so the file never
+  leaves the pane, and a file too large to fit at 1% pans from Fit. A file without a pixel size (an SVG without width and
+  height) has no 100% button. A file shown for the first time starts at its type's saved zoom (Fit at first); every change
+  is saved as that type's zoom, and a zoom reached from Fit is saved as the scale it shows, so the next file opens at that
+  share of its own pixels. A file keeps its own zoom while its tab is open or it is shown. Preview settings are written
+  250 ms after the last change (and on `pagehide`), and not at all when nothing changed. Cmd-+ (or Cmd-=), Cmd-- and Cmd-0
+  act only while focus is in the Preview pane and not in a text field (the native menu has no zoom items and webview zoom
+  hotkeys are off, so nothing else takes them). PDF keeps its embedded viewer's own zoom. Audio, quick look and the note
+  editor do not zoom, and while a Diff tab shows (the owner's comparison or one the AI asked for) the zoom controls, keys and
+  wheel are off. A split pane the AI opened shows text at the same font size but has no zoom controls, keys or wheel of its
+  own, and its images and video do not zoom.
 - Stacking scale (`--z-*` in `styles.css`): dock < popups < modals < overlay. `.dock-layer` isolates dockview, so its sashes
   and floating groups stay under toolbar popups, the tree's context menu (portalled to `body`), the toast, the conflict and
   sign-in dialogs, and Quick Look. Give anything new a `--z-*` value, not a raw number.
