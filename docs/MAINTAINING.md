@@ -23,7 +23,8 @@ it in writing.
 | Every git process runs through `git_ops::Git`, which applies `repo_guard` so a repository's own config cannot run a program. | `git_ops.rs` (`impl Git`, `repo_guard`) | `no_repository_config_vector_runs_a_program`, `repo_guard_*` |
 | The release updater downloads only from `jpoirier-nfit/margin`, follows redirects only to GitHub hosts, sends no credentials, and verifies the `.sha256` before mounting. | `release_update::REPO`, `API_URL`, `check_url`, `check_redirect`, `parse_checksum` | `release_update.rs` tests (fakes and temp folders) |
 | Network use is limited to fetch (and sign-in test), the bridge on 127.0.0.1, the updater, and the web pane probe (a TCP connect to a loopback port). | see CLAUDE.md "Network" | per module |
-| Web panes get no IPC, never the bridge token, and show only http(s) on 127.0.0.1, localhost or [::1]. `checkWebUrl` is the single validator, mirrored in Rust; frames navigate only where it allows. | `src/lib/webUrl.ts`, `web_pane::check_url`, `may_navigate` in `lib.rs`, `WEB_FRAME_SANDBOX` in `panes/WebPane.tsx`, the CSP `frame-src` | `webUrl.test.ts` and `check_url_agrees_with_the_frontend_on_every_shared_case` (shared `webUrlCases.json`), `frames_may_go_only_to_the_app_or_an_allowed_web_pane_address`, `a_frame_may_show_a_file_only_when_it_is_a_pdf_by_its_bytes`, `the_main_frame_shows_only_the_app_and_goes_back_to_it`, `no_capability_reaches_a_web_page_and_there_is_no_global_tauri`, `the_app_frames_only_pdfs_and_the_three_loopback_hosts_and_no_page_frames_the_app`, `frameGuard.test.ts`, `WebPane.test.tsx` |
+| Web panes get no IPC, never the bridge token, and show only http(s) on 127.0.0.1 or localhost. `checkWebUrl` is the single validator, mirrored in Rust; frames navigate only where it allows, never to `asset:`. | `src/lib/webUrl.ts`, `web_pane::check_url`, `may_navigate` in `lib.rs`, `WEB_FRAME_SANDBOX` in `panes/WebPane.tsx`, the CSP `frame-src` | `webUrl.test.ts` and `check_url_agrees_with_the_frontend_on_every_shared_case` (shared `webUrlCases.json`), `frames_may_go_only_to_the_app_or_an_allowed_web_pane_address`, `no_frame_goes_to_the_asset_protocol_and_the_pdf_frame_only_to_its_own_host`, `the_main_frame_shows_only_the_app_and_goes_back_to_it`, `the_main_frame_goes_back_to_the_app_from_anywhere_else`, `no_capability_reaches_a_web_page_and_there_is_no_global_tauri`, `the_app_frames_only_its_pdf_scheme_and_the_two_loopback_hosts_and_no_page_frames_the_app`, `frameGuard.test.ts`, `frameGuard.load.test.ts`, `WebPane.test.tsx` |
+| The window loads from disk only previewed media through the asset protocol (scope empty, one file at a time, media types only) and previewed PDFs through `margin-pdf:`, sent as `application/pdf` after a `%PDF-` check of the bytes sent; never the state folder. | `preview.rs`, `allow_media` and `allow_pdf` in `lib.rs`, `assetProtocol.scope` in `tauri.conf.json`, `lib/previewAccess.ts` | `preview::tests`, `ViewerPane.access.test.tsx` |
 | A Markdown link opens a file only through `openFile`, after the path is inside the open folder as written and once canonical; only `http:` and `https:` to a host other than `localhost`/`*.localhost` leave the app, through `openUrl`, and only they render an `href`. | `followLink.ts` `openLinkedFile`, `mdLinks.ts` `resolveLink` | `followLink.test.ts`, `mdLinks.test.ts`, `MarkdownView.test.tsx` |
 | No personal data, secrets, tokens, real paths or internal company names in this public repo, including test fixtures and screenshot data (`src/screenshot/fake.ts` is fictional by design). | review | review (section 4 checklist) |
 
@@ -45,6 +46,7 @@ it in writing.
 | `bridge.rs` | the local MCP server: auth, tools, `bridge.json`, the activity record |
 | `release_update.rs` | release check and install logic behind the `Net` and `Tools` traits |
 | `release_sys.rs` | the real HTTPS client and system tools (`hdiutil`, `ditto`, `codesign`, `xattr`) |
+| `preview.rs` | the asset scope for previewed media and the `margin-pdf:` handler |
 | `web_pane.rs` | the web pane address rule (`check_url`) and the server probe |
 | `main.rs` | entry point, calls `lib::run` |
 
@@ -200,9 +202,9 @@ Web panes:
 
 - [ ] `checkWebUrl` and `web_pane::check_url` change together, and a new case goes in `webUrlCases.json`.
 - [ ] The frame's sandbox gains no `allow-top-navigation*`, `allow-popups*`, `allow-downloads` or `allow-modals`; no
-      capability names a remote URL; `withGlobalTauri` stays off; `frame-src` stays `asset:` and the loopback hosts.
-- [ ] The navigation guard lets an `asset:` URL through only for a file that starts with `%PDF-`, and `frameGuard`
-      stays the first import in `main.tsx`.
+      capability names a remote URL; `withGlobalTauri` stays off; `frame-src` stays `margin-pdf:` and the loopback hosts.
+- [ ] The navigation guard refuses every `asset:` URL, the asset scope stays empty in `tauri.conf.json`, and
+      `frameGuard` stays the first import in `main.tsx`.
 - [ ] Every frame `src` comes from `resolveWebPane`, which checks the address again.
 
 Git:

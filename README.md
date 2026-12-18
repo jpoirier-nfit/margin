@@ -83,7 +83,7 @@ the folder box holds *Browse...*, recent roots and the filters (respect `.gitign
 hidden files in the tree), which apply to every view.
 
 **Your local tools beside your files.**
-Bookmark a page served on your own machine (http or https on 127.0.0.1, localhost or [::1]) in *Settings* and
+Bookmark a page served on your own machine (http or https on 127.0.0.1 or localhost) in *Settings* and
 open it in a web pane: a dashboard, a build status page, a docs preview. The page runs sandboxed: it cannot call
 Margin, read your files or reach the Claude bridge, and cannot leave those addresses. Lock a bookmark to keep its pane open.
 How to write one: [docs/WEB-PANES.md](docs/WEB-PANES.md).

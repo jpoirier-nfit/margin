@@ -22,6 +22,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/panes/WebPane.tsx`, `src/WebPaneSettings.tsx` | a web pane (`web:<n>`): the sandboxed frame, its header (address, Reload, Open in browser), the server-down message with Retry, the lock mark and the locked-close question; the Web panes section of Settings and of the View menu |
 | `src/lib/webUrl.ts`, `webUrlCases.json`, `webBookmarks.ts`, `webPanes.ts` | `checkWebUrl`, the one address rule for web panes, and its shared cases; bookmark list logic and parsing; what a pane loads (`resolveWebPane`), locking, closing and its load steps (`webPaneStep`) (unit tested, no I/O) |
+| `src-tauri/src/preview.rs` | what the window may load from disk: the asset scope for previewed media (`media_file`) and the `margin-pdf:` handler (`pdf_response`) |
 | `src-tauri/src/web_pane.rs` | `check_url`, the address rule in Rust (the navigation guard and the probe use it), and `probe`, a TCP connect to the page's port with nothing sent |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
 | `src/lib/syncFailure.ts`, `panes/SyncFailureView.tsx` | a failed fetch as the UI shows it: kinds, backoff per kind, the calm message with Copy buttons |
@@ -103,15 +104,23 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
   `allow-popups*`, a `remote` capability or `withGlobalTauri`. `checkWebUrl` (`webUrl.ts`) is the single validator,
   mirrored by `web_pane::check_url`; both run `webUrlCases.json`. Every frame navigation passes `may_navigate` in
   `lib.rs` (`guard_navigation`), which emits `web-pane-blocked` for a refused one. The guard cannot tell frames apart,
-  so what it lets any frame reach is the app document, `about:`, an `asset://localhost` file that starts with
-  `%PDF-` (`is_pdf_asset`) and a `check_url` address; keep that list that short. `on_page_load` (main frame only)
-  sends the window back to the app if it ever shows anything else (`is_app_document`). The CSP's `frame-src` lists
-  `asset:` and the three loopback hosts and sets `frame-ancestors 'none'`, but WebKit does not apply
-  `frame-ancestors` to the custom scheme, so `src/frameGuard.ts`, imported first in `main.tsx`, stops the app
-  from running inside a frame. The bridge cannot open or drive a web pane; it reports one as a pane of kind `other`.
+  so what it lets any frame reach is the app document, `about:`, `margin-pdf://localhost` and a `check_url` address;
+  keep that list that short, and never let a frame go to `asset:` (a document there could read every file in the
+  asset scope). `on_page_load` (main frame only) sends the window back to the app if it ever shows anything else
+  (`keep_main_frame_on_app`). A page can still navigate a frame of its own to `tauri://localhost`, which is the app's
+  origin: Tauri injects nothing there, and `src/frameGuard.ts`, imported first in `main.tsx`, stops the bundle from
+  running in it (WebKit does not apply the CSP's `frame-ancestors 'none'` to the custom scheme). The CSP's
+  `frame-src` lists `margin-pdf:` and the two loopback hosts. The bridge cannot open or drive a web pane; it reports
+  one as a pane of kind `other`.
+- **What the window loads from disk** (`preview.rs`). The asset scope in `tauri.conf.json` is empty; `allow_media`
+  adds one previewed file at a time, and only one `MimeType::parse` would send as `image/`, `video/` or `audio/`
+  (`media_file`). PDFs go through `margin-pdf:` only: `allow_pdf` records a previewed PDF, and `pdf_response` reads
+  it once, checks those bytes start with `%PDF-` and sends them as `application/pdf` with `nosniff` and
+  `default-src 'none'` (no `sandbox`: WebKit then shows nothing). Neither serves the state folder. Do not widen the
+  scope to folders, and do not frame a file through `asset:`.
 - **Network.** Margin reaches the network in four places only: `git_ops::fetch` (and the sign-in test), the
   bridge (127.0.0.1 only), the release updater, and the web pane probe (`web_pane::probe`, a TCP connect to
-  127.0.0.1 or ::1 on an address `check_url` allows, closed at once with nothing sent, at most `MAX_PROBES` (4) at
+  127.0.0.1, or ::1 for `localhost`, on an address `check_url` allows, closed at once with nothing sent, at most `MAX_PROBES` (4) at
   once; the page itself is loaded by the frame). The updater sends only unauthenticated HTTPS GETs to
   `api.github.com` (`/repos/jpoirier-nfit/margin/releases/latest`; a redirect may lead only to
   `api.github.com`) and to release downloads on `github.com` (a redirect may lead only to `github.com`,
@@ -428,11 +437,10 @@ other states (`web` needs a page served on 127.0.0.1:8080, see `docs/WEB-PANES.m
 
 - `tauri dev` and the installed app have different WebView storage, so dev layout and root do
   not carry over to the installed app.
-- The asset protocol serves images, video, audio and PDF straight from disk
-  (`app.security.assetProtocol.scope` is `**`). Do not widen what the app does with those paths. The asset
-  protocol picks a MIME type from a file's bytes, so the viewer frames a `.pdf` only after checking it starts
-  with `%PDF-`. `tauri.conf.json` sets a CSP for the app window (none in dev); a navigation guard in `lib.rs`
-  keeps the window and its frames on the app, PDF files and the web pane addresses.
+- The asset protocol serves the previewed images, video and audio straight from disk, and only those (see "What the
+  window loads from disk"). Tauri picks its MIME type from the name for text types, so a file is checked with the same
+  function before it is added. `tauri.conf.json` sets a CSP for the app window (none in dev); a navigation guard in
+  `lib.rs` keeps the window and its frames on the app, the PDF frame and the web pane addresses.
 - Markdown images on the web (`http://`, `https://`, `//`) render as a "click to load" button in `MarkdownView`,
   per image and not remembered; `remoteImageUrl` in `src/lib/remoteImage.ts` decides what counts as remote. A
   clicked image is fetched over https, because `img-src` allows `https:` and not `http:`. The tradeoff: once

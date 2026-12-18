@@ -5,11 +5,13 @@ in a pane beside your files. You open it from a bookmark.
 
 ## Allowed addresses
 
-A web pane shows only `http://` or `https://` addresses on one of three hosts, on any port:
+A web pane shows only `http://` or `https://` addresses on one of two hosts, on any port:
 
 - `127.0.0.1`
 - `localhost`
-- `[::1]`
+
+WebKit does not let Margin's window frame an IPv6 literal such as `[::1]`, so that spelling is refused too; a server
+that listens only on IPv6 is still reachable as `localhost`.
 
 The address must be written exactly that way: lowercase scheme and host, a port from 1 to 65535 without leading
 zeros, then any path, query and fragment. Margin refuses everything else, including:
@@ -18,7 +20,7 @@ zeros, then any path, query and fragment. Margin refuses everything else, includ
 - a user name or password, which can hide the real host (`http://127.0.0.1@example.com/`)
 - hosts that only start like a local one (`http://localhost.example.com/`, `http://127.0.0.1.example.com/`)
 - other spellings of a loopback address (`0x7f.1`, `2130706433`, `0177.0.0.1`, `127.1`, `[::ffff:127.0.0.1]`,
-  `[0:0:0:0:0:0:0:1]`) and a trailing dot (`localhost.`)
+  `[::1]`, `[0:0:0:0:0:0:0:1]`) and a trailing dot (`localhost.`)
 - uppercase, spaces, line breaks, control characters, backslashes and non-ASCII characters anywhere
 - Margin's own address
 
@@ -48,24 +50,29 @@ It cannot:
   anyway, since no capability names a remote address. Each dropped message prints the expected key to Margin's
   standard error. A page cannot read that output (it goes to the terminal running `task dev`, and nowhere for the
   installed app); the key is made at launch and stays the same until Margin quits.
-- read the contents of your files. A frame may show a local file only when the file starts with `%PDF-`, the check
-  the preview makes before it shows a PDF; any other local file is refused, whatever its name. The files Margin
-  serves answer only Margin's own origin, so a page's own requests for them fail.
+- read your files. A frame never goes to Tauri's asset protocol (`asset:`), and that protocol serves only the
+  image, video and audio files Margin has shown in a preview this session, one file at a time; a file it would send
+  as anything other than an image, video or audio type is never added. The preview's PDF frame uses its own
+  `margin-pdf:` address, which answers only PDFs Margin has shown, checks the bytes it sends start with `%PDF-` and
+  sends them as `application/pdf` whatever the file is called. Neither ever serves Margin's own folder
+  (`~/Library/Application Support/Margin`, where the bridge token is kept), and neither answers a page's own
+  requests (`fetch`), which fail.
 - reach the Claude bridge: the bridge token is never in the UI. The AI has no tool that opens, reads or drives a
   web pane.
 - leave the allowed addresses: each navigation of the frame or a frame inside it, a redirect included, goes through
   Margin's check, and one that fails is cancelled with a notice in the pane. The check also lets a frame go to
-  Margin's own page (`tauri://localhost`), a PDF as above and `about:blank`; Margin's page refuses to run inside a
-  frame.
+  `margin-pdf:` (as above), `about:blank` and Margin's own page (`tauri://localhost`). A page can put Margin's page
+  in a frame of its own; Margin's code refuses to run there (`src/frameGuard.ts`) and clears it, and Tauri gives such
+  a frame no access to Margin's commands.
 - replace Margin's window, open popups or new windows, download files or show alert dialogs. If the window itself
   ever shows anything but Margin's page, Margin loads its page again.
 
-What the page can still learn: it can embed a local file as an image, script or media element. It cannot read the
-file, but whether the element loads tells it whether the file exists and, for an image, its size. Margin's previews
-need any file to be servable this way, so this is not closed; treat a web pane like a browser tab on your machine.
+What the page can still learn: it can name a file Margin has previewed in an image, media or PDF frame and see it
+load, and so learn that you looked at it. It can embed the image or play the media; it cannot read their bytes. Use web
+panes for servers you run and trust, as you would a browser tab on your own machine.
 
-In dev mode (`task dev`) the app itself is served from `http://localhost:1420`. A pane refuses that address, but a
-page could put it in a frame of its own; Margin's page refuses to run there too.
+In dev mode (`task dev`) the app itself is served from `http://localhost:1420`, and the dev app has no CSP. A pane
+refuses that address, but a page could put it in a frame of its own; Margin's code refuses to run there too.
 
 Margin itself sends nothing to the page. Before it loads the frame it opens a TCP connection to the page's port and
 closes it again, to tell a stopped server from a slow page.
@@ -137,7 +144,7 @@ Select All do not undo file operations.
 | what you see | why, and what to do |
 |---|---|
 | "Nothing is answering at ..." with Retry | No server listens on that port. Start it, check the port, then Retry. |
-| "Blocked a page in a web pane from going to ..." (shown in the web pane in front, or the only one on screen) | The page or its server tried to go to an address outside the allowed hosts, often a redirect to a login page or to `0.0.0.0`. Change the server to stay on 127.0.0.1, localhost or [::1]. Open in browser shows the page outside Margin. |
+| "Blocked a page in a web pane from going to ..." (shown in the web pane in front, or the only one on screen) | The page or its server tried to go to an address outside the allowed hosts, often a redirect to a login page or to `0.0.0.0`. Change the server to stay on 127.0.0.1 or localhost. Open in browser shows the page outside Margin. |
 | "This address is not allowed" | The bookmark's address no longer passes the check, or it is Margin's own address. Edit the bookmark. |
 | "This bookmark was removed" | The pane's bookmark was deleted. Close the pane, or add the bookmark again. |
 | The page loads but scripts or styles are missing | An `https://` page that loads `http://` resources from another host is blocked as mixed content, as in a browser. Serve the page and its resources over the same scheme. |
