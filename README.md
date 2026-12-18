@@ -65,9 +65,10 @@ file in the open folder (files like `.env` included), and bring up a file for yo
 
 **Several views of your folders.**
 Each Files tab is a view with its own folder, titled with its path (`~/dev`, `~/dev/personal/margin`). The *+* at
-the end of the tabs makes a new view here (Cmd-T), opens another folder (Cmd-O) or one of your recent roots, and you
-can drag a folder from the tree onto the tabs. The *...* button next to the folder box holds *Browse...*, recent
-roots and the filters (respect `.gitignore`, hide system files), which apply to every view.
+the end of the tabs makes a new view here (Cmd-T), opens another folder (Cmd-O) or one of your recent roots. With
+file operations on (*Settings*), you can also drag a folder from the tree onto the tabs. The *...* button next to
+the folder box holds *Browse...*, recent roots and the filters (respect `.gitignore`, hide system files), which
+apply to every view.
 
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
