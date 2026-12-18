@@ -17,7 +17,7 @@ it in writing.
 
 | invariant | where it is enforced | where it is tested |
 |---|---|---|
-| Read-only by default: only `notes_ops.rs` (notes) and `file_ops.rs` (tree operations the owner starts) write user files. `git_ops::fetch` updates remote-tracking refs only. `release_update.rs` writes only the app bundle, its staging folders and the state dir, never a reviewed tree. | `src-tauri/src/notes_ops.rs`, `src-tauri/src/file_ops.rs`, `file_ops::OPEN_ROOTS` (`register_root`) | unit tests in both modules |
+| Read-only by default: only `notes_ops.rs` (notes) and `file_ops.rs` (tree operations the owner starts) write user files. `git_ops::fetch` updates remote-tracking refs only. `release_update.rs` writes only the app bundle, its staging folders, the state dir and a download folder under the user's Caches dir, never a reviewed tree. | `src-tauri/src/notes_ops.rs`, `src-tauri/src/file_ops.rs`, `file_ops::OPEN_ROOTS` (`register_root`) | unit tests in both modules |
 | The Claude bridge has no write capability. It never reaches `file_ops`, takes only `is_note_path` from `notes_ops`, and its tool list is pinned. | `bridge.rs` `tool_definitions`, `call_tool` | `tools_list_has_five_read_only_tools_with_schemas`, `a_session_of_every_call_changes_nothing_but_the_activity_record_and_the_show_file_events` |
 | The bridge token is never printed, logged or sent to the UI. | `bridge::Config` (Debug hides it), `bridge.json` written 0600 by `write_config` | `config_debug_output_hides_the_token`, `no_payload_the_ui_gets_carries_the_token`, `config_file_is_0600_even_over_a_leftover_temp_file_or_symlink` |
 | Every git process runs through `git_ops::Git`, which applies `repo_guard` so a repository's own config cannot run a program. | `git_ops.rs` (`impl Git`, `repo_guard`) | `no_repository_config_vector_runs_a_program`, `repo_guard_*` |
@@ -99,8 +99,8 @@ First run in a fresh checkout or worktree: `npm ci`. Cargo fetches crates on the
 | `task install`, `task agent:install`, `task agent:uninstall`, `task agent:status`, `task rollback` | the local-checkout updater on the owner's machine; run only when the owner asks |
 | `task clean` | removes `dist`, `dist-screenshot`, `src-tauri/target` |
 
-Timing: `task test:scripts` took 137 s on 2026-12-18 (100 and 83 cases). Allow several more minutes for
-`lint` and `test`, most of it a cold Rust build in a fresh worktree.
+Timing: `task test:scripts` takes about 2 to 3 minutes (100 and 83 cases). A fresh worktree also pays for
+`npm ci` and a cold Rust build before `lint` and `test`.
 
 Ignored Rust tests (`cargo test -- --ignored`) touch the real Trash, run `hdiutil`/`ditto`/`codesign`, or
 read the public GitHub API. They are not part of `task check`; run them only when changing those paths.
@@ -112,20 +112,30 @@ A team of agents maintains this repo under a manager. Prompts for each role are 
 
 | role | does | never does |
 |---|---|---|
-| manager | scopes the work, writes the brief, picks the branch name, hires the other roles, tracks verified vs reasoned, asks the owner to merge | merges without the owner's say-so (unless the owner delegated merging in writing), publishes a release, runs Cut release |
-| programmer | works on one branch in an isolated git worktree, tests first, atomic commits, runs `task check` | pushes to `main`, force-pushes, edits outside the brief |
-| adversarial reviewer | reviews independently of the author, reports P1/P2/P3 with evidence, mutation-tests the tests, blocks on any P1 or P2 | fixes code itself, accepts "it should work" as evidence |
-| PR creator | opens the PR with a short body scaled to the diff, states what is not verified | merges, lists changed files |
+| manager | scopes the work, writes the brief, picks the branch name, hires the other roles, tracks verified vs reasoned, asks the owner to merge | merges, unless the owner delegated merging of that PR in writing; publishes a release; runs Cut release |
+| programmer | works on one branch in an isolated git worktree, tests first, atomic commits, runs `task check`, pushes its branch when asked | merges into `main` (local or remote), uses the `ship-change` skill, pushes to `main`, force-pushes, edits outside the brief |
+| adversarial reviewer | reviews independently of the author, reports P1/P2/P3 with evidence, mutation-tests the tests, blocks on any P1 or P2 | merges, fixes code itself, accepts "it should work" as evidence |
+| PR creator | checks identity and trailers, pushes, opens the PR with a short body scaled to the diff, states what is not verified | merges, uses the `ship-change` skill, lists changed files |
+
+The programmer, reviewer and PR creator never merge. The `ship-change` skill in `.claude/skills/` merges
+into local `main` and is for the owner's own sessions only. All roles leave the live app alone: the bridge
+is exercised through `handle` in unit tests or a scratch instance on an ephemeral port in a temp dir, never
+through the owner's `bridge.json` or the running app's port, and `task install`, `task agent:*`,
+`task rollback` and ignored tests that touch the real app run only when a brief says so.
 
 ### The loop
 
 1. Manager writes the brief: the job, why, guardrails (files in and out of scope), done means.
-2. Programmer branches from `origin/main` in a worktree, writes failing tests, makes them pass, commits.
-3. Reviewer reviews the branch diff against `origin/main`. Any P1 or P2 goes back to the programmer.
+2. Programmer branches from `origin/main` in a worktree
+   (`git -C <repo> fetch origin && git -C <repo> worktree add <abs-path> -b <branch> origin/main`), checks the
+   commit identity (section 6), writes failing tests, makes them pass, commits.
+3. Reviewer checks out the commit in its own worktree (`git -C <repo> worktree add --detach <abs-path> <sha>`)
+   and reviews the diff against `origin/main`. Any P1 or P2 goes back to the programmer.
 4. Programmer fixes, with a test that fails before the fix. Reviewer runs a closure review.
 5. Repeat 3 and 4 until the closure review is clean (no open P1 or P2).
 6. Programmer merges `origin/main` into the branch and reruns `task check`.
-7. PR creator opens the PR. The manager reports to the owner, who merges.
+7. PR creator checks identity and trailers, pushes (section 6) and opens the PR. The manager reports to the
+   owner, who merges.
 
 ### Severity
 
@@ -143,6 +153,11 @@ Each finding carries all four:
 - **scenario**: the input or sequence that triggers it
 - **evidence**: a command, test or output that shows it, or the exact code path read (say which)
 - **smallest fix**: the least change that closes it, and the test that should fail before it
+
+Every P1 and P2 carries a reproducing command or a failing test. Every report, clean or not, also has a
+"checked and sound" list (each checklist area the diff touches, with the evidence that it holds), a "not
+checked / assumptions" list, and mutation results as killed/total (0/0 when the diff adds no guard). A PASS
+that does not say why each touched area holds is not a review.
 
 "Closure" means the reviewer re-ran the evidence for every P1 and P2 on the fixed commit, saw each one
 closed by a test that fails without the fix, and found nothing new at P1 or P2 in the fix commits.
@@ -201,48 +216,61 @@ Docs:
 
 ## 5. Release process
 
-Full detail is in CLAUDE.md "Releasing". In short:
+Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
+
+### Runbook
 
 1. Work is merged to `main` (owner only).
-2. Owner runs **Cut release** in the Actions tab on `main` with a bump: `major`, `minor`, `patch` (default)
-   or `current` (release the version already in the files, no commit).
-3. `check` (read-only) validates the version, bumps the five version files, uploads them, then runs the
-   script tests, typecheck, frontend tests, clippy and Rust tests on that tree.
-4. `tag` (writer, no project code) rebuilds and compares the files, commits `chore: release vX.Y.Z` to
-   `main` as a fast-forward through the API, and creates the annotated tag.
+2. Owner runs **Cut release** in the Actions tab on `main` and picks a bump:
+   - `major`, `minor` or `patch` (default): bumps the five version files, commits `chore: release vX.Y.Z` to
+     `main` as `github-actions[bot]`, and tags that commit;
+   - `current`: makes no commit and tags the checked commit with the version the files already say. A bump
+     is refused while the files say an untagged version greater than every tag; release it with `current`.
+3. `check` (read-only) validates the version, bumps the files, uploads them, then runs the script tests,
+   typecheck, frontend tests, clippy and Rust tests on that tree.
+4. `tag` (writer, no project code) rebuilds the files from trusted blobs, requires the artifact to match,
+   fast-forwards `main` through the API and creates the annotated tag.
 5. `release.yml` builds the universal .dmg and its `.sha256` into a **draft** Release.
 6. Owner reviews and **publishes** the draft. The in-app updater sees published releases only.
 
-Limits:
+### What is proven and what is not
+
+| step | status | evidence |
+|---|---|---|
+| Cut release with `current` (no commit, tag on the checked commit) | proven | v0.2.0, run 50223425105 |
+| Cut release with `patch` (bot commit on `main`, tag, draft) | proven | v0.2.1 on `chore: release v0.2.1`, run 50311329692 |
+| Universal .dmg and `.sha256` built in CI and published | proven | release v0.2.1 assets |
+| In-app update end to end (Check for update, Install, restart) | not verified | needs a published release newer than the installed copy |
+| App Management on `/Applications`: whether macOS allows the swap of an ad hoc signed app; on refusal the message names System Settings > Privacy & Security > App Management | not verified | PR #4 |
+| Rollback by hand from `~/Library/Application Support/Margin/previous/Margin.app` | not verified | depends on a completed in-app update |
+
+The unverified rows are owner tasks on a real install. Report each result in an issue or the next PR.
+
+### Limits
 
 - The bump commit is a direct push to `main`. It works only while `main` has no branch protection or
   ruleset requiring pull requests. Adding such protection breaks Cut release.
 - Anyone with write access can run Cut release; there is no second approval.
 - Releases are ad hoc signed, not notarized. The checksum proves a whole download, not who made it.
-- Recovery after a failed run (re-run within 7 days, `current`, deleting a draft) is in CLAUDE.md.
-
-### First-run checks never exercised
-
-Owner tasks, each on a real machine. Report the result in an issue or the next PR.
-
-- [ ] Build `npx tauri build --target universal-apple-darwin` once on a Mac before the first release that
-      contains the updater: the x86_64 half of `aws-lc-sys` has not been built anywhere else.
-- [ ] Cut release end to end: the API commit, the artifact hand-off and the draft link (PR #2, #3).
-- [ ] In-app update end to end: a copy in `/Applications` installed from the previous .dmg, a published
-      release newer than it, Check for update, Install, restart (PR #4).
-- [ ] App Management: whether macOS allows the swap of an ad hoc signed app in `/Applications`; on refusal
-      the message must name System Settings > Privacy & Security > App Management (PR #4).
-- [ ] Rollback by hand from `~/Library/Application Support/Margin/previous/Margin.app`.
 
 ## 6. Conventions
 
 - Branch names: `<type>/NO-JIRA-<short-desc>` (`feat/`, `fix/`, `docs/`, `ci/`, `perf/`, `test/`, `chore/`).
 - Conventional commits: `feat:`, `fix:`, `docs:`, `ci:`, `test:`, `perf:`, `refactor:`, `chore:`, `style:`.
   Subject in the present tense, saying what the change does.
-- Every agent commit ends with a `Co-Authored-By:` trailer naming the model that actually wrote it. Check the
-  trailer before pushing.
+- Commit identity: public commits use only `jpoirier-nfit` and
+  `113477370+jpoirier-nfit@users.noreply.github.com`. A machine's global git identity may be a private
+  address, so before the first commit in any clone or worktree run `git -C <worktree> config user.name` and
+  `git -C <worktree> config user.email`, and set the noreply values locally if they differ. Before opening a
+  PR, `git -C <worktree> log origin/main..HEAD --format='%ae %ce'` must show only the noreply address.
+- Every agent commit ends with a `Co-Authored-By:` trailer naming the model that actually wrote it. Inspect
+  them before pushing:
+  `git -C <worktree> log origin/main..HEAD --format='%h %(trailers:key=Co-Authored-By,valueonly)'`.
 - One logical change per PR. Atomic commits: each builds and passes `task check`.
 - Merge `origin/main` into the branch before opening the PR and rerun `task check`.
+- Push with an explicit refspec: `git -C <worktree> push -u origin "<branch>:refs/heads/<branch>"`. Never a
+  bare push, never `--force`. A rejected push or an authentication or access error stops the work: report it
+  to the manager and do not change credential methods.
 - PR body: a few sentences scaled to the diff; what changed, why, how to test, and an explicit
   "not verified" line. No list of changed files. Link runs and issues rather than quoting them.
 - Never force-push. Never push to `main` by hand. Never rewrite published history.
@@ -270,8 +298,8 @@ Owner tasks, each on a real machine. Report the result in an issue or the next P
 
 ## 8. Known gaps and backlog
 
-Evidence is a PR, a commit, a branch or a file on `main`. "Reasoned" items are read from code, not
-reproduced.
+Evidence is a PR, a commit or a file on `main`; local branches and owner-only items are marked as such.
+"Reasoned" items are read from code, not reproduced.
 
 ### Deferred hardening and bugs
 
@@ -282,17 +310,17 @@ reproduced.
 | Files panes other than the active one can show a stale tree: one fs watcher serves one root at a time (reasoned) | `src-tauri/src/lib.rs` `watch_root` (single `WatchState`) |
 | In a linked worktree or submodule, HEAD and refs live outside the watched root, so a branch move there triggers no refresh (reasoned) | `src-tauri/src/lib.rs` `is_noise`, `watch_root`; `git_ops::fingerprint` reads the right dirs but only when polled |
 | `.git/index` changes are filtered as noise, so a staging-only change does not refresh the git panes | `src-tauri/src/lib.rs` `is_noise` and its test asserting `/.git/index` is noise |
-| A flaky cargo test was reported and never reproduced (8 runs); the likely cause, `free_port` racing the ephemeral range, was fixed but the flake is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
+| An intermittent cargo test failure is unexplained. The test helper `free_port` picks ports below the ephemeral range to avoid the most likely race; whether that is the cause is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
 | Two mutants in the AI presence work survive because they sit inside a React effect; killing them needs a DOM test dependency | PR #5 |
-| `margin_get_state` and `margin_list_notes` walk the whole root on every call (`fs_ops::recent_files`); slow on large trees. A speed pass is in progress | `bridge.rs` `get_state`, `list_notes`; branch `perf/NO-JIRA-fast-bridge-reads` |
+| `margin_get_state` and `margin_list_notes` walk the whole root on every call (`fs_ops::recent_files`); slow on large trees | `bridge.rs` `get_state`, `list_notes`; a speed pass is on branch `perf/NO-JIRA-fast-bridge-reads` (local branch, not a PR; the evidence becomes its PR number once opened) |
 
 ### Planned work
 
 | item | evidence |
 |---|---|
-| AI eyes and hands: the bridge reads tabs, panes, the Changes comparison and the owner's selection, and gets display-only actions (open a diff, split a file beside the preview, close a tab the AI opened), rate limited, no write path. Changes the pinned tool list deliberately | branch `feat/NO-JIRA-ai-eyes-hands` (its `docs/PLAN.md` row) |
-| Review marks, the phase after eyes and hands | owner's plan; no file in the repo yet |
-| Files pane header: tabs titled by path with a "+" (new view, open folder, recent roots), an options menu holding Browse, recent roots and filters, a breadcrumb with go-up and a ".." row, and later Follow AI, a branch chip per view, views in Cmd-K and saved workspaces. Suggested first step: path titles via `treePaneTitle` in `src/lib/treePanes.ts` plus the "+" button | owner's design proposal (not in the repo) |
+| AI eyes and hands: the bridge reads tabs, panes, the Changes comparison and the owner's selection, and gets display-only actions (open a diff, split a file beside the preview, close a tab the AI opened), rate limited, no write path. Changes the pinned tool list deliberately | branch `feat/NO-JIRA-ai-eyes-hands` (local branch, not a PR; the evidence becomes its PR number once opened) |
+| Review marks, the phase after eyes and hands | owner-only: ask the owner for scope |
+| Files pane header: tabs titled by path with a "+" (new view, open folder, recent roots), an options menu holding Browse, recent roots and filters, a breadcrumb with go-up and a ".." row, and later Follow AI, a branch chip per view, views in Cmd-K and saved workspaces. Suggested first step: path titles via `treePaneTitle` in `src/lib/treePanes.ts` plus the "+" button | owner-only: the owner holds the design proposal; ask for it |
 | Multi-root, per-file edit timeline, review notes pad | `docs/PLAN.md` P6 row |
 | Homebrew cask, Developer ID signing and notarization | `docs/PLAN.md` P7 row and open decisions |
 | Office quick look, virtualised tree and recent list, collapsible JSON | `docs/PLAN.md` "Known gaps" |
