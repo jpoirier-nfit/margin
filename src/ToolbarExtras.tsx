@@ -55,6 +55,7 @@ const SHORTCUTS: [string, string][] = [
   ['Cmd-W', 'Close the open file tab (not while typing in a field)'],
   ['Cmd-[', 'Back to the previous file, folder or root'],
   ['Cmd-]', 'Forward to the next file, folder or root'],
+  ['Cmd-Up', 'Root the focused files pane at the folder above'],
   ['Cmd-+, Cmd--, Cmd-0', 'Preview (after a click in it): larger, smaller, default text size; or zoom in, out, 100% on images and video'],
   ['Cmd-scroll, pinch', 'Preview: text size for text, zoom for images and video'],
   ['Scroll, Shift-scroll, drag', 'Images and video: zoom at the pointer, pan; drag pans a zoomed image'],

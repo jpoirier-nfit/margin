@@ -71,12 +71,25 @@ export const TREE_PANE = 'tree'
 /** `tree` is the first files pane; `tree:<n>` are the extra ones. */
 export const isTreePane = (id: string) => id === TREE_PANE || /^tree:\d+$/.test(id)
 
+/** The component of a split pane: one file the AI opened beside the preview (`split:<n>`). */
+export const SPLIT_PANE = 'split'
+export const isSplitPane = (id: string) => /^split:\d+$/.test(id)
+/** The most split panes Margin shows; the bridge reads it from the UI report and refuses one more. */
+export const MAX_SPLIT_PANES = 3
+
+/** Id for a new split pane: one above the highest `split:<n>` in use. */
+export function nextSplitPaneId(existing: readonly string[]): string {
+  const used = existing.map((id) => Number(/^split:(\d+)$/.exec(id)?.[1] ?? 0))
+  return `split:${Math.max(0, ...used) + 1}`
+}
+
 /** Panes that are always open: the first files pane and the preview. */
 export const LOCKED_PANES = ['tree', 'viewer'] as const
 export const isLockedPane = (id: string) => (LOCKED_PANES as readonly string[]).includes(id)
 
-/** Panes whose tab has a close button: only the extra files panes. The others are hidden from the View menu or not at all. */
-export const isCloseablePane = (id: string) => isTreePane(id) && id !== TREE_PANE
+/** Panes whose tab has a close button: the extra files panes and the split panes. The others are hidden from the View
+ *  menu or not at all. */
+export const isCloseablePane = (id: string) => (isTreePane(id) && id !== TREE_PANE) || isSplitPane(id)
 
 /** The locked panes that are not among `open`, in layout order. */
 export const missingLockedPanes = (open: readonly string[]): string[] => LOCKED_PANES.filter((id) => !open.includes(id))
@@ -99,6 +112,7 @@ const HOMES: Record<string, Home> = {
   recent: { anchors: [{ ref: 'viewer', direction: 'right' }, { ref: 'tree', direction: 'right' }], edge: 'right' },
   git: { anchors: [{ ref: 'recent', direction: 'within' }, { ref: 'changes', direction: 'within' }, { ref: 'viewer', direction: 'right' }, { ref: 'tree', direction: 'right' }], edge: 'right' },
   changes: { anchors: [{ ref: 'recent', direction: 'below' }, { ref: 'git', direction: 'below' }, { ref: 'viewer', direction: 'right' }, { ref: 'tree', direction: 'right' }], edge: 'right' },
+  split: { anchors: [{ ref: 'viewer', direction: 'right' }], edge: 'right' },
 }
 
 /** Widths a pane is given when it is placed. */
@@ -111,7 +125,7 @@ export function homePosition(id: string, open: readonly string[]): Position | un
     const sibling = open.find((o) => o !== id && isTreePane(o))
     if (sibling) return { referencePanel: sibling, direction: 'within' }
   }
-  const home = HOMES[isTreePane(id) ? TREE_PANE : id]
+  const home = HOMES[isTreePane(id) ? TREE_PANE : isSplitPane(id) ? SPLIT_PANE : id]
   const anchor = home.anchors.find((a) => open.includes(a.ref))
   return anchor ? { referencePanel: anchor.ref, direction: anchor.direction } : { direction: home.edge }
 }
@@ -128,7 +142,8 @@ function groupsOf(layout: unknown): string[][] {
 }
 
 /** A pane id this build has a component for. */
-const isKnownPane = (id: string) => isTreePane(id) || id in PANE_TITLES
+const isKnownPane = (id: string) => isTreePane(id) || isSplitPane(id) || id in PANE_TITLES
+const isKnownComponent = (c: string) => isKnownPane(c) || c === SPLIT_PANE
 
 /** Every grid node has a positive size and every group a list of views; floating windows included. */
 function hasSoundGrid(root: GridNode | undefined, groups: SavedGroup[]): boolean {
@@ -172,7 +187,7 @@ export function isBrokenLayout(layout: unknown): boolean {
   return views.some((id) => {
     const panel = panels[id] as { contentComponent?: unknown } | undefined
     if (!panel || !isKnownPane(id)) return true
-    return panel.contentComponent !== undefined && !(typeof panel.contentComponent === 'string' && isKnownPane(panel.contentComponent))
+    return panel.contentComponent !== undefined && !(typeof panel.contentComponent === 'string' && isKnownComponent(panel.contentComponent))
   })
 }
 

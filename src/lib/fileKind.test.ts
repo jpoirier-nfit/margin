@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { canHighlight, extOf, formatSize, HIGHLIGHT_MAX_CHARS, isNote, isPdfDump, kindOf, parseCsv, timeAgo, typeLabel } from './fileKind'
+import {
+  canHighlight, displayedText, extOf, formatSize, hasNoTextDiff, HIGHLIGHT_MAX_CHARS, isNote, isPdfDump, kindOf, parseCsv, timeAgo, typeLabel,
+} from './fileKind'
 
 describe('kindOf', () => {
   it.each([
@@ -72,4 +74,28 @@ describe('canHighlight', () => {
     expect(canHighlight(HIGHLIGHT_MAX_CHARS)).toBe(true)
     expect(canHighlight(HIGHLIGHT_MAX_CHARS + 1)).toBe(false)
   })
+})
+
+describe('displayedText', () => {
+  it.each([
+    ['json', '{"a":1}', false, '{\n  "a": 1\n}', false],
+    ['json', '{\n  "a": 1\n}', false, '{\n  "a": 1\n}', true],
+    ['json', '{"a":', false, '{"a":', true],
+    ['json', '{"a":1}', true, '{"a":1}', true],
+    ['text', '{"a":1}', false, '{"a":1}', true],
+  ] as const)('%s %j (truncated %s) shows %j with file lines %s', (kind, content, truncated, text, fileLines) => {
+    expect(displayedText(kind, content, truncated)).toEqual({ text, fileLines })
+  })
+})
+
+describe('hasNoTextDiff', () => {
+  it.each([
+    ['/r/a.png', true],
+    ['/r/a.PDF', true],
+    ['/r/a.mp3', true],
+    ['/r/a.mov', true],
+    ['/r/a.svg', false],
+    ['/r/a.ts', false],
+    ['/r/a.zip', false],
+  ])('%s -> %s', (path, none) => expect(hasNoTextDiff(path)).toBe(none))
 })

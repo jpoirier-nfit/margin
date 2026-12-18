@@ -5,7 +5,7 @@ import { baseName } from './lib/pins'
 import { isClaudeTab, visibleTabs } from './lib/tabs'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
-import { closeAllTabs, closeFileTab, closeOtherTabs, getApp, keepTab, openFile, reorderTab, useApp } from './lib/store'
+import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
 
 const DRAG_PX = 5
 
@@ -134,7 +134,7 @@ export function ViewerTabs() {
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
               onClick={() => !justDragged.current && openFile(t.path)}
-              onDoubleClick={() => keepTab(t.path)}
+              onDoubleClick={() => claimFileTab(t.path)}
               onMouseDown={(e) => e.button === 1 && e.preventDefault()}
               onAuxClick={(e) => {
                 if (e.button !== 1) return

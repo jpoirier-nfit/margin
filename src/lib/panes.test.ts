@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { homePosition, isBrokenLayout, isCloseablePane, isLockedPane, isTreePane, missingLockedPanes, savedPanes, nextTreePaneId, paneStatuses, savedTreePanes, withoutPanels } from './panes'
+import {
+  homePosition, isBrokenLayout, isCloseablePane, isLockedPane, isSplitPane, isTreePane, missingLockedPanes, savedPanes, nextSplitPaneId, nextTreePaneId,
+  paneStatuses, savedTreePanes, withoutPanels,
+} from './panes'
 
 describe('paneStatuses', () => {
   it('lists every pane in order and marks the closed ones', () => {
@@ -231,5 +234,26 @@ describe('locked panes', () => {
     expect(homePosition('viewer', ['tree', 'recent'])).toEqual({ referencePanel: 'tree', direction: 'right' })
     expect(homePosition('tree', ['viewer', 'recent'])).toEqual({ referencePanel: 'viewer', direction: 'left' })
     expect(homePosition('viewer', ['git'])).toEqual({ referencePanel: 'git', direction: 'left' })
+  })
+})
+
+describe('split panes', () => {
+  it('are named split:<n>, numbered past the highest in use, closeable and placed right of the preview', () => {
+    expect(['split:1', 'split:12'].every(isSplitPane)).toBe(true)
+    expect(['split', 'split:', 'split:x', 'tree:2', 'viewer'].some(isSplitPane)).toBe(false)
+    expect(nextSplitPaneId(['tree', 'viewer'])).toBe('split:1')
+    expect(nextSplitPaneId(['split:1', 'split:4', 'tree:9'])).toBe('split:5')
+    expect(isCloseablePane('split:2')).toBe(true)
+    expect(homePosition('split:2', ['tree', 'viewer'])).toEqual({ referencePanel: 'viewer', direction: 'right' })
+    expect(homePosition('split:2', ['tree'])).toEqual({ direction: 'right' })
+  })
+
+  it('survive a restart in a saved layout, and an unknown component still breaks it', () => {
+    const layout = saved([leaf(['tree'], 'tree'), leaf(['viewer'], 'viewer'), leaf(['split:1'], 'split:1')])
+    const panels = layout.panels as Record<string, Record<string, unknown>>
+    panels['split:1'] = { id: 'split:1', contentComponent: 'split', params: { path: '/r/a.ts' } }
+    expect(isBrokenLayout(layout)).toBe(false)
+    panels['split:1'] = { id: 'split:1', contentComponent: 'splat' }
+    expect(isBrokenLayout(layout)).toBe(true)
   })
 })

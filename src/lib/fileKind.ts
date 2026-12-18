@@ -111,3 +111,20 @@ export function timeAgo(mtimeSecs: number, nowMs = Date.now()): string {
 export const HIGHLIGHT_MAX_CHARS = 256 * 1024
 
 export const canHighlight = (chars: number): boolean => chars <= HIGHLIGHT_MAX_CHARS
+
+/** Media and PDF files, SVG aside: git may print their bytes as text, but there is no text diff to show. */
+export const hasNoTextDiff = (path: string): boolean =>
+  ['image', 'video', 'audio', 'pdf'].includes(kindOf(path)) && extOf(path) !== 'svg'
+
+/** The text a code view shows for a file: whole JSON pretty-printed, anything else as it is. `fileLines` says whether
+ *  that text is the file's own, so its line numbers are the file's. */
+export function displayedText(kind: FileKind, content: string, truncated: boolean): { text: string; fileLines: boolean } {
+  if (kind !== 'json' || truncated) return { text: content, fileLines: true }
+  let text = content
+  try {
+    text = JSON.stringify(JSON.parse(content), null, 2)
+  } catch {
+    // Not valid JSON: shown as it is.
+  }
+  return { text, fileLines: text === content }
+}

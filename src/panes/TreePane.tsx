@@ -4,6 +4,9 @@ import { createPortal } from 'react-dom'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { addFilesPane } from '../lib/dock'
 import { api, type Entry } from '../lib/api'
+import { showsUpRow } from '../lib/crumbs'
+import { useHomeDir } from '../lib/home'
+import { paneNav } from '../lib/paneNav'
 import { visibleRows } from '../FileOpsUI'
 import {
   getFileOps, pasteInto, perform, redo, selectionOf, setClipboard, setSelection, showToast, startRename, stopRename, transfer, undo,
@@ -25,6 +28,8 @@ import {
   type DropOver, type TreeSelection,
 } from '../lib/treeSelection'
 import type { PaneView } from '../lib/treePanes'
+import { Breadcrumb } from './Breadcrumb'
+import { UpRow } from './UpRow'
 
 interface MenuState {
   x: number
@@ -264,6 +269,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
   const [dropDir, setDropDir] = useState<string | null>(null)
   const [dropHint, setDropHint] = useState<string | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const home = useHomeDir()
   const ops = flags.master
   const sel = selectionOf(fo, paneId)
 
@@ -467,6 +473,9 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     }
   }
 
+  // After going up or to a breadcrumb folder, keys go to the tree, whose rows are the new root's.
+  const nav = paneNav(paneId, () => document.querySelector<HTMLElement>(`[data-tree-pane="${CSS.escape(paneId)}"]`)?.focus())
+
   const entries = menu
     ? menuItems({ flags, root, targets: menu.targets, clipboard: fo.clipboard, undo: fo.undoLabel, redo: fo.redoLabel })
     : []
@@ -475,7 +484,9 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     <div
       className={`tree-wrap${crowded && app.activePane === paneId ? ' active-pane' : ''}`}
       onMouseDownCapture={() => activatePane(paneId)}
+      onKeyDown={nav.onKeyDown}
     >
+      <Breadcrumb root={root} home={home} onGo={nav.goTo} onUp={nav.up} />
       <div className="tree-head">
         <button onClick={() => startCreating(selectedDir, 'note')} title={`New note in ${selectedDir}`}>
           New note
@@ -518,6 +529,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
           clearDrop()
         }}
       >
+        {showsUpRow(root, home) && <UpRow onUp={nav.up} onNoDrop={clearDrop} />}
         {app.creating?.parent === root && <NewRow parent={root} depth={0} pane={paneId} flags={flags} />}
         {top.map((e) => (
           <Node key={e.path} entry={e} depth={0} view={view} ctx={ctx} />

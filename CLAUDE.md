@@ -15,7 +15,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/main.tsx` | entry; an `ErrorBoundary` shows a render crash with Reload and a reset of saved `margin.*` state |
 | `src/App.tsx` | toolbar (root picker, search, View menu, Settings, Connect Claude), dockview pane layout (saved to localStorage) |
 | `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
-| `src/panes/` | one dockview panel each: `TreePane` (the files tree, with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/panes/` | one dockview panel each: `TreePane` (the files tree, under a breadcrumb of its root (`Breadcrumb`, with the pure path logic in `lib/crumbs.ts` and the navigation in `lib/paneNav.ts`) and a `..` row (`UpRow`), with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
 | `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
@@ -23,7 +23,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
 | `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`, and pinning it clears the mark), its pure list logic and cap of 20, Cmd-W |
 | `src/AiPresence.tsx`, `src/lib/presence.ts` | the toolbar's AI indicator and its popover, the "Hidden AI tabs" chip strip, the AI tab mark; the activity store, the state rules and `aiActive` (unit tested with a fake clock) |
-| `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
+| `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server (the UI report it reads and the display actions it sends) |
+| `src/lib/selection.ts`, `selectionDom.ts` | the owner's text selection for the bridge: the in-memory selection, its lines and send cap, clearing it when its file leaves the screen (unit tested); reading it from the DOM |
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; the other stores are `gitStore.ts`, `theme.ts`, `hiddenStore.ts`, `settingsStore.ts`, `gitAuth.ts` and `fileOpsStore.ts` (in memory only) |
 | `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
 | `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
@@ -45,7 +46,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src-tauri/src/fetch_error.rs` | classifies a failed fetch (auth, offline, remote gone, timeout, other), redacts URL credentials |
 | `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
-| `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
+| `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read files and what Margin shows, and change what it displays (read-only for files) |
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
 | `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/release_update.rs` | updating a downloaded build from the latest published GitHub release: version, release JSON, asset, URL, redirect, checksum and Info.plist checks, and the install with its atomic swap (unit tested against fakes and temp folders) |
@@ -60,8 +61,9 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 
 - **Reviewing is read-only.** Two modules write into a reviewed tree, plus `git_ops::fetch` (remote-tracking
   refs, when the owner fetches or turns on auto-sync, which is off by default). `bridge.rs` writes
-  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only. Besides `bridge.json` it
-  changes only its in-memory activity record (a test runs every call and checks nothing else moved).
+  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only for files. Besides
+  `bridge.json` it changes only its in-memory activity record, selection and rate limit, and its display actions only
+  change what the UI shows (a test runs every tool call, valid and refused, and checks the tree did not move).
   - `src-tauri/src/notes_ops.rs` edits text: create a folder, create a note, save a note. Notes are `.md`,
     `.markdown` and `.txt` only; saves are atomic, never overwrite on create, refuse a file that changed on
     disk, and stay inside the root (symlinks included). Editing the contents of any other file type stays off.
@@ -103,7 +105,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
     `panes`; a saved tab is `{ path, permanent }`, or `{ path, permanent: true, source: 'claude' }` for one Claude opened, with
     `hidden: true` while it is a chip),
     checked field by field in `persisted.ts`. Back/forward history is per session and not saved.
-  - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored.
+  - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored. A
+    split pane is saved in it as `split:<n>` with its file in `params.path`.
   - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
   - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
   - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
@@ -118,13 +121,18 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 
 - `task dev` runs the app with hot reload. A frontend edit shows in the open window within about a
   second and keeps state. A Rust edit recompiles (30 to 90 seconds) and relaunches the window.
-- The installed app is `~/Applications/Margin.app`. A LaunchAgent (`task agent:install`, loaded
-  only when the owner asks) watches this repo's `main` branch: when it moves, `scripts/auto-update.sh`
+- An installed app updates one of two ways. A build made from a local checkout (`task install`, into
+  `~/Applications/Margin.app`) follows that checkout's local `main`; a downloaded build, usually in
+  `/Applications`, follows the latest published GitHub release (`release_update.rs`, below). For the
+  local-checkout build, a LaunchAgent (`scripts/agent.sh`, `task agent:install`, loaded
+  only when the owner asks) watches the local `main` branch: when it moves, `scripts/auto-update.sh`
   builds the committed tree, runs `task check`, swaps the app and restarts it. Layout, root and
   selection are restored from localStorage. A failed build leaves the running version alone and
   the app shows "Update failed".
-- Shipping to the installed app = merging to local `main`. Do that only when the owner says to ship.
-  Work happens on a branch; `main` is what the installed app follows. Use the `ship-change` skill.
+- Shipping to the local-checkout build = merging to local `main`. Do that only when the owner says to ship.
+  Work happens on a branch; local `main` is what that build follows. The `ship-change` skill is the owner's
+  local-checkout workflow: it merges the branch into local `main` and installs. Agents working through pull
+  requests do not use it.
 - `task rollback` restores the previous installed build of a local-checkout build. `task agent:status` shows
   updater state.
 - A build whose checkout is gone (a downloaded .dmg) updates from GitHub instead (`update_mode` says
@@ -195,12 +203,10 @@ Releases are built from `main` only, and a release is never published automatica
    needs.
 5. The run's summary shows the bump, the old and new version, the commit and tag, and links the draft.
    Review it, then publish it in GitHub. Downloaded copies see it only once it is published.
-6. Before cutting the first release that contains the release updater, run
-   `npx tauri build --target universal-apple-darwin` once on a Mac: the x86_64 half of `aws-lc-sys` has not
-   been built anywhere else.
-7. Try the first in-app update by hand on a real install (a published release, a copy in `/Applications`
-   installed from the previous .dmg) before telling anyone it works: App Management and Gatekeeper on a real
-   machine are not covered by the tests.
+6. v0.2.1 is the first release that contains the release updater, so an end-to-end in-app update needs a
+   published release newer than the installed one. Try it by hand on a real install (a copy in `/Applications`
+   installed from the v0.2.1 or later .dmg) before telling anyone it works: App Management on `/Applications` and
+   Gatekeeper on a real machine are unverified and not covered by the tests.
 
 To bump by hand instead, `task bump-version -- X.Y.Z` sets every version file and refuses a version that is
 not greater than the current one. It does not commit, and on any failure or Ctrl-C it puts every version
@@ -239,10 +245,69 @@ When the bridge starts on a port other than 47821 or the one `bridge.json` last 
 token, so a token Claude Code already has, and anything now listening on the old port, is useless. `bridge_status`
 reports the port and the move, and `BridgeMovedBanner` in `ConnectClaude.tsx` warns until dismissed. The copied
 Connect Claude command removes any existing `margin` server first, so it can be pasted again.
-Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `margin_focus_file`,
-`margin_list_notes`. `margin_read_file` reads any text file inside the root, `.env` files included, and
-refuses `.git/`. The frontend reports its state with
-`bridge_report_state` and reacts to the `bridge-open` event.
+No tool writes a file. The tool list is pinned by `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks`
+(`PINNED_TOOLS`): a new tool goes there on purpose. A read-only tool's description starts with "Read-only.", a display
+action's with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, never a file.").
+
+| tool | kind | what it does |
+|---|---|---|
+| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left, `truncated`. Selection lines in the note editor refer to the editor's text, which may be unsaved; `margin_read_file` returns the disk text |
+| `margin_read_file` | read | any regular text file inside the root, `.env` included; refuses `.git/`, binary files and anything not a regular file: `open_regular` opens with `O_NONBLOCK \| O_NOFOLLOW` and checks the open handle, so a path swapped for a FIFO, device or symlink after `confine` is refused without blocking. Cuts at 200 KiB (at most 2 MiB) |
+| `margin_list_notes` | read | notes in the root or a subfolder, newest first, up to 200 |
+| `margin_open_file`, `margin_focus_file` | display | opens the file in a tab marked `source: 'claude'` and selects it in the tree |
+| `margin_open_diff` | display | `{path, base?}`: opens the file's tab on its Diff tab. The event carries the repository holding the file (`git_ops::find_repo_root`). Without `base` the tab shows the Changes pane's comparison (`showDiff`); with `base` (letters, digits, `._/@^~-`, at most 200, not starting with `-`) `showAiDiff` in `gitStore.ts` sets `aiDiff`, and that file's Diff tab compares `base` with that repository's working tree. `aiDiff` is in memory only and the owner's saved `selections` never change for it; an unknown base shows git's error on the tab, and a media or PDF file (`hasNoTextDiff` in `fileKind.ts`, through `aiDiffFile`) shows the binary notice. The owner driving the diff view (`openDiff`, `showDiff`, `setViewMode`) drops `aiDiff`, and so does closing or hiding its tab (`dropAiDiffUnlessOpen`, run on every store change by `startBridge`). Refused outside a git repository |
+| `margin_split_file` | display | `{path, direction: right\|below}`: opens a `SplitPane` beside the preview (`openSplitPane` in `dock.ts`); a file already split is shown again; refused at `MAX_SPLIT_PANES` (3, `panes.ts`, sent to the backend as `splitCap`); a restored layout keeps the first 3 (`capSplitPanes`) |
+| `margin_close_my_tab` | display | closes the AI's split panes of the file, always, and its tab (shown or hidden, `closeAiTab` in `store.ts`) unless that is a note with unsaved edits or the note in the editor (`editPath`); never a tab the owner opened or pinned. The path is checked by its text only (`lexical_path`: no `..`, inside the root), so a tab whose file is gone still closes; it must match a reported AI tab or split pane |
+
+Every display action except close checks its path like `margin_read_file` (`confine`: inside the root, symlinks
+resolved, `.git/` refused) plus `checked_file`: at most 4096 bytes, no control characters, a regular file. A binary or
+very large file is shown, not read. An open, focus or diff is refused when the reported tabs are at `tabCap` (20,
+`MAX_TABS` in `tabs.ts`) and none is hidden or the AI's without unsaved edits and not the note in the editor (`tab_room`); `openTab` applies the
+same rule: for `source: 'claude'` it closes only a hidden tab or the oldest Claude tab that is not in front, and
+otherwise refuses with a notice.
+The action then counts against the display rate limit and is emitted as the `bridge-open` event (`Display`, tagged by
+`action`: `open`, `diff`, `split`, `close`, with `path`, `background`, and `repo` and `base` or `direction`);
+`handleDisplay` in `bridge.ts` checks the path is under the root (and a diff's under its `repo`) again and carries it
+out. A refused call never reaches the UI and uses no allowance; read-only tools use none either.
+
+Results are requests. A display action's result is `{"requested": true, "background", "note"}`: the UI checks again and
+may still refuse (the report it was checked against can be up to a second old), so every display description and
+result end with `REQUESTED_NOTE`, telling the AI to read `margin_get_state` for what Margin shows.
+
+Constants, all in `bridge.rs`: `DISPLAY_ACTIONS_PER_MINUTE` (60) over `DISPLAY_WINDOW` (60 s, a sliding window on a
+monotonic clock, `RateLimit`; one more is a tool error naming the wait), `MAX_SELECTION_BYTES` (8 KiB),
+`MAX_PATH_BYTES` (4096), `MAX_REF_CHARS` (200), `MAX_STATE_BYTES` (256 KiB for the whole `margin_get_state` result, both
+copies of the state counted: `fit_state` halves the longest list, keeping focused and visible tabs and panes first,
+until it fits and sets `truncated`), and `MAX_REPORTED_ITEMS` (64 tabs, panes, pins and unsaved notes) with
+`MAX_LABEL_BYTES` (256), which `UiState::bounded` applies to every UI report before it is stored (`report_state`; a
+root, selection or note path over 4096 bytes is dropped). A tool's text content is the compact JSON of its
+`structuredContent`.
+
+Background opens. The frontend reports `editingNote`: the shown file is the note in the editor, saved or not
+(`editingNote` in `store.ts`; autosave saves about a second after typing stops, so unsaved edits are not the test).
+While it is set, a display action carries `background: true` and the result says so; `handleDisplay` applies the same
+rule on its own. In the background a tab is added without becoming active (`openTabInBackground` in `tabs.ts`) and
+without moving the tree or history, a split pane is added `inactive`, and the note keeps the keyboard.
+
+Ownership. A tab is the AI's while it has `source: 'claude'` and the file is not pinned (`isAiTab`). The owner makes
+it theirs by pinning it, by opening the file deliberately (`openFile(path, true)`: a double click in the tree or
+recent list, a search result, a pin; `openTab` clears the mark) or by double-clicking the tab (`claimFileTab`); a plain click that only switches tabs keeps the
+mark.
+
+Selection. `selectionDom.ts` reads the DOM selection inside an element with `data-sel-path` (the preview body, a split
+pane). Lines are 1-based and come from the note editor's textarea or from a code view marked `data-file-lines`, which
+`Code` in `ViewerPane.tsx` sets only when the text shown is the file's own (not for pretty-printed JSON); anywhere else
+a selection has no lines. `readSelection` takes the document as an argument and is tested against a fake DOM.
+`selection.ts` sends at most `SELECTION_SEND_CHARS` (one past 8 KiB) through `bridge_report_selection`
+(`report_selection`), 150 ms after it settles. The backend's `accept_selection` refuses a path outside the open folder
+(the same checks as a display action), cuts the text to `MAX_SELECTION_BYTES` on a character boundary with
+`truncated`, and keeps lines only when `1 <= start <= end`; a refused report clears the stored one, and its error names
+the path, never the text. `margin_get_state` returns it only while its file is under the current root. The selection
+is cleared when its file leaves the screen (another tab, a closed tab or pane). It lives in memory only, on both
+sides: never in localStorage, `bridge.json` or a log.
+
+The frontend reports its state with `bridge_report_state` (`bridgeSnapshot` in `bridge.ts`, pushed on every store
+change and polled every second for the editor and the dock) and reacts to the `bridge-open` event.
 
 AI presence. A call is recorded after auth and after the path and method checks, before the call runs: `handle`
 calls its `seen` callback with the call's name (the tool for `tools/call`, else the JSON-RPC method, else
@@ -293,7 +358,7 @@ other states. Sample data is fictional by design; never put real paths or file n
 - The watcher ignores `node_modules`, `target` and `.git` internals, except `.git/HEAD`, `.git/refs/`,
   `.git/packed-refs`, `.git/FETCH_HEAD` and `.git/config`, so branch moves, fetches and remote changes refresh the git panes.
 - Tree shortcuts work only while the tree has focus and no text field does: Cmd-A, F2 or Enter (rename), Delete or
-  Cmd-Backspace (Trash), Esc; Cmd-X/C/V arrive as DOM `cut`/`copy`/`paste` events (the tree also accepts `beforecopy` and friends so
+  Cmd-Backspace (Trash), Esc; Cmd-Up goes up a level with focus on the tree, the `..` row or the breadcrumb row's buttons (not in a text field or the breadcrumb's `…` menu), never to home, a folder above it, `/` or `/Volumes` (`canClimbTo` in `lib/crumbs.ts`); Cmd-X/C/V arrive as DOM `cut`/`copy`/`paste` events (the tree also accepts `beforecopy` and friends so
   WebKit enables the Edit menu items). Cmd-Z and Cmd-Shift-Z undo file operations anywhere outside a text field. The Edit menu's
   Undo, Redo and Select All are swapped at launch (with Close Tab, in `closeTab.ts`) for items that send a focused text field
   `execCommand` and everything else to the tree; a key press that reaches both handlers runs once.
@@ -309,3 +374,5 @@ other states. Sample data is fictional by design; never put real paths or file n
   and floating groups stay under toolbar popups, the tree's context menu (portalled to `body`), the toast, the conflict and
   sign-in dialogs, and Quick Look. Give anything new a `--z-*` value, not a raw number.
 - Claude cannot capture the screen, but it can look at the UI: run a `SCENE=...` screenshot and read the PNG.
+- Tabs are keyed by the path they were opened with. The bridge sends canonical paths and the tree sends the path it
+  lists, so a file the tree reaches through a symlinked folder inside the root can have two tabs, one per path.
