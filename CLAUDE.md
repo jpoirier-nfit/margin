@@ -244,18 +244,36 @@ Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `
 refuses `.git/`. The frontend reports its state with
 `bridge_report_state` and reacts to the `bridge-open` event.
 
-Read speed. An AI calls `margin_get_state` constantly, and walking a large root takes seconds, so neither
-`margin_get_state` nor `margin_list_notes` walks on the request path. `recent_cache.rs` keeps, per folder and
-hide rules, the newest 10 files and newest 200 notes of one walk (`fs_ops::walk_files`, the walk `recent_files`
-uses, so a fresh answer is the same list). The limits are `recent_cache::LIMITS`: a listing under 5 s old (`ttl`)
-is fresh; an older one is returned at once with `stale: true` while one background walk replaces it, and
-concurrent requests never start a second; a folder with no listing waits up to 1 s (`cold_wait`), then gets the
-running walk's partial result, stale. A walk stops at 2,000,000 files or 30 s and marks its result truncated. At most
-8 folders are kept, with no walk running between requests and no file watcher. New hide rules drop a folder's
-listing; another root is another key. The git branch is cached the same way. `margin_get_state` adds
-`recent_stale`, `recent_truncated` and `recent_age_ms`, and its optional `recent: false` leaves out
-`recent_changed`. `margin_list_notes` adds `stale` and `age_ms`; its `truncated` covers more than 200
-notes or a stopped walk. A file Margin itself writes appears after the TTL like any other change. Time the calls on
+Read speed. An AI calls `margin_get_state` constantly, and walking a large root takes seconds (about 2.6 s on the
+owner's `~/dev`, as the owner measured; the tests time a synthetic 29,220-file tree), so neither tool walks on the
+request thread. `recent_cache.rs` keeps, per folder and hide rules, the newest 10 files and newest 200 notes of one
+walk (`fs_ops::walk_files`, the walk `recent_files` uses, so a fresh answer is the same list). Every limit is a field
+of `recent_cache::LIMITS`:
+
+- A listing is fresh while its walk started under 5 s ago (`ttl`); `age` counts from the walk's start, on the larger
+  of the monotonic and the wall clock, so a listing from before the Mac slept is stale after it wakes.
+- An older listing is returned at once with `stale: true` while one background walk replaces it. A folder with no
+  listing waits up to 1 s (`cold_wait`), then gets the running walk's partial result, stale and truncated.
+- A walk counts every entry it meets (files, folders, hidden and unreadable entries) and stops at 2,000,000 entries
+  (`max_entries`), at 30 s (`max_walk`) or when cancelled, and then marks its result truncated. A walk still running
+  10 s past `max_walk` (`watchdog_slack`) is abandoned by the next request: its result is never stored and another
+  walk may start. A walk that panics or whose thread cannot start leaves no walk recorded.
+- At most 2 walks run at once (`max_walks`) and 8 folders are kept (`max_folders`). Past 8, a folder with no walk
+  running is dropped, other folders before the open root, oldest walk first; when every kept folder has a walk
+  running, the request is answered empty, stale and truncated, and its folder is not kept. Worst case this holds
+  8 x 2 x 210 stored entries plus two walks' buffers of 528, each entry at most two 1,024-byte paths: under 10 MB.
+- Walks start only for a request (no periodic walk, no file watcher); one may finish after the request that started
+  it returned. New hide rules (a new `Arc` from `hidden::set_current`) drop a folder's listing and cancel its walk;
+  another root is another key.
+- The git branch: the first ask for a repository runs git and waits up to 10 s (`git_timeout`), answering no
+  branch when git does not finish; later asks get the last answer at once, flagged `stale` in `git` once it is 5 s
+  old, while one background check replaces it. A check past `git_timeout` no longer blocks a new one. Past 8
+  repositories the one answered longest ago is dropped.
+
+`margin_get_state` adds `recent_stale`, `recent_truncated` and `recent_age_ms`, and `git.stale`; its optional
+`recent: false` leaves out `recent_changed`. `margin_list_notes` adds `stale` and `age_ms`; its `truncated` covers
+more than 200 notes or a stopped walk. A file Margin itself writes appears after the TTL like any other change. Time
+the calls on
 a running app with (reads `bridge.json`, never prints the token):
 
 ```sh
