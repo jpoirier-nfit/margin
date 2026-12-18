@@ -78,7 +78,7 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
       {notice && (
         <div className="web-notice" role="status">
           <span>
-            Blocked a page in a web pane from going to <code>{notice}</code>. Web panes show only http and https on 127.0.0.1, localhost and [::1].
+            Blocked a page in a web pane from going to <code>{notice}</code>. Web panes show only http and https on 127.0.0.1 and localhost.
           </span>
           <button className="toast-x" title="Dismiss" onClick={onDismissNotice}>x</button>
         </div>

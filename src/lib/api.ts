@@ -113,7 +113,12 @@ export const api = {
   searchContents: (
     root: string, query: string, regex: boolean, caseSensitive: boolean, limit: number, respectIgnore: boolean,
   ) => invoke<ContentHit[]>('search_contents', { root, query, regex, caseSensitive, limit, respectIgnore }),
+  /** The asset protocol serves only files passed to `allowMedia` first (see `preview.rs`). */
   assetUrl: (path: string) => convertFileSrc(path),
+  allowMedia: (path: string) => invoke<void>('allow_media', { path }),
+  /** The preview's PDF frame address (`margin-pdf:`); it answers only files passed to `allowPdf` first. */
+  pdfUrl: (path: string) => convertFileSrc(path, 'margin-pdf'),
+  allowPdf: (path: string) => invoke<void>('allow_pdf', { path }),
   fileMove: (root: string, sources: string[], destDir: string, conflict: Conflict, flags: FileOpsSettings) =>
     invoke<OpRecord>('file_ops_move', { root, sources, destDir, conflict, flags }),
   fileCopy: (root: string, sources: string[], destDir: string, conflict: Conflict, flags: FileOpsSettings) =>

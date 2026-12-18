@@ -8,6 +8,7 @@ import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
+import { useMediaAllowed } from '../lib/previewAccess'
 import { GitTabs, useDiffShown } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
@@ -156,15 +157,21 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   )
 }
 
-/** Frames the file only once its first bytes say it is a PDF; anything else shows as text. */
-function PdfBody({ path, src, rev, zoom }: { path: string; src: string; rev: number; zoom: boolean }) {
+/** Frames the file only once its first bytes say it is a PDF; anything else shows as text. The frame's scheme checks
+ *  the bytes again as it serves them. */
+function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean }) {
   const [real, setReal] = useState<boolean | null>(null)
+  const src = `${api.pdfUrl(path)}?v=${rev}`
   useEffect(() => {
     let live = true
     setReal(null)
     api
       .readHex(path, 5)
-      .then((dump) => live && setReal(isPdfDump(dump)))
+      .then(async (dump) => {
+        const pdf = isPdfDump(dump)
+        if (pdf) await api.allowPdf(path)
+        if (live) setReal(pdf)
+      })
       .catch(() => live && setReal(false))
     return () => {
       live = false
@@ -189,7 +196,10 @@ function PdfBody({ path, src, rev, zoom }: { path: string; src: string; rev: num
 /** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. */
 export function Body({ path, rev, zoom = false }: { path: string; rev: number; zoom?: boolean }) {
   const kind = kindOf(path)
+  const allowed = useMediaAllowed(path, kind === 'image' || kind === 'video' || kind === 'audio')
   const src = `${api.assetUrl(path)}?v=${rev}`
+  if (allowed === null) return <div className="empty">Loading…</div>
+  if (!allowed) return <div className="empty">This file cannot be shown.</div>
   if (zoom && (kind === 'image' || kind === 'video')) return <ZoomMedia path={path} src={src} type={kind} />
   switch (kind) {
     case 'image':
@@ -211,7 +221,7 @@ export function Body({ path, rev, zoom = false }: { path: string; rev: number; z
         </div>
       )
     case 'pdf':
-      return <PdfBody path={path} src={src} rev={rev} zoom={zoom} />
+      return <PdfBody path={path} rev={rev} zoom={zoom} />
     default:
       return zoom ? (
         <TextZoom>

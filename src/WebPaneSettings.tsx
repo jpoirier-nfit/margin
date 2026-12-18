@@ -86,7 +86,7 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
   return (
     <section>
       <div className="settings-title">Web panes</div>
-      <div className="dim settings-help">Local web pages (http or https on 127.0.0.1, localhost or [::1]) shown in a pane. A page there gets no access to Margin, your files or the Claude bridge.</div>
+      <div className="dim settings-help">Local web pages (http or https on 127.0.0.1 or localhost) shown in a pane, for servers you run and trust. A page there cannot call Margin or reach the Claude bridge; see the web panes guide for what it can still learn about your files.</div>
       <ul className="bookmarks">
         {webBookmarks.map((b) => (
           <li key={b.id} className={editing === b.id ? 'on' : ''}>

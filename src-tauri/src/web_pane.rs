@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 pub const MAX_URL_CHARS: usize = 2048;
-const HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+const HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 /// The most probes that run at once; one more is refused, and the pane offers Retry.
 pub const MAX_PROBES: usize = 4;
@@ -31,7 +31,7 @@ impl Drop for Slot<'_> {
     }
 }
 
-const HOST_RULE: &str = "Only 127.0.0.1, localhost and [::1] are allowed.";
+const HOST_RULE: &str = "Only 127.0.0.1 and localhost are allowed.";
 
 /// The address, normalized, when a web pane may show it; otherwise why not.
 pub fn check_url(raw: &str) -> Result<url::Url, String> {
@@ -48,11 +48,7 @@ pub fn check_url(raw: &str) -> Result<url::Url, String> {
         return Err("Only http:// and https:// addresses are allowed, written in lowercase.".into());
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let colon = if authority.starts_with('[') {
-        authority.find(']').and_then(|close| authority[close..].find(':').map(|i| close + i))
-    } else {
-        authority.find(':')
-    };
+    let colon = authority.find(':');
     let host = colon.map_or(authority, |i| &authority[..i]);
     if !HOSTS.contains(&host) {
         return Err(HOST_RULE.into());
@@ -68,8 +64,7 @@ pub fn check_url(raw: &str) -> Result<url::Url, String> {
     let host_ok = match url.host() {
         Some(url::Host::Domain(d)) => d == "localhost",
         Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
-        Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
-        None => false,
+        Some(url::Host::Ipv6(_)) | None => false,
     };
     if !url.username().is_empty() || url.password().is_some() || !host_ok {
         return Err(HOST_RULE.into());
@@ -84,7 +79,6 @@ fn probe_addrs(url: &url::Url) -> Vec<SocketAddr> {
     let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
     match url.host() {
         Some(url::Host::Ipv4(_)) => vec![v4],
-        Some(url::Host::Ipv6(_)) => vec![v6],
         _ => vec![v4, v6],
     }
 }
@@ -147,7 +141,7 @@ mod tests {
 
     #[test]
     fn a_normalized_url_passes_again_so_the_guard_accepts_what_webkit_sends() {
-        for u in ["http://localhost:8080/a%20b?x=1#y", "https://127.0.0.1/", "http://[::1]:9000/p"] {
+        for u in ["http://localhost:8080/a%20b?x=1#y", "https://127.0.0.1/", "http://localhost:9000/p"] {
             let once = check_url(u).unwrap();
             assert_eq!(check_url(once.as_str()).unwrap(), once);
         }
@@ -157,7 +151,6 @@ mod tests {
     fn localhost_is_probed_on_both_loopback_addresses_and_literals_on_their_own() {
         let addrs = |u: &str| probe_addrs(&check_url(u).unwrap());
         assert_eq!(addrs("http://127.0.0.1:8080/"), vec!["127.0.0.1:8080".parse::<SocketAddr>().unwrap()]);
-        assert_eq!(addrs("http://[::1]:8080/"), vec!["[::1]:8080".parse::<SocketAddr>().unwrap()]);
         assert_eq!(addrs("http://localhost/").len(), 2);
         assert_eq!(addrs("https://localhost/")[0].port(), 443);
     }
@@ -189,12 +182,12 @@ mod tests {
     }
 
     #[test]
-    fn the_app_frames_only_pdfs_and_the_three_loopback_hosts_and_no_page_frames_the_app() {
+    fn the_app_frames_only_its_pdf_scheme_and_the_two_loopback_hosts_and_no_page_frames_the_app() {
         let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let csp = conf["app"]["security"]["csp"].as_str().unwrap();
         let frame_src = csp.split(';').map(str::trim).find_map(|d| d.strip_prefix("frame-src ")).unwrap();
         let mut got: Vec<String> = frame_src.split(' ').map(String::from).collect();
-        let mut want = vec!["asset:".to_string()];
+        let mut want = vec!["margin-pdf:".to_string()];
         for scheme in ["http", "https"] {
             want.extend(HOSTS.iter().map(|h| format!("{scheme}://{h}:*")));
         }
@@ -204,6 +197,8 @@ mod tests {
         assert!(csp.contains("connect-src ipc: http://ipc.localhost;"), "a web pane needs no connect-src: {csp}");
         // No page, a web pane's included, can frame the app itself.
         assert!(csp.split(';').map(str::trim).any(|d| d == "frame-ancestors 'none'"), "{csp}");
+        // The asset protocol starts with nothing in scope; the preview adds one file at a time (`preview.rs`).
+        assert_eq!(conf["app"]["security"]["assetProtocol"]["scope"], serde_json::json!([]));
     }
 
     /// A frame gets none of Tauri's scripts (they are injected into the main frame only), so it has no invoke key; and

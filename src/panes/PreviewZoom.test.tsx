@@ -5,6 +5,7 @@ import { FONT_MAX, FONT_MIN, ZOOM_MAX, ZOOM_MIN, type Geom } from '../lib/zoom'
 
 vi.mock('../lib/api', () => ({ api: { assetUrl: (p: string) => `asset://${p}` } }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: () => undefined }))
+vi.mock('../lib/previewAccess', () => ({ useMediaAllowed: () => true }))
 
 let data: Record<string, string>
 vi.stubGlobal('localStorage', {
