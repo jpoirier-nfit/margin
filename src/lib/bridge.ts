@@ -11,6 +11,7 @@ import { isNote, kindOf } from './fileKind'
 import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
 import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
 import { dropSelectionUnlessShown } from './selection'
+import { handlePaneRequest, prunePanes, pushPaneReports, subscribePanes, type PaneRequest } from './paneControlStore'
 import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
 
 const DEBOUNCE_MS = 300
@@ -155,35 +156,56 @@ function shownPaths(app: AppState): Set<string> {
   return shown
 }
 
+/** Whether a `bridge-pane` request may drive `path`: a split pane in the dock (`splits`) under the open folder. */
+export const isAiPaneIn = (root: string | null, splits: ReadonlySet<string | null>) => (path: string) => root !== null && isUnder(root, path) && splits.has(path)
+
 /** Pushes UI state to the backend bridge and handles its open requests. Returns a cleanup. */
 export function startBridge(subscribe: (l: () => void) => () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let last = ''
   const push = () => {
+    pushPaneReports()
     const snap = bridgeSnapshot()
     const json = JSON.stringify(snap)
     if (json === last) return
     last = json
     void invoke('bridge_report_state', { snapshot: snap }).catch(() => {})
   }
+  const splitPaths = () => new Set((getDock()?.panels ?? []).filter((p) => isSplitPane(p.id)).map(splitPath))
   const schedule = () => {
     dropSelectionUnlessShown((p) => shownPaths(getApp()).has(p))
     dropAiDiffUnlessOpen((p) => getApp().tabs.tabs.some((t) => t.path === p && !isHiddenTab(t)))
+    if (getDock()) prunePanes((p) => splitPaths().has(p))
     clearTimeout(timer)
     timer = setTimeout(push, DEBOUNCE_MS)
   }
   const unsubscribe = subscribe(schedule)
+  const unsubscribePanes = subscribePanes(schedule)
   // The note editor keeps its dirty flag in component state, so it is polled rather than subscribed.
   const poll = setInterval(schedule, 1000)
   schedule()
   const off = listen<DisplayRequest>('bridge-open', (e) => handleDisplay(e.payload))
   const offActivity = listen<Activity>('bridge-activity', (e) => noteActivity(e.payload))
+  const offPane = listen<PaneRequest>('bridge-pane', (e) => {
+    const root = getApp().root
+    handlePaneRequest(e.payload, isAiPaneIn(root, splitPaths()))
+  })
+  // The bridge sends pane requests only while this listener is up, so a call made with no window, or while the page
+  // reloads, fails at once instead of waiting and spending pane actions.
+  const panesReady = (ready: boolean) => void invoke('bridge_panes_ready', { ready }).catch(() => {})
+  void offPane.then(() => panesReady(true))
+  const pageGone = () => panesReady(false)
+  globalThis.addEventListener?.('pagehide', pageGone)
   void refreshActivity()
   return () => {
     clearTimeout(timer)
     clearInterval(poll)
     unsubscribe()
+    unsubscribePanes()
     void off.then((f) => f())
+    globalThis.removeEventListener?.('pagehide', pageGone)
+    panesReady(false)
+    void offPane.then((f) => f())
     void offActivity.then((f) => f())
   }
 }

@@ -82,7 +82,10 @@ function Csv({ text, delimiter }: { text: string; delimiter: string }) {
   )
 }
 
-function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof kindOf>; rev: number }) {
+/** Called with the text each time the body loads it; the AI's split pane builds its line model from it. */
+export type OnText = (file: TextFile) => void
+
+function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<typeof kindOf>; rev: number; onText?: OnText }) {
   const [file, setFile] = useState<TextFile | null>(null)
   const [hex, setHex] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -106,6 +109,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
       .then(async (f) => {
         if (!live) return
         setFile(f)
+        onText?.(f)
         if (f.binary) setHex(await api.readHex(path, 64 * 1024))
       })
       .catch((e) => live && setErr(String(e)))
@@ -156,9 +160,12 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   )
 }
 
-/** Frames the file only once its first bytes say it is a PDF; anything else shows as text. */
-function PdfBody({ path, src, rev, zoom }: { path: string; src: string; rev: number; zoom: boolean }) {
+/** Frames the file only once its first bytes say it is a PDF (then `onMedia`); anything else shows as text. */
+function PdfBody({ path, src, rev, zoom, onText, onMedia }: { path: string; src: string; rev: number; zoom: boolean; onText?: OnText; onMedia?: () => void }) {
   const [real, setReal] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (real) onMedia?.()
+  }, [real, onMedia])
   useEffect(() => {
     let live = true
     setReal(null)
@@ -177,17 +184,18 @@ function PdfBody({ path, src, rev, zoom }: { path: string; src: string; rev: num
       <div className="note">This file is named .pdf but is not a PDF, so it is shown as text.</div>
       {zoom ? (
         <TextZoom>
-          <TextBody path={path} kind="text" rev={rev} />
+          <TextBody path={path} kind="text" rev={rev} onText={onText} />
         </TextZoom>
       ) : (
-        <TextBody path={path} kind="text" rev={rev} />
+        <TextBody path={path} kind="text" rev={rev} onText={onText} />
       )}
     </>
   )
 }
 
-/** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. */
-export function Body({ path, rev, zoom = false }: { path: string; rev: number; zoom?: boolean }) {
+/** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. `onText` gets each text
+ *  load and `onMedia` a framed PDF, which loads no text. */
+export function Body({ path, rev, zoom = false, onText, onMedia }: { path: string; rev: number; zoom?: boolean; onText?: OnText; onMedia?: () => void }) {
   const kind = kindOf(path)
   const src = `${api.assetUrl(path)}?v=${rev}`
   if (zoom && (kind === 'image' || kind === 'video')) return <ZoomMedia path={path} src={src} type={kind} />
@@ -211,14 +219,14 @@ export function Body({ path, rev, zoom = false }: { path: string; rev: number; z
         </div>
       )
     case 'pdf':
-      return <PdfBody path={path} src={src} rev={rev} zoom={zoom} />
+      return <PdfBody path={path} src={src} rev={rev} zoom={zoom} onText={onText} onMedia={onMedia} />
     default:
       return zoom ? (
         <TextZoom>
-          <TextBody path={path} kind={kind} rev={rev} />
+          <TextBody path={path} kind={kind} rev={rev} onText={onText} />
         </TextZoom>
       ) : (
-        <TextBody path={path} kind={kind} rev={rev} />
+        <TextBody path={path} kind={kind} rev={rev} onText={onText} />
       )
   }
 }

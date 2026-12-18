@@ -434,3 +434,8 @@ button.primary:hover { filter: brightness(1.08); }
 [data-theme="light"] .toast, [data-theme="light"] .conflict { box-shadow: 0 8px 24px rgba(0,0,0,.18); }
 [data-theme="light"] .modal-backdrop, [data-theme="light"] .modal-center { background: rgba(20,24,32,.25); }
 [data-theme="light"] button.primary { background: var(--accent); color: #fff; }
+.pane-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pane-body { position: relative; }
+.pane-overlay { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.pane-overlay-pane { width: 100%; height: 100%; overflow: hidden; }
+.pane-overlay-text { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-weight: 600; }

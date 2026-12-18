@@ -18,6 +18,31 @@ interface FakeFile {
   text?: string
 }
 
+/** The file the AI annotates in the panectl scene. */
+const API_TS = `import { cached } from './cache'
+
+const BASE_URL = 'https://api.example.com/v1'
+
+export interface Plan {
+  id: string
+  name: string
+  priceCents: number
+}
+
+export async function fetchPlans(): Promise<Plan[]> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(\`\${BASE_URL}/plans\`)
+    if (res.ok) return cached('plans', await res.json())
+    if (res.status < 500) break
+  }
+  throw new Error('Could not load plans')
+}
+
+export function formatPrice(cents: number): string {
+  return \`$\${(cents / 100).toFixed(2)}\`
+}
+`
+
 const LAUNCH_PLAN = `# Launch plan
 
 The pricing page and the new header ship together on **Thursday**. Everything below was updated by the assistant this morning.
@@ -77,7 +102,7 @@ const FILES: Record<string, FakeFile> = {
     text: '# Monday sync\n\n- Pricing page copy needs a second pass\n- Priya owns the staging review\n- **Decision:** ship the header first, pricing second\n\n## To ask\n\n1. Do we need a dark theme on launch day?\n2. Who signs off on the analytics events?\n',
   },
   'data/signups.csv': { size: 48_200, ageMin: 62 },
-  'src/lib/api.ts': { size: 2_640, ageMin: 95 },
+  'src/lib/api.ts': { size: 2_640, ageMin: 95, text: API_TS },
   'assets/hero.png': { size: 412_000, ageMin: 130 },
   'src/components/Sidebar.tsx': { size: 1_930, ageMin: 190 },
   'assets/product-demo.mp4': { size: 8_400_000, ageMin: 240 },
@@ -275,7 +300,7 @@ export function handler(cmd: string, payload?: unknown): unknown {
     case 'read_text': {
       const rel = String(args.path).slice(ROOT.length + 1)
       const text = FILES[rel]?.text ?? ''
-      return { content: text, truncated: false, size: text.length, binary: false, lossy: false }
+      return { content: text, truncated: false, size: text.length, binary: false, lossy: false, mtime_ms: 0 }
     }
     case 'search_names':
       return searchNames(String(args.query))
