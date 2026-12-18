@@ -38,17 +38,21 @@ export interface FileOpsState {
   selections: Record<string, TreeSelection>
   /** The row being renamed inline. */
   renaming: { pane: string; path: string } | null
+  /** What the owner's operations made this session (created, pasted, moved, renamed, duplicated), newest last,
+   *  at most `MAX_MADE`. The tree keeps these on screen when they match a hidden pattern. In memory only. */
+  made: string[]
   undoLabel: string | null
   redoLabel: string | null
   busy: boolean
 }
 
 export const TOAST_MS = 8000
+export const MAX_MADE = 200
 const ERROR_TOAST_MS = 14000
 
 const stack = new UndoStack()
 let state: FileOpsState = {
-  clipboard: null, toast: null, conflict: null, selections: {}, renaming: null, undoLabel: null, redoLabel: null, busy: false,
+  clipboard: null, toast: null, conflict: null, selections: {}, renaming: null, made: [], undoLabel: null, redoLabel: null, busy: false,
 }
 const listeners = new Set<() => void>()
 let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -126,6 +130,13 @@ export const setSelection = (pane: string, sel: TreeSelection) => set({ selectio
 export const startRename = (pane: string, path: string) => set({ renaming: { pane, path } })
 export const stopRename = () => set({ renaming: null })
 
+/** Records paths the owner just made, so the tree shows them even when they match a hidden pattern. */
+export function noteMade(paths: string[]) {
+  if (!paths.length) return
+  const made = [...state.made.filter((p) => !paths.includes(p)), ...paths]
+  set({ made: made.slice(-MAX_MADE) })
+}
+
 /** Every path an operation touched, for the tree refresh. */
 function touched(record: OpRecord): string[] {
   return record.items.flatMap((i) => [i.from, i.to, i.replaced?.original]).filter((p): p is string => !!p)
@@ -140,6 +151,7 @@ function settle(record: OpRecord, pane: string | null) {
   onFsChanged(touched(record))
   if (record.kind === 'trash' || record.kind === 'move' || record.kind === 'rename') void pruneMissingTabs()
   const results = record.items.map((i) => i.to).filter((p): p is string => !!p)
+  if (record.kind !== 'trash') noteMade(results)
   if (pane && record.kind !== 'trash' && results.length) {
     results.forEach((p) => expand(parentOf(p)))
     setSelection(pane, { paths: results, anchor: results[0] })

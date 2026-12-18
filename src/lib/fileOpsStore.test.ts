@@ -328,3 +328,37 @@ describe('conflicts and paste', () => {
     expect(ops.getFileOps().clipboard).toEqual({ mode: 'copy', paths: ['/r/b.md'] })
   })
 })
+
+describe('what the owner made this session, which the tree keeps on screen', () => {
+  it('records created, pasted and moved results, newest last, and not what went to the Trash', async () => {
+    expect(ops.getFileOps().made).toEqual([])
+    await ops.perform('/r', { op: 'createFile', parent: '/r', name: '.DS_Store', anyType: true })
+    ops.setClipboard('copy', ['/r/b.md'])
+    await ops.pasteInto('/r', '/r/docs', 'tree')
+    await ops.perform('/r', { op: 'move', sources: ['/r/a.md'], destDir: '/r/docs', conflict: 'keep_both' })
+    expect(ops.getFileOps().made).toEqual(['/r/.DS_Store', '/r/docs/b.md', '/r/docs/a.md'])
+    await ops.perform('/r', { op: 'trash', paths: ['/r/docs/old.md'] })
+    expect(ops.getFileOps().made).toEqual(['/r/.DS_Store', '/r/docs/b.md', '/r/docs/a.md'])
+  })
+
+  it('keeps one copy of a path, moved to the end, and only the newest MAX_MADE', () => {
+    ops.noteMade(['/r/x', '/r/y'])
+    ops.noteMade(['/r/x'])
+    expect(ops.getFileOps().made).toEqual(['/r/y', '/r/x'])
+    ops.noteMade(Array.from({ length: ops.MAX_MADE + 5 }, (_, i) => `/r/n${i}`))
+    const made = ops.getFileOps().made
+    expect(made).toHaveLength(ops.MAX_MADE)
+    expect(made[0]).toBe('/r/n5')
+    expect(made[made.length - 1]).toBe(`/r/n${ops.MAX_MADE + 4}`)
+  })
+
+  it('Trash after Cmd-A over the drawn rows leaves a hidden file alone', async () => {
+    fs.reset({ '/r/.DS_Store': 'file', '/r/a.md': 'file' })
+    const { treeRows } = await import('./treeFilter')
+    const { selectAll } = await import('./treeSelection')
+    const listing = [{ path: '/r/.DS_Store', hidden: true }, { path: '/r/a.md', hidden: false }]
+    const sel = selectAll(treeRows(listing, { showHidden: false, keep: [] }).map((x) => x.path))
+    await ops.perform('/r', { op: 'trash', paths: sel.paths })
+    expect(fs.list()).toEqual(['/T/1-a.md', '/r/.DS_Store'])
+  })
+})
