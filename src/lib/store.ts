@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { BATCH_CAP, repoCache } from './gitCache'
+import { parentDir } from './crumbs'
 import { current, emptyHistory, step, visitPlace, type History, type Place } from './history'
 import { loadApp, readJson } from './persisted'
 import { pinsFor, withPin, withoutPin, type PinsByRoot } from './pins'
@@ -459,6 +460,19 @@ export function activatePane(id: string) {
   const { panes, view } = switchPane(liveView(), state.activePane, state.panes, id, blankView(state.recents, state.root))
   set({ panes, activePane: id, ...view, ...(view.root !== before && noRepo()) })
   if (state.root !== before) void followRoot()
+}
+
+/** Roots files pane `id` at `path` (a breadcrumb folder): makes the pane active, then sets its root as Set as root does. */
+export async function setPaneRoot(id: string, path: string) {
+  activatePane(id)
+  await setRoot(path)
+}
+
+/** Roots files pane `id` at the folder above its root; does nothing at `/`. */
+export async function goUp(id: string) {
+  activatePane(id)
+  const up = state.root ? parentDir(state.root) : null
+  if (up) await setRoot(up)
 }
 
 /** Creates a files pane showing `root` (default: the active pane's root), makes it active and returns its id. */
