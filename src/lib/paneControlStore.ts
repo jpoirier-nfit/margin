@@ -87,12 +87,21 @@ export const paneReports = (): PaneReport[] =>
 /**
  * Carries out a `bridge-pane` request: checks again that `path` is a split pane the AI opened (`isAiPane`), applies the
  * operations to its model in one change (one render), scrolls the pane, and answers the bridge with the model after it
- * all, notices and the owner-scroll flag included, which then start over.
+ * all, notices and the owner-scroll flag included. Those start over only once the bridge says it took the answer, so
+ * when the call already gave up waiting the AI still learns of them on its next call.
  */
 export function handlePaneRequest(req: PaneRequest, isAiPane: (path: string) => boolean): PaneReply {
   const ok = req && typeof req.id === 'number' && typeof req.path === 'string' && Array.isArray(req.ops) && isAiPane(req.path)
   const reply: PaneReply = ok ? run(req) : { error: 'the pane is closed' }
-  if (req && typeof req.id === 'number') void invoke('bridge_pane_reply', { id: req.id, reply }).catch(() => {})
+  if (req && typeof req.id === 'number')
+    void invoke<boolean>('bridge_pane_reply', { id: req.id, reply })
+      .then((taken) => {
+        const m = models.get(req.path)
+        if (taken !== true || !reply.model || !m) return
+        const after = told(m, reply.model)
+        if (after !== m) set(req.path, after)
+      })
+      .catch(() => {})
   return reply
 }
 
@@ -102,10 +111,7 @@ function run(req: PaneRequest): PaneReply {
   const { model, results, scroll } = applyOps(models.get(req.path) ?? emptyPane(), req.ops, geo, req.stopOnError !== false)
   if (scroll && handle) handle.scrollTo(scroll.top, scroll.smooth)
   set(req.path, model)
-  const report = paneReport(req.path, model, geo, seqs.get(req.path) ?? 0, scroll?.top)
-  const after = told(model)
-  if (after !== model) set(req.path, after)
-  return { model: report, results }
+  return { model: paneReport(req.path, model, geo, seqs.get(req.path) ?? 0, scroll?.top), results }
 }
 
 let lastReport = ''

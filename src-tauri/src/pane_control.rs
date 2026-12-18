@@ -1050,10 +1050,10 @@ pub fn tool_definitions() -> Vec<Value> {
 
 // --- Tauri wiring ---------------------------------------------------------------------------------
 
-/// The UI's answer to a `bridge-pane` request.
+/// The UI's answer to a `bridge-pane` request; false when no call waits for it any more, so the UI keeps its notices.
 #[tauri::command]
-pub fn bridge_pane_reply(state: State<BridgeState>, id: u64, reply: PaneReply) {
-    state.shared.panes.deliver(id, reply);
+pub fn bridge_pane_reply(state: State<BridgeState>, id: u64, reply: PaneReply) -> bool {
+    state.shared.panes.deliver(id, reply)
 }
 
 /// The UI's models of its AI panes, pushed whenever one changes.

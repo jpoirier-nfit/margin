@@ -286,16 +286,28 @@ export function applyOps(m: PaneModel, ops: readonly PaneOp[], g: Geometry | nul
 const pushNotices = (notices: readonly string[], more: readonly string[]) => [...notices, ...more].slice(-MAX_NOTICES)
 
 /** The pane loaded its file (again). When the text changed, highlights and line-anchored drawings whose lines no
- *  longer exist are dropped, each with a notice; the others keep their line numbers. */
+ *  longer exist are dropped, each with a notice; the others keep their line numbers. A span highlight whose line got
+ *  shorter than its start is dropped, and one whose end is past the line is cut to it, each with a notice. */
 export function reload(m: PaneModel, loaded: Loaded): PaneModel {
   if (m.loaded && m.loaded.hash === loaded.hash && m.loaded.size === loaded.size) return { ...m, loaded }
   const total = loaded.lengths.length
   const notices: string[] = []
-  const highlights = m.highlights.filter((h) => {
-    if (h.toLine <= total) return true
-    notices.push(`highlight "${h.id}" dropped: line ${h.toLine} is gone after the file reloaded (${total} lines)`)
-    return false
-  })
+  const highlights: Highlight[] = []
+  for (const h of m.highlights) {
+    if (h.toLine > total) {
+      notices.push(`highlight "${h.id}" dropped: line ${h.toLine} is gone after the file reloaded (${total} lines)`)
+      continue
+    }
+    const len = loaded.lengths[h.line - 1]
+    if (h.startCol !== null && h.endCol !== null && h.endCol > len) {
+      if (h.startCol > len) {
+        notices.push(`highlight "${h.id}" dropped: line ${h.line} has ${len} characters after the file reloaded, fewer than start_col ${h.startCol}`)
+        continue
+      }
+      notices.push(`highlight "${h.id}" cut to end_col ${len}: line ${h.line} is shorter after the file reloaded`)
+      highlights.push({ ...h, endCol: len })
+    } else highlights.push(h)
+  }
   const drawings = m.drawings.filter((d) => {
     const last = d.anchor === 'lines' ? Math.max(...d.points.filter(isLinePoint).map((p) => p.line)) : 0
     if (last <= total) return true
@@ -346,8 +358,17 @@ export function ownerScrolledBy(w: ScrollWatch, seen: ScrollSeen): { owner: bool
   return { owner: true, next: { ...size, ai: null } }
 }
 
-/** After a drive result told the AI, the notices and the owner-scroll flag start over. */
-export const told = (m: PaneModel): PaneModel => (m.notices.length || m.ownerScrolled ? { ...m, notices: [], ownerScrolled: false } : m)
+/** Once the bridge took a drive result (`said`), the notices it carried and its owner-scroll flag start over; a notice
+ *  that came after it stays for the next call. */
+export function told(m: PaneModel, said: { notices: readonly string[]; ownerScrolled: boolean }): PaneModel {
+  const notices = [...m.notices]
+  for (const n of said.notices) {
+    const at = notices.indexOf(n)
+    if (at >= 0) notices.splice(at, 1)
+  }
+  const ownerScrolled = m.ownerScrolled && !said.ownerScrolled
+  return notices.length === m.notices.length && ownerScrolled === m.ownerScrolled ? m : { ...m, notices, ownerScrolled }
+}
 
 const lineSpan = (d: Drawing): { line: number | null; toLine: number | null } => {
   const lines = d.points.filter(isLinePoint).map((p) => p.line)

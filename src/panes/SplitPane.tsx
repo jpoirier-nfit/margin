@@ -26,6 +26,9 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
   const { model, measured } = usePaneControl(path, body)
   const items = usePaneLayout(model, measured)
   const onText = useCallback((f: TextFile) => path && paneLoaded(path, f.content, f.size, f.truncated, f.binary), [path])
+  const onMedia = useCallback(() => {
+    if (path) api.stat(path).then((e) => paneMedia(path, e.size)).catch(() => {})
+  }, [path])
 
   useEffect(() => {
     if (path && app.changed.includes(path)) setRev((r) => r + 1)
@@ -62,10 +65,10 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
         <div className="viewer-body pane-body" ref={body} data-sel-path={path}>
           {zoomTargetOf(kindOf(path)) === 'text' ? (
             <TextZoom>
-              <Body key={path} path={path} rev={rev} onText={onText} />
+              <Body key={path} path={path} rev={rev} onText={onText} onMedia={onMedia} />
             </TextZoom>
           ) : (
-            <Body key={path} path={path} rev={rev} onText={onText} />
+            <Body key={path} path={path} rev={rev} onText={onText} onMedia={onMedia} />
           )}
           <OverlaySvg items={items.lines} layer="lines" />
         </div>

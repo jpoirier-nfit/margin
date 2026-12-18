@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const tauri = vi.hoisted(() => ({ invoked: [] as { cmd: string; args: unknown }[] }))
+const tauri = vi.hoisted(() => ({ invoked: [] as { cmd: string; args: unknown }[], taken: true }))
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: async (cmd: string, args: unknown) => {
     tauri.invoked.push({ cmd, args })
-    return null
+    return cmd === 'bridge_pane_reply' ? tauri.taken : null
   },
 }))
 
@@ -19,6 +19,7 @@ const geo: Geometry = { view: 'source', lineTop: 8, lineHeight: 18, clientHeight
 beforeEach(async () => {
   vi.resetModules()
   tauri.invoked = []
+  tauri.taken = true
   store = await import('./paneControlStore')
 })
 
@@ -55,12 +56,13 @@ describe('a bridge-pane request', () => {
     expect(store.handlePaneRequest({ id: 8, path: 42 as never, ops: [], stopOnError: true }, () => true)).toEqual({ error: 'the pane is closed' })
   })
 
-  it('tells the AI once about lines dropped on reload and about the owner scrolling, then starts over', () => {
+  it('tells the AI once about lines dropped on reload and about the owner scrolling, then starts over', async () => {
     mount()
     ask([hl('keep', 2), hl('gone', 15)])
     store.paneLoaded(PATH, 'a\nb\nc', 5, false, false)
     store.paneOwnerScrolled(PATH)
     const first = ask([hl('more', 1)])
+    await vi.waitFor(() => expect(store.getPane(PATH)?.notices).toEqual([]))
     expect(first.model?.ownerScrolled).toBe(true)
     expect(first.model?.notices).toEqual([
       'highlight "gone" dropped: line 15 is gone after the file reloaded (3 lines)',
@@ -69,6 +71,21 @@ describe('a bridge-pane request', () => {
     expect(first.model?.highlights.map((h) => h.id)).toEqual(['keep', 'more'])
     const second = ask([hl('again', 1)])
     expect([second.model?.ownerScrolled, second.model?.notices]).toEqual([false, []])
+  })
+
+  it('keeps the notices and the owner-scroll flag when the bridge no longer waits for the answer', async () => {
+    mount()
+    store.paneOwnerScrolled(PATH)
+    tauri.taken = false
+    const late = ask([hl('a', 1)], true, 5)
+    expect(late.model?.ownerScrolled).toBe(true)
+    await vi.waitFor(() => expect(replies()).toHaveLength(1))
+    await Promise.resolve()
+    expect(store.getPane(PATH)?.ownerScrolled).toBe(true)
+    tauri.taken = true
+    const next = ask([hl('b', 1)], true, 6)
+    expect(next.model?.notices).toEqual(['the owner scrolled the pane; visible says where it is now'])
+    await vi.waitFor(() => expect(store.getPane(PATH)?.ownerScrolled).toBe(false))
   })
 
   it('refuses a scroll when the pane is not mounted, but still applies the rest without stop-on-error', () => {

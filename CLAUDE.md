@@ -346,17 +346,19 @@ reason); the tool result says `unknown` for an operation the UI did not report.
 The pane model is Margin's own model, never pixels: `view` (`source`, `rendered` Markdown, `other` or `loading`),
 `total_lines`, `visible` lines (`approximate` outside the source view), `scroll_fraction`, the highlights and drawings
 by id (no note text or coordinates), counts and caps (100 highlights, 200 drawings, 2,000 points in all, `PANE_CAPS`
-in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carries once and then clears. The backend
+in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carries once: they clear when `bridge_pane_reply` says a call
+took the answer, and stay for the next call when it had stopped waiting. The backend
 adds `fingerprint` (size, mtime, FNV-1a hash of the first 2 MiB of text, the same `fnv1a32` on both sides; read again
 only when the file's size or modification time changed, `PaneState::fingerprint`) and
-`stale`: the file on disk is not what the pane loaded and the pane has not reloaded yet (an image, video or audio pane
-reports no hash and compares size only). A model is cut to `MAX_MODEL_BYTES` (16 KiB) by halving its lists, with
+`stale`: the file on disk is not what the pane loaded and the pane has not reloaded yet (an image, video, audio or PDF pane
+reports no hash and compares size only; a framed PDF reports itself through `Body`'s `onMedia`). A model is cut to `MAX_MODEL_BYTES` (16 KiB) by halving its lists, with
 exact counts and `overlay_truncated`. The UI pushes its models with `bridge_report_panes` (with a growing `seq`, so an
 older report never replaces a newer answer); a pane missing from a report is gone.
 
 Overlays live in memory only, never in localStorage, the layout or `bridge.json`, and go when the pane leaves the
 dock (`prunePanes`). The file watcher reloads the pane; `reload` keeps every overlay by its line numbers and drops,
-with a notice, a highlight or line-anchored drawing whose lines are gone. The owner can scroll the pane: a scroll
+with a notice, a highlight or line-anchored drawing whose lines are gone, and a span highlight whose line got shorter
+than its start; a span whose end is past its shorter line is cut to it, with a notice. The owner can scroll the pane: a scroll
 that is neither the AI's nor the layout's sets `owner_scrolled` and a notice, and `visible` follows it.
 `ownerScrolledBy` (`paneControl.ts`) decides: a scroll event that comes with a change of content height or text size
 is the layout's (a reload that shortened the file, the kept reading position after a font size change), and one

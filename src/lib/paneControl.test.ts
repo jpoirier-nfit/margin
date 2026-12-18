@@ -221,6 +221,23 @@ describe('reload', () => {
     expect(r.loaded?.hash).toBe(fnv1a32(shorter))
   })
 
+  it('cuts a span highlight to a shorter line, and drops one whose line got shorter than its start', () => {
+    let m = loadedPane()
+    // Line 2 is "line 2" (6 characters).
+    for (const op of [hl('fits', 2, { startCol: 1, endCol: 3 }), hl('cut', 2, { startCol: 2, endCol: 6 }), hl('gone', 2, { startCol: 5, endCol: 6 }), hl('edge', 2, { startCol: 4, endCol: 6 })])
+      m = applyOp(m, op, null).model
+    const text = 'line 1\nlin\nx'
+    const r = reload(m, loadedOf(text, text.length, false, false))
+    expect(r.highlights.map((h) => [h.id, h.startCol, h.endCol])).toEqual([['fits', 1, 3], ['cut', 2, 3]])
+    expect(r.notices).toEqual([
+      'highlight "cut" cut to end_col 3: line 2 is shorter after the file reloaded',
+      'highlight "gone" dropped: line 2 has 3 characters after the file reloaded, fewer than start_col 5',
+      'highlight "edge" dropped: line 2 has 3 characters after the file reloaded, fewer than start_col 4',
+    ])
+    const exact = 'line 1\nline\nx'
+    expect(reload(m, loadedOf(exact, exact.length, false, false)).highlights.find((h) => h.id === 'edge')).toMatchObject({ startCol: 4, endCol: 4 })
+  })
+
   it('keeps everything when the same text loads again, and keeps at most 10 notices', () => {
     const m = applyOp(loadedPane(), hl('a', 10), null).model
     expect(reload(m, loadedOf(TEN, TEN.length, false, false)).highlights).toHaveLength(1)
@@ -237,7 +254,10 @@ describe('owner scroll and the report', () => {
   it('flags an owner scroll once with a notice, and clears both once told', () => {
     const m = ownerScroll(ownerScroll(loadedPane()))
     expect([m.ownerScrolled, m.notices.length]).toEqual([true, 1])
-    expect(told(m)).toMatchObject({ ownerScrolled: false, notices: [] })
+    expect(told(m, { notices: m.notices, ownerScrolled: true })).toMatchObject({ ownerScrolled: false, notices: [] })
+    const later = { ...m, notices: [...m.notices, 'highlight "h" dropped: later'] }
+    expect(told(later, { notices: m.notices, ownerScrolled: true })).toMatchObject({ ownerScrolled: false, notices: ['highlight "h" dropped: later'] })
+    expect(told(m, { notices: [], ownerScrolled: false })).toBe(m)
   })
 
   it('reports what the backend stores, without line text or coordinates', () => {
