@@ -139,19 +139,32 @@ export function DiffView({ path, file, rev, ai }: { path: string; file: ChangedF
   )
 }
 
-/** File | Diff tabs around the preview when the file is part of the current comparison. */
-export function GitTabs({ path, rev, children }: { path: string; rev: number; children: ReactNode }) {
-  const app = useApp()
-  const g = useGit()
-  const root = app.repo
+type GitView = Pick<ReturnType<typeof useGit>, 'aiDiff' | 'changes' | 'loadedRepo' | 'viewMode' | 'viewPath'>
+
+/** The changed file the File | Diff tabs are for (none when the file is not in a comparison), and whether its Diff tab shows. */
+export function gitTabState(g: GitView, root: string | null, path: string) {
   const ai = g.aiDiff?.path === path ? g.aiDiff : null
   const file = ai
     ? aiDiffFile(ai)
     : root && g.changes && g.loadedRepo === root
       ? g.changes.files.find((f) => `${root}/${f.path}` === path)
       : undefined
+  return { ai, file, diff: !!file && g.viewMode === 'diff' && g.viewPath === path }
+}
+
+/** True while the file's Diff tab (the owner's comparison or one the AI asked for) shows instead of the file. */
+export function useDiffShown(path: string | null): boolean {
+  const app = useApp()
+  const g = useGit()
+  return path !== null && gitTabState(g, app.repo, path).diff
+}
+
+/** File | Diff tabs around the preview when the file is part of the current comparison. */
+export function GitTabs({ path, rev, children }: { path: string; rev: number; children: ReactNode }) {
+  const app = useApp()
+  const g = useGit()
+  const { ai, file, diff } = gitTabState(g, app.repo, path)
   if (!file) return <>{children}</>
-  const diff = g.viewMode === 'diff' && g.viewPath === path
   return (
     <div className="git-tabs">
       <div className="tabs">

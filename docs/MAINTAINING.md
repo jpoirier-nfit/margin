@@ -313,6 +313,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | `.git/index` changes are filtered as noise, so a staging-only change does not refresh the git panes | `src-tauri/src/lib.rs` `is_noise` and its test asserting `/.git/index` is noise |
 | An intermittent cargo test failure is unexplained. The test helper `free_port` picks ports below the ephemeral range to avoid the most likely race; whether that is the cause is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
 | Two mutants in the AI presence work survive because they sit inside a React effect; killing them needs a DOM test dependency | PR #5 |
+| Preview zoom wiring inside React effects and JSX handlers has no test: the `.viewer` `onKeyDown`, the preview body's `tabIndex`, the text wheel hook staying off for images, the `ResizeObserver`, the image `onLoad`, the media listener effect, the `keepMediaZoom` effect, `useKeepReadingPosition`'s effects and the font size on a `.pdf` shown as text (rendered after its byte check). The handlers they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PreviewZoom.tsx`, `src/panes/ViewerPane.tsx` |
 | `margin_get_state` and `margin_list_notes` walk the whole root on every call (`fs_ops::recent_files`); slow on large trees | `bridge.rs` `get_state`, `list_notes`; a speed pass is on branch `perf/NO-JIRA-fast-bridge-reads` (local branch, not a PR; the evidence becomes its PR number once opened) |
 
 ### Planned work
