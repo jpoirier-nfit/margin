@@ -1,5 +1,5 @@
-/** The Files views' menus and keys as data: the strip's "+" menu, Cmd-T and Cmd-O, and dropping a folder from the
- *  tree onto the strip. `ViewMenus.tsx` renders them. */
+/** The Files views' menus and keys as data: the toolbar's options menu, the strip's "+" menu, Cmd-T and Cmd-O, and
+ *  dropping a folder from the tree onto the strip. `ViewMenus.tsx` renders them. */
 
 import type { DockviewApi } from 'dockview-react'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -7,7 +7,7 @@ import { newViewHere, openFolderAsView, openRecentAsView } from './dock'
 import type { MenuEntry } from './menuNav'
 import { isTreePane } from './panes'
 import type { AppState } from './store'
-import { getApp } from './store'
+import { forgetRecentRoot, getApp, setRespectIgnore, setRoot } from './store'
 import type { Keyish } from './treeMenu'
 import { homeForm } from './treePanes'
 
@@ -15,6 +15,36 @@ import { homeForm } from './treePanes'
 export async function pickFolderAsView() {
   const dir = await open({ directory: true, defaultPath: getApp().root ?? undefined })
   if (typeof dir === 'string') await openFolderAsView(dir)
+}
+
+/** The folder picker for the active view: the chosen folder becomes its root. */
+export async function browseRoot() {
+  const dir = await open({ directory: true, defaultPath: getApp().root ?? undefined })
+  if (typeof dir === 'string') await setRoot(dir)
+}
+
+/** The toolbar's "..." menu: Browse... and Recent roots act on the active view; the filters apply to every view. */
+export function optionsMenu(
+  app: Pick<AppState, 'recents' | 'root' | 'home' | 'respectIgnore'>,
+  openRoots: (string | null)[],
+  showHidden: () => void,
+): MenuEntry[] {
+  return [
+    { kind: 'item', id: 'browse', label: 'Browse...', title: 'Pick the root folder of this view', onSelect: () => void browseRoot() },
+    {
+      kind: 'item', id: 'recent', label: 'Recent roots',
+      sub: recentRootEntries(app, openRoots, (r) => void setRoot(r), { onRemove: forgetRecentRoot }),
+    },
+    { kind: 'sep' },
+    { kind: 'heading', text: 'Filters' },
+    {
+      kind: 'item', id: 'gitignore', label: 'Respect .gitignore', checked: app.respectIgnore, keepOpen: true,
+      title: 'Hide files matched by .gitignore', onSelect: () => setRespectIgnore(!getApp().respectIgnore),
+    },
+    { kind: 'item', id: 'hidden', label: 'Hide system files...', title: 'Choose which system files are dimmed', onSelect: showHidden },
+    { kind: 'sep' },
+    { kind: 'note', text: 'Filters apply to all views' },
+  ]
 }
 
 /** Recent roots as menu rows, in `~` form. Roots that some view shows are tagged "open". */

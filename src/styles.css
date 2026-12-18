@@ -10,7 +10,7 @@ body { background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, B
 .dock-layer { flex: 1; min-height: 0; position: relative; isolation: isolate; z-index: var(--z-dock); }
 .dock { flex: 1; min-height: 0; }
 .toolbar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.rootbar { display: flex; gap: 6px; flex: 1; max-width: 760px; }
+.rootbar { display: flex; gap: 6px; flex: 1; max-width: 460px; }
 .rootbar input { flex: 1; }
 .rootbar { min-width: 320px; }
 .rootbar input { min-width: 0; }

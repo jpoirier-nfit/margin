@@ -134,7 +134,8 @@ async function filesScene(name: string) {
 }
 
 localStorage.clear()
-/** Files views: two more views (one of the same root) and the strip's "+" menu with Recent roots open. */
+/** Files views: two more views (one of the same root), and the strip's "+" menu or the toolbar options menu with
+ *  Recent roots open. */
 async function viewsScene(name: string) {
   const dock = await import('../lib/dock')
   dock.addFilesPane(`${ROOT}/src`)
@@ -146,9 +147,14 @@ async function viewsScene(name: string) {
     await new Promise((r) => setTimeout(r, 100))
     document.querySelector('[data-nav="2"]')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
   }
+  if (name.startsWith('views-options')) {
+    document.querySelector<HTMLButtonElement>('[aria-label="Files options"]')?.click()
+    await new Promise((r) => setTimeout(r, 100))
+    document.querySelector('[data-nav="1"]')?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+  }
 }
 
-localStorage.setItem('margin.theme.v1', scene === 'light' || scene === 'dragover-light' || scene === 'files-settings-light' ? 'light' : 'dark')
+localStorage.setItem('margin.theme.v1', scene === 'light' || scene === 'dragover-light' || scene === 'files-settings-light' || scene === 'views-options-light' ? 'light' : 'dark')
 const tab = (rel: string, permanent: boolean) => ({ path: `${ROOT}/${rel}`, permanent })
 const docTabs = {
   tabs: [

@@ -5,8 +5,9 @@ import { openViews } from './lib/dock'
 import { isTextEntry } from './lib/keys'
 import { choose, closedNav, itemAt, itemsOf, menuKey, openNav, openSub, type MenuEntry, type MenuItem, type MenuNav, type MenuOutcome } from './lib/menuNav'
 import { isTreePane } from './lib/panes'
-import { paneView, useApp } from './lib/store'
-import { handleViewKey, plusMenu } from './lib/viewMenus'
+import { paneView, setRoot, useApp } from './lib/store'
+import { homeForm } from './lib/treePanes'
+import { handleViewKey, optionsMenu, plusMenu } from './lib/viewMenus'
 
 const navKey = (path: number[]) => path.join('.')
 
@@ -199,6 +200,38 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
       </button>
       {panel && (portal ? createPortal(panel, document.body) : panel)}
     </span>
+  )
+}
+
+/** The toolbar's root box, in `~` form, and the "..." options menu beside it. Enter re-roots the active view. */
+export function RootBar({ onShowHidden }: { onShowHidden: () => void }) {
+  const app = useApp()
+  const shown = homeForm(app.root ?? '', app.home)
+  const [input, setInput] = useState(shown)
+  useEffect(() => setInput(shown), [shown])
+  return (
+    <form
+      className="rootbar"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void setRoot(input)
+      }}
+    >
+      <input
+        value={input}
+        aria-label="Root folder of this view"
+        title={app.root ?? undefined}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="Root folder, e.g. ~/dev/project (Enter to set)"
+        spellCheck={false}
+      />
+      <DropMenu
+        label={'\u2026'}
+        ariaLabel="Files options"
+        title="Browse, recent roots and filters"
+        entries={optionsMenu(app, openViews().map((v) => v.root), onShowHidden)}
+      />
+    </form>
   )
 }
 

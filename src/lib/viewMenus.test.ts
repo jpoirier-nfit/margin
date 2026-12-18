@@ -264,3 +264,74 @@ describe('dropping a tree folder on the tab strip', () => {
     expect(treeIds()).toEqual(['tree'])
   })
 })
+
+describe('the toolbar options menu', () => {
+  const shown: string[] = []
+  const menu = () => v.optionsMenu(s.getApp(), d.openViews().map((x) => x.root), () => shown.push('hidden'))
+  const byId = (id: string) => menu().find((e) => e.kind === 'item' && e.id === id) as import('./menuNav').MenuItem
+  const run = (id: string) => byId(id).onSelect!({ alt: false })
+
+  beforeEach(() => {
+    shown.length = 0
+  })
+
+  it('holds Browse..., Recent roots, the filters and the footer, in that order', () => {
+    expect(menu().map((e) => (e.kind === 'item' ? e.label : e.kind === 'sep' ? '-' : e.text))).toEqual([
+      'Browse...', 'Recent roots', '-', 'Filters', 'Respect .gitignore', 'Hide system files...', '-', 'Filters apply to all views',
+    ])
+  })
+
+  it('Respect .gitignore shows the setting, flips it in the store and keeps the menu open', () => {
+    expect(byId('gitignore')).toMatchObject({ checked: true, keepOpen: true })
+    run('gitignore')
+    expect(s.getApp().respectIgnore).toBe(false)
+    expect(byId('gitignore').checked).toBe(false)
+    run('gitignore')
+    expect(s.getApp().respectIgnore).toBe(true)
+  })
+
+  it('Hide system files... opens the hidden-files list', () => {
+    run('hidden')
+    expect(shown).toEqual(['hidden'])
+  })
+
+  it('Browse... re-roots the active view through the picker, without opening a view', async () => {
+    fs.dialog = '/Users/demo/notes'
+    run('browse')
+    await flush()
+    expect(fs.picked).toEqual([{ directory: true, defaultPath: '/Users/demo/dev' }])
+    expect(s.getApp().root).toBe('/Users/demo/notes')
+    expect(treeIds()).toEqual(['tree'])
+  })
+
+  it('a recent root re-roots the active view; its x forgets it', async () => {
+    await s.setRoot('/Users/demo/notes')
+    const sub = () => byId('recent').sub!.filter((e) => e.kind === 'item') as import('./menuNav').MenuItem[]
+    const dev = sub().find((e) => e.id === 'recent:/Users/demo/dev')!
+    dev.onSelect!({ alt: false })
+    await flush()
+    expect(s.getApp().root).toBe('/Users/demo/dev')
+    expect(treeIds()).toEqual(['tree'])
+    sub().find((e) => e.id === 'recent:/Users/demo/notes')!.onRemove!()
+    expect(s.getApp().recents).toEqual(['/Users/demo/dev'])
+  })
+})
+
+describe('filters are global', () => {
+  it('one switch serves every view: set in one view, it holds in a new view and back in the first', async () => {
+    s.setRespectIgnore(false)
+    d.newViewHere('/Users/demo/other')
+    expect(s.getApp().activePane).toBe('tree:2')
+    expect(s.getApp().respectIgnore).toBe(false)
+    d.focusView('tree')
+    expect(s.getApp().respectIgnore).toBe(false)
+    s.setRespectIgnore(true)
+    d.focusView('tree:2')
+    expect(s.getApp().activePane).toBe('tree:2')
+    expect(s.getApp().respectIgnore).toBe(true)
+    s.setRespectIgnore(false)
+    d.focusView('tree')
+    expect(s.getApp().respectIgnore).toBe(false)
+    expect(Object.keys(s.paneView(s.getApp(), 'tree:2'))).not.toContain('respectIgnore')
+  })
+})

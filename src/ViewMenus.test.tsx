@@ -80,3 +80,33 @@ describe('the "+" menu markup', () => {
     expect(html).toMatch(/tabindex="0" data-nav="1"/)
   })
 })
+
+describe('the toolbar', () => {
+  it('has the root box in ~ form and one options button, and none of the controls that moved into it', () => {
+    const html = renderToStaticMarkup(<ui.RootBar onShowHidden={() => undefined} />)
+    expect(html).toContain('value="~/dev"')
+    expect(html).toContain('aria-label="Files options"')
+    expect(html).toContain('>\u2026</button>')
+    expect(html).not.toContain('>Browse')
+    expect(html).not.toContain('>Recent roots<')
+    expect(html).not.toContain('gitignore')
+    expect(html).not.toContain('type="checkbox"')
+  })
+
+  it('App.tsx renders that root bar and builds no Browse, Recent roots or .gitignore control itself', async () => {
+    const app = (await import('./App.tsx?raw')).default
+    expect(app).toContain('<RootBar ')
+    for (const gone of ['Browse', 'Recent roots', 'respect .gitignore', 'setRespectIgnore', 'forgetRecentRoot']) expect(app).not.toContain(gone)
+  })
+
+  it('the options menu is a labelled menu with a checkbox item, a Filters heading and the footer', () => {
+    const entries = views.optionsMenu(s.getApp(), ['/Users/demo/dev'], () => undefined)
+    const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={nav.openSub(nav.openNav(entries), entries, 1)} label="Files options" />)
+    expect(html).toContain('role="menu" aria-label="Files options"')
+    expect(html).toMatch(/role="menuitemcheckbox" aria-checked="true"[^>]*>.*?Respect \.gitignore/)
+    expect(html).toContain('class="menu-heading">Filters<')
+    expect(html).toContain('Filters apply to all views')
+    expect(html).toContain('aria-label="Remove ~/dev from recent roots"')
+    expect(html).toContain('<div class="menu-row current" role="none">')
+  })
+})
