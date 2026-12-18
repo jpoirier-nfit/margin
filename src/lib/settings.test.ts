@@ -51,6 +51,8 @@ describe('settings', () => {
       fileOps: { ...DEFAULT_SETTINGS.fileOps, rename: false }, webBookmarks: [],
     })
     expect(parseSettings(JSON.stringify({ fileOps: 7, webBookmarks: bm }))).toEqual({ ...DEFAULT_SETTINGS, webBookmarks: bm })
+    const mixed = [...bm, { id: 'b2', name: 'Remote', url: 'https://example.com/', locked: true }, 'junk']
+    expect(parseSettings(JSON.stringify({ webBookmarks: mixed })).webBookmarks).toEqual(bm)
   })
 
   it('a store that throws loads the defaults', () => {

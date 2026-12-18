@@ -1,11 +1,8 @@
-import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react'
+import { DockviewReact, type DockviewApi, type DockviewReadyEvent } from 'dockview-react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
-import { ChangesPane } from './panes/ChangesPane'
-import { GitPane } from './panes/GitPane'
-import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
 import { AiHiddenStrip, AiPresence } from './AiPresence'
@@ -23,33 +20,22 @@ import { GitAuthDialog } from './panes/GitAuthDialog'
 import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
-import { TreePane } from './panes/TreePane'
-import { ViewerPane } from './panes/ViewerPane'
-import { SplitPane } from './panes/SplitPane'
-import { WebPane } from './panes/WebPane'
+import { components, PANES } from './paneComponents'
 import { WebPaneMenu } from './WebPaneSettings'
 import { getSettings } from './lib/settingsStore'
 import { addFilesPane, balanceAtSash, balanceLayout, dockAllFloating, resetLayout, restoreLayout, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
-import { isLockedPane, isTreePane, paneStatuses, PANE_TITLES, SPLIT_PANE, TREE_PANE, WEB_PANE } from './lib/panes'
+import { isLockedPane, isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
-const PANES = {
-  tree: TreePane,
-  viewer: ViewerPane,
-  recent: RecentPane,
-  git: GitPane,
-  changes: ChangesPane,
-} as const
 type PaneId = keyof typeof PANES
 const PANE_IDS = Object.keys(PANES) as PaneId[]
 const REMOVED_PANES = ['search']
 
-const components = { ...PANES, [SPLIT_PANE]: SplitPane, [WEB_PANE]: WebPane } as unknown as Record<string, React.FunctionComponent<IDockviewPanelProps>>
 
 export default function App() {
   const app = useApp()

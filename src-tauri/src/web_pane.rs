@@ -115,6 +115,13 @@ mod tests {
     }
 
     #[test]
+    fn a_port_out_of_range_is_refused_by_the_port_rule() {
+        for u in ["http://localhost:0/", "http://localhost:65536/", "http://localhost:08080/"] {
+            assert_eq!(check_url(u).unwrap_err(), "The port must be a number from 1 to 65535.", "{u}");
+        }
+    }
+
+    #[test]
     fn a_normalized_url_passes_again_so_the_guard_accepts_what_webkit_sends() {
         for u in ["http://localhost:8080/a%20b?x=1#y", "https://127.0.0.1/", "http://[::1]:9000/p"] {
             let once = check_url(u).unwrap();

@@ -36,6 +36,7 @@ describe('checkWebUrl', () => {
     expect(reason('file:///etc/passwd')).toMatch(/http:\/\/ and https:\/\//)
     expect(reason('http://127.0.0.1@evil.example/')).toMatch(/127\.0\.0\.1, localhost and \[::1\]/)
     expect(reason('http://localhost:0/')).toMatch(/port/)
+    expect(reason('http://localhost:65536/')).toMatch(/port/)
     expect(reason('http://localhost/ x')).toMatch(/space/)
   })
 })
