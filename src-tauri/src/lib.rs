@@ -848,7 +848,11 @@ mod tests {
         let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         let encoded = percent_encoding::utf8_percent_encode(fifo.to_str().unwrap(), percent_encoding::NON_ALPHANUMERIC);
-        assert!(!is_app_url(&tauri::Url::parse(&format!("asset://localhost/{encoded}")).unwrap(), false));
+        let url = tauri::Url::parse(&format!("asset://localhost/{encoded}")).unwrap();
+        assert!(!is_app_url(&url, false));
+        let mut writer = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
+        std::io::Write::write_all(&mut writer, b"%PDF-1.7\n").unwrap();
+        assert!(!is_app_url(&url, false), "a pipe that starts with %PDF- is still not a file");
     }
 
     #[test]

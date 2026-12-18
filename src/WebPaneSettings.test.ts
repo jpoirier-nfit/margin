@@ -41,4 +41,10 @@ describe('changing a locked bookmark in Settings', () => {
     await changeBookmark('b2', 'delete', async () => true)
     expect(store.getSettings().webBookmarkSeq).toBe(5)
   })
+
+  it('never moves the id counter back', () => {
+    store.setWebBookmarks([LOCKED, OPEN], 7)
+    store.setWebBookmarks([LOCKED], 3)
+    expect(store.getSettings().webBookmarkSeq).toBe(7)
+  })
 })
