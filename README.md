@@ -71,7 +71,9 @@ folder as the root.
 **Works with Claude.**
 One click on *Connect Claude* gives Claude Code a way to see what you have open and selected, read any text
 file in the open folder (files like `.env` included), and bring up a file, a diff or a side-by-side pane for you. It
-can change what Margin shows, never a file.
+can change what Margin shows, never a file. When it connects, Margin tells it to show you files and diffs here
+instead of pasting them into the chat, and *Settings > For AI agents* copies the same guidance as a prompt for any
+agent.
 
 **Several views of your folders.**
 Each Files tab is a view with its own folder, titled with its path (`~/code`, `~/code/harbor-app`). The *+* at
@@ -116,6 +118,9 @@ Click **Connect Claude** in the toolbar, then paste what it copied into a termin
 what you have open in Margin, read text files in the open folder, and ask it to show you a file or a diff. The connection stays on your Mac and needs the
 token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect Claude**
 and paste again.
+
+*Settings > For AI agents > Copy agent prompt* copies a prompt to paste to an AI agent: how to connect, and how to
+use Margin as its display. It holds no token and no path.
 
 ### Working with an AI
 
