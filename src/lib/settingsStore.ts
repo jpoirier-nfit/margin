@@ -24,6 +24,7 @@ export function useSettings(): Settings {
       listeners.add(l)
       return () => listeners.delete(l)
     },
-    () => settings,
+    getSettings,
+    getSettings,
   )
 }

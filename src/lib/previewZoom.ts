@@ -99,7 +99,8 @@ export function keepMediaZoom(open: Iterable<string>) {
 
 /** The file's zoom for rendering; re-renders on any zoom change. */
 export function useMediaZoom(path: string, type: MediaType): MediaZoom {
-  return useSyncExternalStore(subscribe, () => mediaZoom(path, type))
+  const get = () => mediaZoom(path, type)
+  return useSyncExternalStore(subscribe, get, get)
 }
 
 /** The scale the readout shows, or null before the file has loaded. */
