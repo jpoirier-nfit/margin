@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } 
 import Markdown, { defaultUrlTransform, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
-import { rehypeHeadingIds } from '../lib/headings'
+import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
 import { remoteImageUrl } from '../lib/remoteImage'
 import { useApp } from '../lib/store'
@@ -18,7 +18,8 @@ function RemoteImage({ url, alt, title }: { url: string; alt?: string; title?: s
   )
 }
 
-/** The default URL safety, except that a link may keep a `file:` href for `resolveLink` to check. */
+/** The default URL safety, except that a link may keep a `file:` href for `resolveLink` to check; an image never
+ *  keeps one. */
 const urlTransform: UrlTransform = (url, key) => (key === 'href' && /^file:/i.test(url) ? url : defaultUrlTransform(url))
 
 function linkTitle(target: LinkTarget, root: string | null, href: string | undefined): string | undefined {
@@ -30,6 +31,8 @@ function linkTitle(target: LinkTarget, root: string | null, href: string | undef
 
 export interface LinkProps {
   href?: string
+  /** Kept only for a footnote reference (`footnote-fnref-1`), which its back link points at. */
+  id?: string
   children?: ReactNode
   /** The viewed file, or null when unknown. */
   from: string | null
@@ -38,18 +41,21 @@ export interface LinkProps {
 }
 
 /**
- * One link. A web link keeps its href and opens in the browser. A file or heading link has no href, so neither a
- * middle click nor the context menu can point the app window at it; a click or Enter follows it inside the app,
- * modifier keys or not. Any other link does nothing. The tooltip shows the href or the resolved path, as text.
+ * One link. Only a web link keeps its href, and it opens in the browser. Every other link has no href, so neither a
+ * middle click nor the context menu can point the app window at it: a file or heading link follows on a click or
+ * Enter inside the app, modifier keys or not, and any other link does nothing. The tooltip shows the href or the
+ * resolved path, as text.
  */
-export function MdLink({ href, children, from, root, container }: LinkProps) {
+export function MdLink({ href, id, children, from, root, container }: LinkProps) {
   const target = resolveLink(href, from)
-  const title = linkTitle(target, root, href)
+  const title = linkTitle(target, root, href) || undefined
+  const ownId = id?.startsWith(FOOTNOTE_ID_PREFIX) ? id : undefined
   if (target.kind === 'file' || target.kind === 'heading' || target.kind === 'no-base') {
     const follow = () => followLink(target, container.current)
     return (
       <a
         className="md-link"
+        id={ownId}
         role="link"
         tabIndex={0}
         title={title}
@@ -67,18 +73,21 @@ export function MdLink({ href, children, from, root, container }: LinkProps) {
       </a>
     )
   }
-  return (
-    <a
-      href={href}
-      title={title}
-      onClick={(e) => {
-        e.preventDefault()
-        followLink(target, null)
-      }}
-    >
-      {children}
-    </a>
-  )
+  if (target.kind === 'web')
+    return (
+      <a
+        href={target.url}
+        id={ownId}
+        title={title}
+        onClick={(e) => {
+          e.preventDefault()
+          followLink(target, null)
+        }}
+      >
+        {children}
+      </a>
+    )
+  return <a className="md-link-none" id={ownId} title={title}>{children}</a>
 }
 
 function PendingHeading({ path, container }: { path: string | null; container: RefObject<HTMLElement | null> }) {
@@ -98,9 +107,10 @@ export function MarkdownView({ text, path, root, className = 'markdown' }: { tex
     <Markdown
       remarkPlugins={[remarkGfm]}
       rehypePlugins={[rehypeHeadingIds]}
+      remarkRehypeOptions={{ clobberPrefix: FOOTNOTE_ID_PREFIX }}
       urlTransform={urlTransform}
       components={{
-        a: ({ href, children }) => <MdLink href={href} from={path} root={root} container={box}>{children}</MdLink>,
+        a: ({ href, id, children }) => <MdLink href={href} id={id} from={path} root={root} container={box}>{children}</MdLink>,
         img: ({ src, alt, title }) => {
           const url = remoteImageUrl(typeof src === 'string' ? src : undefined)
           return url ? <RemoteImage key={url} url={url} alt={alt} title={title} /> : <img src={src} alt={alt} title={title} />

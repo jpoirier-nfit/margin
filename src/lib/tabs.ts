@@ -52,6 +52,11 @@ export interface OpenResult {
 }
 
 /** Whether `p` is a file under `root`; the disk root `/` holds every other absolute path. */
+/** Whether showing `path` puts back its tab's saved scroll position: not when a search result or a link asked for a
+ *  line or a heading in it. */
+export const restoresScroll = (app: { jumpTo: { path: string } | null; anchorTo: { path: string } | null }, path: string | null) =>
+  app.jumpTo?.path !== path && app.anchorTo?.path !== path
+
 export const isUnder = (root: string, p: string) => (root === '/' ? p.startsWith('/') && p !== '/' : p.startsWith(`${root}/`))
 
 const touch = (recent: string[], path: string) => [...recent.filter((p) => p !== path), path]

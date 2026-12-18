@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** The fake disk: a path as written, what it resolves to and whether it is a folder. Anything else is missing. */
 const disk = vi.hoisted(() => new Map<string, { real: string; dir: boolean }>())
-const app = vi.hoisted(() => ({ root: '/work/proj' as string | null }))
+type Req = { path: string; line?: number; fragment?: string } | null
+const app = vi.hoisted(() => ({ root: '/work/proj' as string | null, selected: null as string | null, jumpTo: null as Req, anchorTo: null as Req }))
 const store = vi.hoisted(() => ({
   openFile: vi.fn(), revealFolder: vi.fn(), setAnchorTo: vi.fn(), setJumpTo: vi.fn(), setTabNotice: vi.fn(),
 }))
@@ -26,7 +27,7 @@ vi.mock('./store', () => ({ getApp: () => app, ...store }))
 vi.mock('@tauri-apps/plugin-opener', () => opener)
 
 import { api } from './api'
-import { followLink, NO_BASE, NO_HEADING, NOT_FOUND, openLinkedFile, OUTSIDE, takePendingHeading } from './followLink'
+import { dropLinkRequests, followLink, NO_BASE, NO_HEADING, NOT_FOUND, openLinkedFile, OUTSIDE, takePendingHeading } from './followLink'
 import { resolveLink } from './mdLinks'
 
 const FROM = '/work/proj/docs/guide.md'
@@ -43,7 +44,10 @@ const nothingOpened = () => {
 beforeEach(() => {
   vi.clearAllMocks()
   disk.clear()
-  app.root = '/work/proj'
+  Object.assign(app, { root: '/work/proj', selected: null, jumpTo: null, anchorTo: null })
+  store.openFile.mockImplementation((p: string) => void (app.selected = p))
+  store.setJumpTo.mockReset()
+  store.setAnchorTo.mockReset()
   for (const p of [FROM, '/work/proj/docs/other.md', '/work/proj/src/foo.ts', '/work/proj/README.md', '/work/proj/my notes.md'])
     disk.set(p, { real: p, dir: false })
   disk.set('/work/proj/docs', { real: '/work/proj/docs', dir: true })
@@ -60,6 +64,7 @@ describe('following a file link', () => {
     expect(store.openFile).toHaveBeenCalledWith('/work/proj/docs/other.md', true)
     expect(store.setTabNotice).not.toHaveBeenCalled()
     expect(store.setAnchorTo).toHaveBeenCalledWith(null)
+    expect(store.setJumpTo).toHaveBeenCalledWith(null)
   })
 
   it('opens ../ and %20 paths', async () => {
@@ -101,9 +106,28 @@ describe('following a file link', () => {
     expect(store.setTabNotice).toHaveBeenCalledWith(OUTSIDE)
   })
 
-  it('opens a symlink that stays inside the root by the path as written, like the tree', async () => {
-    await follow('../inner-link.md')
-    expect(store.openFile).toHaveBeenCalledWith('/work/proj/inner-link.md', true)
+  it('opens the resolved path of a symlink that stays inside the root, the one that passed the check', async () => {
+    await follow('../inner-link.md#L3')
+    expect(store.openFile).toHaveBeenCalledWith('/work/proj/README.md', true)
+    expect(store.setJumpTo).toHaveBeenCalledWith({ path: '/work/proj/README.md', line: 3 })
+  })
+
+  it('asks for the line and the heading before opening, so the tab scroll restore sees them', async () => {
+    await follow('../src/foo.ts#L4')
+    expect(store.setJumpTo.mock.invocationCallOrder[0]).toBeLessThan(store.openFile.mock.invocationCallOrder[0])
+    await follow('other.md#set-up')
+    const last = (a: number[]) => a[a.length - 1]
+    expect(last(store.setAnchorTo.mock.invocationCallOrder)).toBeLessThan(last(store.openFile.mock.invocationCallOrder))
+  })
+
+  it('clears the line and heading requests when the open is refused (tab cap)', async () => {
+    store.openFile.mockImplementation(() => undefined)
+    store.setJumpTo.mockImplementation((r: Req) => void (app.jumpTo = r))
+    store.setAnchorTo.mockImplementation((r: Req) => void (app.anchorTo = r))
+    await follow('other.md#set-up')
+    expect(app.anchorTo).toBeNull()
+    await follow('../src/foo.ts#L4')
+    expect(app.jumpTo).toBeNull()
   })
 
   it('says File not found for a missing file', async () => {
@@ -125,6 +149,15 @@ describe('following a file link', () => {
     await follow('./other.md')
     nothingOpened()
     expect(store.setTabNotice).toHaveBeenCalledWith(OUTSIDE)
+  })
+
+  it('shows no notice for a missing file once the open folder changed', async () => {
+    vi.mocked(api.canonicalize).mockImplementationOnce(async () => {
+      app.root = '/other'
+      throw new Error('No such file or directory')
+    })
+    await openLinkedFile({ kind: 'file', path: '/work/proj/missing.md', line: null, heading: null })
+    expect(store.setTabNotice).not.toHaveBeenCalled()
   })
 
   it('does nothing when the open folder changed while it checked the disk', async () => {
@@ -157,7 +190,7 @@ describe('following other links', () => {
 
   it('scrolls the preview to a same-document heading, or says it is not there', () => {
     const el = { id: 'user-content-set-up', scrollIntoView: vi.fn() }
-    const box = { querySelectorAll: () => [el] }
+    const box = { querySelectorAll: () => [el], scrollIntoView: vi.fn() }
     followLink(resolveLink('#set-up', FROM), box)
     expect(el.scrollIntoView).toHaveBeenCalled()
     expect(store.setTabNotice).not.toHaveBeenCalled()
@@ -183,22 +216,40 @@ describe('takePendingHeading', () => {
 
   it('scrolls the preview of the asked-for file once and clears the request', () => {
     const h = el()
-    takePendingHeading({ path: '/a.md', fragment: 'set-up' }, '/a.md', { querySelectorAll: () => [h] })
+    takePendingHeading({ path: '/a.md', fragment: 'set-up' }, '/a.md', { querySelectorAll: () => [h], scrollIntoView: vi.fn() })
     expect(h.scrollIntoView).toHaveBeenCalled()
     expect(store.setAnchorTo).toHaveBeenCalledWith(null)
   })
 
   it('leaves a request for another file alone', () => {
     const h = el()
-    takePendingHeading({ path: '/b.md', fragment: 'set-up' }, '/a.md', { querySelectorAll: () => [h] })
-    takePendingHeading(null, '/a.md', { querySelectorAll: () => [h] })
+    takePendingHeading({ path: '/b.md', fragment: 'set-up' }, '/a.md', { querySelectorAll: () => [h], scrollIntoView: vi.fn() })
+    takePendingHeading(null, '/a.md', { querySelectorAll: () => [h], scrollIntoView: vi.fn() })
     expect(h.scrollIntoView).not.toHaveBeenCalled()
     expect(store.setAnchorTo).not.toHaveBeenCalled()
   })
 
   it('says when the heading is missing and still clears the request', () => {
-    takePendingHeading({ path: '/a.md', fragment: 'nope' }, '/a.md', { querySelectorAll: () => [el()] })
+    takePendingHeading({ path: '/a.md', fragment: 'nope' }, '/a.md', { querySelectorAll: () => [el()], scrollIntoView: vi.fn() })
     expect(store.setTabNotice).toHaveBeenCalledWith(NO_HEADING)
     expect(store.setAnchorTo).toHaveBeenCalledWith(null)
+  })
+})
+
+describe('dropLinkRequests', () => {
+  it('clears only the requests for that path that the view cannot use', () => {
+    app.jumpTo = { path: '/a.md', line: 3 }
+    app.anchorTo = { path: '/a.md', fragment: 'x' }
+    dropLinkRequests('/a.md', { line: true, heading: true })
+    expect(store.setJumpTo).not.toHaveBeenCalled()
+    expect(store.setAnchorTo).not.toHaveBeenCalled()
+    dropLinkRequests('/b.md', { line: false, heading: false })
+    expect(store.setJumpTo).not.toHaveBeenCalled()
+    expect(store.setAnchorTo).not.toHaveBeenCalled()
+    dropLinkRequests('/a.md', { line: true, heading: false })
+    expect(store.setAnchorTo).toHaveBeenCalledWith(null)
+    expect(store.setJumpTo).not.toHaveBeenCalled()
+    dropLinkRequests('/a.md', { line: false, heading: true })
+    expect(store.setJumpTo).toHaveBeenCalledWith(null)
   })
 })

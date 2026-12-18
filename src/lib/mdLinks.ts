@@ -7,7 +7,7 @@
 export const MAX_HREF_BYTES = 4096
 
 export type LinkTarget =
-  /** http or https: opens in the browser. */
+  /** http or https on a host that is not `localhost` or `*.localhost`: opens in the browser. */
   | { kind: 'web'; url: string }
   /** `#fragment` in the same document: scrolls the preview to that heading. */
   | { kind: 'heading'; fragment: string }
@@ -15,7 +15,8 @@ export type LinkTarget =
   | { kind: 'file'; path: string; line: number | null; heading: string | null }
   /** A relative file link where the viewed file's location is unknown. */
   | { kind: 'no-base' }
-  /** Does nothing: no href, `#`, another scheme (`mailto:`, `javascript:`, `data:`), `//host`, a bad escape. */
+  /** Does nothing: no href, `#`, another scheme (`mailto:`, `javascript:`, `data:`), `//host`, a web link to a
+   *  `localhost` host (the app's own origins are `*.localhost`), a bad escape. */
   | { kind: 'none' }
 
 const NONE: LinkTarget = { kind: 'none' }
@@ -44,6 +45,16 @@ export function normalizePath(path: string): string {
 
 const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/'))
 
+function webTarget(href: string): LinkTarget {
+  let host: string
+  try {
+    host = new URL(href).hostname.replace(/\.$/, '')
+  } catch {
+    return NONE
+  }
+  return host === '' || host === 'localhost' || host.endsWith('.localhost') ? NONE : { kind: 'web', url: href }
+}
+
 /** The path of a `file:` URL with an empty or `localhost` host, plus its query and fragment; null for another host. */
 function fileUrlRest(href: string): string | null {
   const after = href.slice('file:'.length)
@@ -57,11 +68,11 @@ function fileUrlRest(href: string): string | null {
  * The path part is percent-decoded once and then normalised, so `%2e%2e` and `..` both climb, and the result can be
  * anywhere on disk: the caller checks it is inside the open folder. A query is dropped. A fragment `L<n>`,
  * `L<n>-L<m>` or `L<n>-<m>` is a line (the first one); any other fragment names a heading. Backslashes and `file.ts:42` have no
- * special meaning.
+ * special meaning; a bare `file.ts:42` reads as a scheme and resolves to nothing.
  */
 export function resolveLink(href: string | undefined, from: string | null): LinkTarget {
   if (!href || new TextEncoder().encode(href).length > MAX_HREF_BYTES) return NONE
-  if (/^https?:/.test(href)) return { kind: 'web', url: href }
+  if (/^https?:/i.test(href)) return webTarget(href)
   let rest: string | null = href
   const scheme = SCHEME.exec(href)
   if (scheme) rest = scheme[1].toLowerCase() === 'file' ? fileUrlRest(href) : null

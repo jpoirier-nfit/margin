@@ -1,6 +1,6 @@
 import type { Root } from 'hast'
 import { describe, expect, it, vi } from 'vitest'
-import { HEADING_ID_PREFIX, headingElementId, rehypeHeadingIds, scrollToHeading, slug, slugger } from './headings'
+import { FOOTNOTE_ID_PREFIX, HEADING_ID_PREFIX, headingElementId, rehypeHeadingIds, scrollToHeading, slug, slugger } from './headings'
 
 describe('slug', () => {
   it.each([
@@ -65,6 +65,14 @@ describe('rehypeHeadingIds', () => {
     expect(ids).toEqual([`"id":"${HEADING_ID_PREFIX}read-me"`, `"id":"${HEADING_ID_PREFIX}read-me-1"`, `"id":"${HEADING_ID_PREFIX}six"`])
   })
 
+  it('keeps the id a heading already has (the footnotes label) and does not count it', () => {
+    const label = { ...h('h2', 'Footnotes'), properties: { id: 'footnote-footnote-label' } }
+    const tree: Root = { type: 'root', children: [label, h('h2', 'Footnotes')] }
+    rehypeHeadingIds()(tree)
+    expect(label.properties.id).toBe('footnote-footnote-label')
+    expect(JSON.stringify(tree)).toContain(`"id":"${HEADING_ID_PREFIX}footnotes"`)
+  })
+
   it('reads text inside inline elements of a heading', () => {
     const tree: Root = { type: 'root', children: [{ ...h('h2', 'Use '), children: [{ type: 'text', value: 'Use ' }, h('code', 'task check')] }] }
     rehypeHeadingIds()(tree)
@@ -73,15 +81,22 @@ describe('rehypeHeadingIds', () => {
 })
 
 describe('headingElementId', () => {
-  it('prefixes a plain fragment and keeps one that already carries the prefix (footnotes)', () => {
+  it('prefixes a plain fragment and keeps one that already carries the heading or footnote prefix', () => {
     expect(headingElementId('intro')).toBe('user-content-intro')
-    expect(headingElementId('user-content-fn-1')).toBe('user-content-fn-1')
+    expect(headingElementId('user-content-intro')).toBe('user-content-intro')
+    expect(headingElementId('footnote-fn-1')).toBe('footnote-fn-1')
+    expect(headingElementId('fn-1')).toBe('user-content-fn-1')
+  })
+
+  it('the footnote prefix is not a heading id prefix', () => {
+    expect(FOOTNOTE_ID_PREFIX.startsWith(HEADING_ID_PREFIX)).toBe(false)
+    expect(HEADING_ID_PREFIX.startsWith(FOOTNOTE_ID_PREFIX)).toBe(false)
   })
 })
 
 describe('scrollToHeading', () => {
   const el = (id: string) => ({ id, scrollIntoView: vi.fn() })
-  const container = (...els: ReturnType<typeof el>[]) => ({ querySelectorAll: vi.fn(() => els) })
+  const container = (...els: ReturnType<typeof el>[]) => ({ querySelectorAll: vi.fn(() => els), scrollIntoView: vi.fn() })
 
   it('scrolls to the prefixed id inside the container only', () => {
     const intro = el('user-content-intro')
@@ -97,10 +112,29 @@ describe('scrollToHeading', () => {
     expect(intro.scrollIntoView).toHaveBeenCalled()
   })
 
+  it('#top with no such heading scrolls to the top of the preview; a heading named Top wins', () => {
+    const c = container(el('user-content-x'))
+    expect(scrollToHeading(c, 'top')).toBe(true)
+    expect(scrollToHeading(c, 'TOP')).toBe(true)
+    expect(c.scrollIntoView).toHaveBeenCalledTimes(2)
+    const top = el('user-content-top')
+    const d = container(top)
+    expect(scrollToHeading(d, 'top')).toBe(true)
+    expect(top.scrollIntoView).toHaveBeenCalled()
+    expect(d.scrollIntoView).not.toHaveBeenCalled()
+    expect(scrollToHeading(c, 'topmost')).toBe(false)
+  })
+
   it('finds nothing for an unknown or unprefixed app id, and treats selector characters as text', () => {
     const app = el('root')
     expect(scrollToHeading(container(app), 'root')).toBe(false)
     expect(scrollToHeading(container(el('user-content-x')), '"], *, [id="')).toBe(false)
     expect(app.scrollIntoView).not.toHaveBeenCalled()
+  })
+
+  it('a failed lookup scrolls nothing', () => {
+    const c = container(el('user-content-x'))
+    expect(scrollToHeading(c, 'nope')).toBe(false)
+    expect(c.scrollIntoView).not.toHaveBeenCalled()
   })
 })

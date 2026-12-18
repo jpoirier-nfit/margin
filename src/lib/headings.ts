@@ -6,6 +6,10 @@ import type { Element, ElementContent, Root, RootContent } from 'hast'
  */
 export const HEADING_ID_PREFIX = 'user-content-'
 
+/** The prefix `remark-rehype` gives footnote ids (`clobberPrefix`). It is not a heading id prefix, so a heading
+ *  such as `# fn-1` never shares an id with a footnote. */
+export const FOOTNOTE_ID_PREFIX = 'footnote-'
+
 /** GitHub's heading slug: lower case, every character that is not a letter, mark, number, connector punctuation,
  *  space or hyphen dropped, then each space turned into a hyphen. */
 export function slug(text: string): string {
@@ -36,7 +40,8 @@ function textOf(node: Root | RootContent | ElementContent): string {
   return ''
 }
 
-/** A rehype plugin that gives every heading the prefixed GitHub slug of its text as its id; an empty slug gives none. */
+/** A rehype plugin that gives every heading the prefixed GitHub slug of its text as its id; an empty slug gives none,
+ *  and a heading that has an id (the footnotes label) keeps it. */
 export function rehypeHeadingIds() {
   return (tree: Root) => {
     const next = slugger()
@@ -44,6 +49,7 @@ export function rehypeHeadingIds() {
       for (const child of node.children) {
         if (child.type !== 'element') continue
         if (HEADING.test(child.tagName)) {
+          if (child.properties?.id !== undefined) continue
           const id = next(textOf(child))
           if (id) child.properties = { ...child.properties, id: HEADING_ID_PREFIX + id }
         } else visit(child)
@@ -53,9 +59,10 @@ export function rehypeHeadingIds() {
   }
 }
 
-/** The element id a `#fragment` link points at: the prefixed slug, or the fragment itself when it carries the prefix. */
+/** The element id a `#fragment` link points at: the prefixed slug, or the fragment itself when it carries the heading
+ *  or footnote prefix. */
 export const headingElementId = (fragment: string) =>
-  fragment.startsWith(HEADING_ID_PREFIX) ? fragment : HEADING_ID_PREFIX + fragment
+  fragment.startsWith(HEADING_ID_PREFIX) || fragment.startsWith(FOOTNOTE_ID_PREFIX) ? fragment : HEADING_ID_PREFIX + fragment
 
 interface Scrollable {
   id: string
@@ -63,17 +70,23 @@ interface Scrollable {
 }
 export interface HeadingContainer {
   querySelectorAll(selector: '[id]'): ArrayLike<Scrollable>
+  scrollIntoView(options?: ScrollIntoViewOptions): void
 }
 
 /**
  * Scrolls `container` to the element `#fragment` names, matching ids by exact text (never a CSS selector built from
  * the fragment), then lower case. Only elements inside the container count, so two previews on screen never
- * scroll each other. Returns whether it found one.
+ * scroll each other. `#top` with no such heading scrolls to the top of the preview, as on GitHub. Returns whether it
+ * found a place.
  */
 export function scrollToHeading(container: HeadingContainer, fragment: string): boolean {
   const want = headingElementId(fragment)
   const all = Array.from(container.querySelectorAll('[id]'))
   const el = all.find((e) => e.id === want) ?? all.find((e) => e.id === want.toLowerCase())
+  if (!el && fragment.toLowerCase() === 'top') {
+    container.scrollIntoView({ block: 'start' })
+    return true
+  }
   if (!el) return false
   el.scrollIntoView({ block: 'start' })
   return true

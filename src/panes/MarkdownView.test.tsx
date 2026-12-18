@@ -47,10 +47,38 @@ describe('rendered Markdown links', () => {
     expect(render('[w](https://example.com/a)')).toContain('<a href="https://example.com/a" title="https://example.com/a">w</a>')
   })
 
-  it('a javascript: link is emptied before it renders', () => {
-    const html = render('[j](javascript:alert(1)) [d](data:text/html,x)')
-    expect(html).not.toContain('javascript:')
-    expect(html).not.toContain('data:')
+  it.each([
+    ['file: with another host', '[x](file://evil/share)'],
+    ['file: with one slash', '[x](file:/etc/passwd)'],
+    ['a file: autolink with another host', '<file://evil/share>'],
+    ['a broken escape', '[x](./%zz.md)'],
+    ['an encoded NUL', '[x](./a%00.md)'],
+    ['an href over the length bound', `[x](${'a'.repeat(5000)}.md)`],
+    ['javascript:', '[x](javascript:alert(1))'],
+    ['data:', '[x](data:text/html,x)'],
+    ['blob:', '[x](blob:https://example.com/1)'],
+    ['tauri:', '[x](tauri://localhost/index.html)'],
+    ['asset:', '[x](asset://localhost/etc/passwd)'],
+    ['mailto:', '[x](mailto:a@example.com)'],
+    ['//host', '[x](//example.com/x)'],
+    ['the app origin', '[x](http://tauri.localhost/)'],
+    ['the IPC origin', '[x](http://ipc.localhost/x)'],
+    ['localhost', '<http://localhost:1420/>'],
+  ])('a link that does nothing (%s) renders with no href and no click handler', (_n, md) => {
+    const html = render(md)
+    expect(html).toMatch(/<a class="md-link-none"/)
+    expect(html).not.toMatch(/<a[^>]* href=/)
+    expect(html).not.toMatch(/javascript:|data:text/)
+  })
+
+  it('a file: autolink inside the root resolves like any file link', () => {
+    expect(render('<file:///work/proj/README.md>')).toContain('<a class="md-link" role="link" tabindex="0" title="README.md">')
+  })
+
+  it('an image never keeps a file: src', () => {
+    const html = render('![i](file:///etc/x.png)')
+    expect(html).toContain('<img')
+    expect(html).not.toContain('file:')
   })
 
   it('a same-document heading link has no href and its fragment as its tooltip', () => {
@@ -72,10 +100,28 @@ describe('rendered Markdown headings', () => {
     expect(html).toContain('id="user-content-root"')
   })
 
-  it('footnote links and their targets share the same prefix', () => {
+  it('footnote references, back links and their targets use the footnote prefix, both ways', () => {
     const html = render('Text[^1]\n\n[^1]: Note')
-    expect(html).toContain('id="user-content-fn-1"')
-    expect(html).toMatch(/<a class="md-link"[^>]*title="#user-content-fn-1"/)
+    expect(html).toContain('<li id="footnote-fn-1">')
+    expect(html).toMatch(/<a class="md-link" id="footnote-fnref-1"[^>]*title="#footnote-fn-1"/)
+    expect(html).toMatch(/<a class="md-link"[^>]*title="#footnote-fnref-1"/)
+    expect(html).toContain('<h2 class="sr-only" id="footnote-label">')
+  })
+
+  it('a heading named like a footnote never shares its id', () => {
+    const html = render('# fn-1\n\nText[^1]\n\n[^1]: Note')
+    expect(html).toContain('<h1 id="user-content-fn-1">')
+    expect(html).toContain('<li id="footnote-fn-1">')
+  })
+
+  it('a link id that is not a footnote id is dropped', () => {
+    const el = link('#x', { id: 'root' })
+    expect((el.props as Record<string, unknown>).id).toBeUndefined()
+  })
+
+  it('numbers duplicates per document: rendering again starts over', () => {
+    expect(render('# A')).toContain('<h1 id="user-content-a">')
+    expect(render('# A')).toContain('<h1 id="user-content-a">')
   })
 
   it('raw HTML in the Markdown shows as text, never as an element with an id or a link', () => {
@@ -139,15 +185,12 @@ describe('clicking a link', () => {
     expect(opener.openUrl).toHaveBeenCalledWith('https://example.com/a')
   })
 
-  it.each(['javascript:alert(1)', 'data:text/html,x', 'vbscript:x', 'mailto:a@example.com', 'vscode://x', '#'])(
-    '%j does nothing and does not navigate', async (href) => {
-      const e = click()
-      link(href).props.onClick(e)
-      await settle()
-      expect(e.preventDefault).toHaveBeenCalled()
-      expect(opener.openUrl).not.toHaveBeenCalled()
-      expect(store.openFile).not.toHaveBeenCalled()
-      expect(store.setTabNotice).not.toHaveBeenCalled()
+  it.each(['javascript:alert(1)', 'data:text/html,x', 'vbscript:x', 'mailto:a@example.com', 'vscode://x', '#', 'http://tauri.localhost/'])(
+    '%j has no href and no handler, so it cannot act or navigate', (href) => {
+      const el = link(href)
+      expect(el.props.href).toBeUndefined()
+      expect(el.props.onClick).toBeUndefined()
+      expect(el.props.onKeyDown).toBeUndefined()
     },
   )
 

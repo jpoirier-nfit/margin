@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, MAX_TABS, moveTab, openTab, openTabInBackground, promoteTab, restoreTabs,
+  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, MAX_TABS, moveTab, openTab, openTabInBackground, promoteTab, restoresScroll, restoreTabs,
   toSaved, unmarkTab, visibleTabs,
   type Protected, type Tabs,
 } from './tabs'
@@ -318,5 +318,15 @@ describe('openTabInBackground', () => {
     for (let i = 0; i < MAX_TABS - 1; i++) t = openTab(t, `/r/${i}`, true, keep).tabs
     const all = { pinned: t.tabs.map((x) => x.path), dirty: [] }
     expect(openTabInBackground(t, '/r/new', all, 'claude').refused).toBe(true)
+  })
+})
+
+describe('restoresScroll', () => {
+  it('puts the saved scroll back unless a line or a heading was asked for in that file', () => {
+    const none = { jumpTo: null, anchorTo: null }
+    expect(restoresScroll(none, '/a.md')).toBe(true)
+    expect(restoresScroll({ ...none, jumpTo: { path: '/a.md' } }, '/a.md')).toBe(false)
+    expect(restoresScroll({ ...none, anchorTo: { path: '/a.md' } }, '/a.md')).toBe(false)
+    expect(restoresScroll({ jumpTo: { path: '/b.md' }, anchorTo: { path: '/b.md' } }, '/a.md')).toBe(true)
   })
 })
