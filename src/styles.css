@@ -429,3 +429,4 @@ button.primary:hover { filter: brightness(1.08); }
 .web-guide { margin-top: 8px; }
 .web-guide summary { cursor: pointer; color: var(--fg); }
 .web-guide p { margin: 4px 0; }
+.menu-list.settings { max-height: calc(100vh - 110px); overflow-y: auto; }
