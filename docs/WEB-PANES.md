@@ -59,8 +59,9 @@ It cannot:
   another type, such as `text/html`; it still cannot be put in a frame. The preview's PDF frame uses its own
   `margin-pdf:` address, which answers only PDFs Margin has shown, checks the bytes it sends start with `%PDF-` and
   sends them as `application/pdf` whatever the file is called. The PDF frame has no sandbox attribute (WebKit shows
-  nothing in a sandboxed PDF frame); it sits inside a script-free wrapper whose policy (`frame-src margin-pdf:`) lets
-  it load nothing else, so a link clicked in a PDF does nothing. Neither ever serves Margin's own folder
+  nothing in a sandboxed PDF frame); it sits inside a script-free wrapper whose policy (`frame-src margin-pdf://localhost`)
+  lets it load no other address, so a link in a PDF to a web page or any other address is blocked and the preview
+  stays. Neither ever serves Margin's own folder
   (`~/Library/Application Support/Margin`, where the bridge token is kept), and neither answers a page's own
   requests (`fetch`), which fail.
 - reach the Claude bridge: the bridge token is never in the UI. The AI has no tool that opens, reads or drives a
@@ -119,9 +120,12 @@ Notes:
 - **Undo and Select All inside the page.** Margin's Edit menu items for Undo, Redo and Select All do nothing while a
   web pane has focus, so Cmd-Z, Cmd-Shift-Z and Cmd-A do not reach a text field in the page. Copy, cut and paste work.
 - **Some media files do not preview.** The asset protocol types a file by its bytes, and a file it cannot place as
-  an image, video or audio type would go out as `text/html`, so Margin does not show it: MPEG-1 Layer III files
-  with a CRC (`FF FA`) or MPEG-2.5 files (`FF E3`), BigTIFF images and empty files.
-- **Links in a PDF do nothing.** Clicking one leaves the preview where it is.
+  an image, video or audio type would go out as `text/html`, so Margin does not show it: an MP3 is placed only when
+  it starts with an ID3 tag or with `FF FB`, `FF F3` or `FF F2`, so files without an ID3 tag in other MPEG framings
+  (`FF FA`, `FF E3`, `FF E2` and the like) do not preview, nor do BigTIFF images and empty files.
+- **Links in a PDF open nothing outside it.** A link to a web page or another address is blocked and the preview
+  stays. Links inside the document (its contents, page references) work. A link to another PDF Margin has shown
+  loads that PDF in the frame, and an `about:` link can blank the frame; nothing can run there.
 - **Hidden tabs are not loaded.** Only the pane in front has a frame. Switching to another tab removes the frame,
   and switching back loads the page again, so a page that polls stops polling while hidden. Keep state you want
   to survive that on the server or in the page's storage.
