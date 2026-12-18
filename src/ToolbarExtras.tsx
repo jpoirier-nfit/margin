@@ -57,6 +57,7 @@ const SHORTCUTS: [string, string][] = [
   ['Cmd-O', 'Open a folder as a new Files view (not while typing in a field)'],
   ['Cmd-[', 'Back to the previous file, folder or root'],
   ['Cmd-]', 'Forward to the next file, folder or root'],
+  ['Cmd-Up', 'Root the focused files pane at the folder above'],
   ['Cmd-S', 'Save the note being edited'],
   ['Enter', 'Create the new note or folder named in the tree'],
   ['Click, Cmd-click, Shift-click', 'Select files in the tree; Cmd-A selects every row of the pane'],

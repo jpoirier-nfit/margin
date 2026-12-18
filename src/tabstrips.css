@@ -2,6 +2,8 @@
 .doc-spark { flex-shrink: 0; color: var(--accent); }
 .doc-tab.claude { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .doc-tab.claude.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+/* A split pane the AI opened: the same mark before its pane tab. */
+.pane-tab-ai { display: flex; align-items: center; gap: 4px; height: 100%; padding-left: 6px; }
 
 /* A note open in the editor: pencil glyph and an accent underline on its tab, an Editing pill in the viewer header. */
 .doc-pencil { flex-shrink: 0; color: var(--accent); }

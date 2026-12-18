@@ -235,11 +235,14 @@ pub fn read_text(path: &str, max_bytes: u64) -> Result<TextFile, String> {
     if !md.is_file() {
         return Err("Not a regular file (a socket, pipe or device), so there is nothing to preview.".to_string());
     }
-    let size = md.len();
+    let file = fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    read_text_from(file, md.len(), max_bytes).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Reads up to `max_bytes` of an already-open file whose size is `size`.
+pub fn read_text_from(file: fs::File, size: u64, max_bytes: u64) -> std::io::Result<TextFile> {
     let mut buf = Vec::new();
-    fs::File::open(path)
-        .and_then(|f| f.take(max_bytes).read_to_end(&mut buf))
-        .map_err(|e| format!("{path}: {e}"))?;
+    file.take(max_bytes).read_to_end(&mut buf)?;
     let binary = buf.iter().take(8000).any(|&b| b == 0);
     // A multi-byte character cut by `max_bytes` is truncation, not bad encoding.
     let lossy = std::str::from_utf8(&buf).is_err_and(|e| e.error_len().is_some());
@@ -475,6 +478,8 @@ mod tests {
         assert_eq!(home_dir_from("relative/home"), None);
         assert_eq!(home_dir_from(d.path().join("missing").to_str().unwrap()), None);
         assert_eq!(home_dir(), canonicalize("~").ok());
+        let home = fs::canonicalize(std::env::var_os("HOME").expect("HOME is set in tests")).unwrap();
+        assert_eq!(home_dir(), Some(home.to_string_lossy().into_owned()));
     }
 
     #[test]

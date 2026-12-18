@@ -1,0 +1,42 @@
+import type { IDockviewPanelProps } from 'dockview-react'
+import { useEffect, useState } from 'react'
+import { AiMark } from '../AiPresence'
+import { baseName } from '../lib/pins'
+import { useApp } from '../lib/store'
+import { isUnder } from '../lib/tabs'
+import { Body } from './ViewerPane'
+
+/** A file the AI split beside the preview, read-only. The owner closes it with the pane's x. */
+export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
+  const app = useApp()
+  const path = typeof params.path === 'string' ? params.path : null
+  const [rev, setRev] = useState(0)
+
+  useEffect(() => {
+    if (path && app.changed.includes(path)) setRev((r) => r + 1)
+  }, [app.tick]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!path || !app.root || !isUnder(app.root, path))
+    return (
+      <div className="viewer">
+        <div className="empty">This pane's file is not in the open folder.</div>
+      </div>
+    )
+  return (
+    <div className="viewer">
+      <div className="viewer-head">
+        <div className="viewer-title">
+          <div className="viewer-name">
+            <AiMark />
+            <strong>{baseName(path)}</strong>
+          </div>
+          <span className="dim ellipsis">{path}</span>
+        </div>
+        <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
+      </div>
+      <div className="viewer-body" data-sel-path={path}>
+        <Body key={path} path={path} rev={rev} />
+      </div>
+    </div>
+  )
+}

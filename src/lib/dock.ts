@@ -1,7 +1,11 @@
 import type { DockviewApi, DockviewGroupPanel, DockviewOptions, IDockviewPanel } from 'dockview-react'
 import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox, type Box } from './dockLayout'
 import { api as backend } from './api'
-import { type Direction, homePosition, isLockedPane, isTreePane, missingLockedPanes, orderTreePanes, PANE_TITLES, PANE_WIDTHS } from './panes'
+import {
+  type Direction, homePosition, isLockedPane, isSplitPane, isTreePane, MAX_SPLIT_PANES, missingLockedPanes, nextSplitPaneId, orderTreePanes,
+  PANE_TITLES, PANE_WIDTHS, SPLIT_PANE,
+} from './panes'
+import { baseName } from './pins'
 import { activatePane, addTreePane, getApp, paneView, showError } from './store'
 
 const DEFAULT_ORDER = ['tree', 'viewer', 'recent', 'git', 'changes'] as const
@@ -105,6 +109,42 @@ export function openRecentAsView(root: string, another = false, at?: ViewPlace) 
   const open = openViews().find((v) => v.root === root)
   if (open && !another) focusView(open.id)
   else void openFolderAsView(root, at)
+}
+
+/** The file a split pane shows. */
+export const splitPath = (panel: IDockviewPanel): string | null =>
+  typeof panel.params?.path === 'string' ? (panel.params.path as string) : null
+
+/**
+ * Opens `path` in a split pane to the right of or below the preview, for the bridge. A file already in a split pane is
+ * shown there again; at `MAX_SPLIT_PANES` nothing opens. `background` leaves the active pane in front.
+ */
+export function openSplitPane(path: string, direction: 'right' | 'below', background: boolean): 'opened' | 'shown' | 'full' | 'no-dock' {
+  if (!dock) return 'no-dock'
+  const splits = dock.panels.filter((p) => isSplitPane(p.id))
+  const same = splits.find((p) => splitPath(p) === path)
+  if (same) {
+    if (!background) same.api.setActive()
+    return 'shown'
+  }
+  if (splits.length >= MAX_SPLIT_PANES) return 'full'
+  const id = nextSplitPaneId(dock.panels.map((p) => p.id))
+  const position = dock.getPanel('viewer') ? { referencePanel: 'viewer', direction } : { direction: 'right' as const }
+  dock.addPanel({ id, component: SPLIT_PANE, title: baseName(path), params: { path }, position, inactive: background, ...minimumsFor(id) })
+  return 'opened'
+}
+
+/** Closes the split panes past the first `MAX_SPLIT_PANES` in the layout: a restored layout never holds more than the cap. */
+export function capSplitPanes(api: Pick<DockviewApi, 'panels' | 'removePanel'>) {
+  api.panels.filter((p) => isSplitPane(p.id)).slice(MAX_SPLIT_PANES).forEach((p) => api.removePanel(p))
+}
+
+/** Closes every split pane showing `path`; returns how many closed. */
+export function closeSplitPanes(path: string): number {
+  if (!dock) return 0
+  const gone = dock.panels.filter((p) => isSplitPane(p.id) && splitPath(p) === path)
+  gone.forEach((p) => dock?.removePanel(p))
+  return gone.length
 }
 
 /** Applies each pane's minimum size; saved layouts from before the minimums existed get them too. */

@@ -1,13 +1,23 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { expand, getApp, openFile, type AppState } from './store'
+import {
+  closeAiTab, editingNote, expand, getApp, isAiTab, openFile, setTabNotice, type AppState,
+} from './store'
 import { noteActivity, type Activity } from './presence'
 import type { BridgeStatus } from './bridgeNotice'
+import type { RefSel } from './compare'
+import { closeSplitPanes, getDock, openSplitPane, splitPath } from './dock'
+import { isNote, kindOf } from './fileKind'
+import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
+import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
+import { dropSelectionUnlessShown } from './selection'
+import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
 
 const DEBOUNCE_MS = 300
 
 /** True while the note editor shows unsaved, saving, conflicted or not-saved text. */
 function noteIsDirty(): boolean {
+  if (typeof document === 'undefined') return false
   return document.querySelector('.note-status.unsaved, .note-status.saving, .note-status.conflict, .note-status.error') !== null
 }
 
@@ -19,22 +29,74 @@ export function hasUnsavedNotes(app: Pick<AppState, 'editPath' | 'dirtyNotes'>, 
   return (app.editPath !== null && editorDirty) || app.dirtyNotes.length > 0
 }
 
-function snapshot() {
-  const app = getApp() as unknown as Record<string, unknown>
-  const pinned = Array.isArray(app.pinned) ? app.pinned.filter((p) => typeof p === 'string') : []
+export type TabKind = 'file' | 'diff' | 'note' | 'other'
+
+/** What a preview tab shows: its diff, a note, a text file, or media (image, video, audio, PDF). */
+export function tabKind(path: string, g: Pick<GitState, 'viewMode' | 'viewPath'>): TabKind {
+  if (g.viewMode === 'diff' && g.viewPath === path) return 'diff'
+  if (isNote(path)) return 'note'
+  return ['image', 'video', 'audio', 'pdf'].includes(kindOf(path)) ? 'other' : 'file'
+}
+
+const paneKind = (id: string) => (isTreePane(id) ? 'files' : id === 'viewer' ? 'preview' : isSplitPane(id) ? 'split' : id)
+const refText = (r: RefSel) => (r.kind === 'rev' ? r.value : r.kind)
+
+/** The comparison the Changes pane shows, as plain strings. */
+function gitView(app: AppState, g: GitState) {
+  const sel = selectionFor(g, app.repo)
+  if (!app.repo || !sel) return null
+  return { repo: app.repo, base: refText(sel.base), compare: refText(sel.compare), mode: sel.mode, diffFile: g.viewMode === 'diff' ? g.viewPath : null }
+}
+
+/** What the bridge's `margin_get_state` reads: the UI as shown, never note text or a token. */
+export function bridgeSnapshot(editorDirty = noteIsDirty()) {
+  const app = getApp()
+  const g = getGit()
+  const dock = getDock()
+  const focusedPane = dock?.activePanel?.id ?? null
+  const previewShown = dock ? (dock.getPanel('viewer')?.api.isVisible ?? false) : true
+  const tabs = app.tabs.tabs.map((t) => {
+    const visible = !isHiddenTab(t) && t.path === app.tabs.active && previewShown
+    return {
+      path: t.path,
+      kind: tabKind(t.path, g),
+      openedBy: isAiTab(app, t) ? 'ai' : 'user',
+      focused: visible && focusedPane === 'viewer',
+      visible,
+      hidden: isHiddenTab(t),
+    }
+  })
+  const panes = (dock?.panels ?? []).map((p) => ({
+    id: p.id,
+    kind: paneKind(p.id),
+    path: isSplitPane(p.id) ? splitPath(p) : null,
+    openedBy: isSplitPane(p.id) ? 'ai' : 'user',
+    focused: p.id === focusedPane,
+    visible: p.api.isVisible,
+  }))
+  const editorNote = editorDirty && app.editPath !== null && !app.dirtyNotes.includes(app.editPath) ? [app.editPath] : []
   return {
-    root: getApp().root,
-    selected: getApp().selected,
-    editPath: getApp().editPath,
-    dirty: hasUnsavedNotes(getApp(), noteIsDirty()),
-    pinned,
+    root: app.root,
+    selected: app.selected,
+    editPath: app.editPath,
+    dirty: hasUnsavedNotes(app, editorDirty),
+    pinned: app.pinned.filter((p) => typeof p === 'string'),
+    dirtyNotes: [...app.dirtyNotes, ...editorNote],
+    editingNote: editingNote(app),
+    tabs,
+    panes,
+    focusedPane,
+    gitView: gitView(app, g),
+    splitCap: MAX_SPLIT_PANES,
+    tabCap: MAX_TABS,
   }
 }
 
-/** Shows `path` in the tree: selects it and expands every folder between the root and it. */
-export function openFromBridge(path: string) {
+/** Shows `path` in a tab marked as the AI's. In front, it is also selected in the tree with every folder above it
+ *  expanded; `background` only adds the tab. */
+export function openFromBridge(path: string, background = false) {
   const root = getApp().root
-  if (root && path.startsWith(root + '/')) {
+  if (!background && root && path.startsWith(root + '/')) {
     const parts = path.slice(root.length + 1).split('/')
     let dir = root
     for (const part of parts.slice(0, -1)) {
@@ -42,7 +104,54 @@ export function openFromBridge(path: string) {
       expand(dir)
     }
   }
-  openFile(path, true, 'claude')
+  openFile(path, true, 'claude', background)
+}
+
+/** A display action from the bridge (the `bridge-open` event). */
+export interface DisplayRequest {
+  action?: 'open' | 'diff' | 'split' | 'close'
+  path: string
+  /** The repository holding `path`, for `diff`. */
+  repo?: string
+  base?: string | null
+  direction?: 'right' | 'below'
+  background?: boolean
+}
+
+/**
+ * Carries out a display action. The backend checked the path and the rules already; this checks again that the path
+ * is under the open folder (and a diff's under its repository), opens in the background while the owner has a note
+ * open in the editor, never closes the owner's tabs to make room, and closes only what the AI opened.
+ */
+export function handleDisplay(req: DisplayRequest) {
+  const app = getApp()
+  if (typeof req?.path !== 'string' || !app.root || !isUnder(app.root, req.path)) return
+  const path = req.path
+  const background = req.background === true || editingNote(app)
+  switch (req.action ?? 'open') {
+    case 'open':
+      return openFromBridge(path, background)
+    case 'diff':
+      if (typeof req.repo !== 'string' || !isUnder(req.repo, path)) return
+      openFromBridge(path, background)
+      if (getApp().tabs.tabs.some((t) => t.path === path)) showAiDiff(path, req.repo, typeof req.base === 'string' && req.base ? req.base : null)
+      return
+    case 'split':
+      if (openSplitPane(path, req.direction === 'below' ? 'below' : 'right', background) === 'full')
+        setTabNotice(`The AI asked for another split pane; Margin shows at most ${MAX_SPLIT_PANES}.`)
+      return
+    case 'close':
+      closeSplitPanes(path)
+      closeAiTab(path)
+      return
+  }
+}
+
+/** Files on screen: the active preview tab and every split pane's file. */
+function shownPaths(app: AppState): Set<string> {
+  const shown = new Set((getDock()?.panels ?? []).filter((p) => isSplitPane(p.id)).map(splitPath).filter((p): p is string => p !== null))
+  if (app.tabs.active) shown.add(app.tabs.active)
+  return shown
 }
 
 /** Pushes UI state to the backend bridge and handles its open requests. Returns a cleanup. */
@@ -50,13 +159,15 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   let timer: ReturnType<typeof setTimeout> | undefined
   let last = ''
   const push = () => {
-    const snap = snapshot()
+    const snap = bridgeSnapshot()
     const json = JSON.stringify(snap)
     if (json === last) return
     last = json
     void invoke('bridge_report_state', { snapshot: snap }).catch(() => {})
   }
   const schedule = () => {
+    dropSelectionUnlessShown((p) => shownPaths(getApp()).has(p))
+    dropAiDiffUnlessOpen((p) => getApp().tabs.tabs.some((t) => t.path === p && !isHiddenTab(t)))
     clearTimeout(timer)
     timer = setTimeout(push, DEBOUNCE_MS)
   }
@@ -64,7 +175,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   // The note editor keeps its dirty flag in component state, so it is polled rather than subscribed.
   const poll = setInterval(schedule, 1000)
   schedule()
-  const off = listen<{ path: string }>('bridge-open', (e) => openFromBridge(e.payload.path))
+  const off = listen<DisplayRequest>('bridge-open', (e) => handleDisplay(e.payload))
   const offActivity = listen<Activity>('bridge-activity', (e) => noteActivity(e.payload))
   void refreshActivity()
   return () => {
