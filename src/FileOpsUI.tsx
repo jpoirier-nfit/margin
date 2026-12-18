@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { MenuReplacement } from './lib/closeTab'
 import { dismissToast, getFileOps, redo, setSelection, undo, useFileOps } from './lib/fileOpsStore'
+import { useHidden } from './lib/hiddenStore'
 import { isTextEntry, isWebContent } from './lib/keys'
+import { conflictTitle } from './lib/opText'
 import { getSettings, useSettings } from './lib/settingsStore'
 import { undoKey } from './lib/treeMenu'
-import { nameOf, selectAll } from './lib/treeSelection'
+import { selectAll } from './lib/treeSelection'
 
 /** The files pane holding keyboard focus, or null. */
 export function focusedTreePane(): string | null {
@@ -82,6 +84,7 @@ export function FileOpsToast() {
 /** Asks what to do when a moved or copied item's name is taken in the destination. */
 export function ConflictDialog() {
   const { conflict } = useFileOps()
+  const { showInTree } = useHidden()
   const [all, setAll] = useState(false)
   useEffect(() => {
     if (!conflict) return
@@ -94,11 +97,10 @@ export function ConflictDialog() {
     conflict.answer({ answer: a, all })
     setAll(false)
   }
-  const name = nameOf(conflict.source)
   return (
     <div className="modal-center">
-      <div className="conflict" role="dialog" aria-label="Name already exists">
-        <div className="conflict-title">"{name}" already exists in "{nameOf(conflict.destDir)}"</div>
+      <div className="conflict" role="dialog" aria-modal="true" aria-label="Name already exists">
+        <div className="conflict-title">{conflictTitle(conflict.source, conflict.destDir, conflict.existingHidden, showInTree)}</div>
         <div className="dim conflict-help">
           Replace moves the existing item to the Trash, so Undo can bring it back. Keep both adds a number to the new name.
         </div>

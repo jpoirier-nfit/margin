@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const gone = vi.hoisted(() => new Set<string>())
+const homeCalls = vi.hoisted(() => ({ n: 0 }))
 
 const prompt = vi.hoisted(() => ({ answer: false, asked: [] as string[] }))
 vi.mock('./unsavedPrompt', () => ({
@@ -14,6 +15,7 @@ vi.mock('./api', () => ({
       return { size: 1 }
     },
     canonicalize: async (p: string) => p,
+    homeDir: async () => (homeCalls.n++, '/Users/demo'),
     listDir: async () => [],
     watchRoot: async () => undefined,
     gitStatus: async () => ({}),
@@ -309,6 +311,22 @@ describe('repositories list and moves', () => {
     expect(s.getApp().selected).toBe('/a/x/repo')
   })
 
+  it('revealing a folder opens the folders down to it and moves the cursor, leaving the shown file and tabs', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.revealFolder('/a/x/docs')
+    expect(s.getApp().expanded).toEqual(expect.arrayContaining(['/a/x', '/a/x/docs']))
+    expect(s.getApp().cursor).toBe('/a/x/docs')
+    expect(s.getApp().selected).toBe('/a/one.md')
+    expect(paths()).toEqual(['/a/one.md'])
+    s.revealFolder('/a')
+    expect(s.getApp().cursor).toBe('/a')
+    expect(s.getApp().expanded).not.toContain('/a')
+    s.revealFolder('/elsewhere')
+    s.revealFolder('/ab')
+    expect(s.getApp().cursor).toBe('/a')
+  })
+
   it('a move onto the path of another open tab leaves one tab per path', async () => {
     await s.setRoot('/a')
     s.openFile('/a/one.md', true)
@@ -336,5 +354,18 @@ describe('closing a note with unsaved edits', () => {
     await s.closeFileTab('/a/n.md')
     expect(s.getApp().tabs.tabs).toEqual([])
     forget()
+  })
+})
+
+describe('home folder', () => {
+  it('is asked for once and kept in memory, not saved', async () => {
+    homeCalls.n = 0
+    expect(s.getApp().home).toBeNull()
+    await s.loadHome()
+    await s.loadHome()
+    expect(s.getApp().home).toBe('/Users/demo')
+    expect(homeCalls.n).toBe(1)
+    s.dismissError()
+    expect(JSON.parse(storage.get('margin.state.v1')!)).not.toHaveProperty('home')
   })
 })

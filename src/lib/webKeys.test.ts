@@ -22,6 +22,7 @@ vi.mock('./fileOpsStore', () => ({
   useFileOps: () => ({}),
   dismissToast: () => {},
 }))
+vi.mock('./hiddenStore', () => ({ useHidden: () => ({}) }))
 vi.mock('./settingsStore', () => ({ getSettings: () => ({ fileOps: { master: true } }), useSettings: () => ({}) }))
 vi.mock('@tauri-apps/api/menu', () => ({}))
 

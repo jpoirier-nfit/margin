@@ -68,8 +68,8 @@ export const api = {
   canonicalize: (path: string) => invoke<string>('canonicalize_path', { path }),
   /** Whether a server listens at a web pane's address; the backend refuses an address `checkWebUrl` would refuse. */
   webPaneProbe: (url: string) => invoke<boolean>('web_pane_probe', { url }),
-  /** The home folder, canonical; '' when unknown. */
-  homeDir: () => invoke<string>('home_dir'),
+  /** The home folder, canonical; null when the backend cannot tell. */
+  homeDir: () => invoke<string | null>('home_dir'),
   stat: (path: string) => invoke<Entry>('stat_path', { path }),
   listDir: (path: string, respectIgnore: boolean) =>
     invoke<Entry[]>('list_dir', { path, respectIgnore }),

@@ -1,11 +1,12 @@
 import type { DockviewApi, DockviewGroupPanel, DockviewOptions, IDockviewPanel } from 'dockview-react'
 import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox, type Box } from './dockLayout'
+import { api as backend } from './api'
 import {
   type Direction, homePosition, isBrokenLayout, isLockedPane, isSplitPane, isTreePane, isWebPane, MAX_SPLIT_PANES, MAX_WEB_PANES, missingLockedPanes,
-  nextSplitPaneId, nextWebPaneId, PANE_TITLES, PANE_WIDTHS, savedTreePanes, SPLIT_PANE, WEB_PANE, withoutPanels,
+  nextSplitPaneId, nextWebPaneId, orderTreePanes, PANE_TITLES, PANE_WIDTHS, savedTreePanes, SPLIT_PANE, WEB_PANE, withoutPanels,
 } from './panes'
 import { baseName } from './pins'
-import { addTreePane } from './store'
+import { activatePane, addTreePane, getApp, paneView, showError } from './store'
 import type { WebBookmark } from './webBookmarks'
 import { appOrigin, lockedBookmark, webPaneShowing } from './webPanes'
 import { checkWebUrl } from './webUrl'
@@ -18,12 +19,21 @@ export const setDock = (api: DockviewApi | null) => {
 }
 export const getDock = () => dock
 
-/** Adds a pane at its home position (see HOMES in panes.ts). */
-export function addPane(api: DockviewApi, id: string) {
-  const position = homePosition(id, api.panels.map((p) => p.id))
+/** Where a new files view goes: a tab of `group`, at `index` when given. */
+export interface ViewPlace {
+  group: DockviewGroupPanel
+  index?: number
+}
+
+/** Adds a pane at its home position (see HOMES in panes.ts), or as a tab of `at.group` while that group is open. */
+export function addPane(api: DockviewApi, id: string, at?: ViewPlace) {
+  const place = at && api.groups.includes(at.group) ? at : undefined
+  const position = place
+    ? { referenceGroup: place.group, direction: 'within' as const, ...(place.index !== undefined && { index: place.index }) }
+    : homePosition(id, api.panels.map((p) => p.id))
   const kind = (isTreePane(id) ? 'tree' : id) as keyof typeof PANE_TITLES
   api.addPanel({ id, component: kind, title: PANE_TITLES[kind], ...minimumsFor(id), ...(position && { position }) })
-  const neighbour = position && 'referencePanel' in position && position.direction !== 'within' ? position.referencePanel : undefined
+  const neighbour = position && 'referencePanel' in position && 'direction' in position && position.direction !== 'within' ? position.referencePanel : undefined
   for (const key of [id, neighbour]) {
     const width = key ? PANE_WIDTHS[key] : undefined
     if (width) api.getPanel(key!)?.api.setSize({ width })
@@ -93,11 +103,57 @@ export function togglePane(id: string) {
   else if (dock) addPane(dock, id)
 }
 
-/** Opens another files pane, as a tab beside the first, showing `root`. */
-export function addFilesPane(root: string | null) {
+/** Opens another files pane showing `root`: a tab of `at.group` when given, else a tab beside the first. */
+export function addFilesPane(root: string | null, at?: ViewPlace) {
   if (!dock) return
   const id = addTreePane(root)
-  addPane(dock, id)
+  addPane(dock, id, at)
+}
+
+/** Keeps the active files view the one whose tab was shown last: clicking a tab, not only its content, makes it
+ *  the view the toolbar, Cmd-T and the options menu act on. */
+export const followActiveTab = (api: Pick<DockviewApi, 'onDidActivePanelChange'>) =>
+  api.onDidActivePanelChange(({ panel }) => {
+    if (panel && isTreePane(panel.id)) activatePane(panel.id)
+  })
+
+/** The open files views in title order, with the root each one shows. */
+export const openViews = (): { id: string; root: string | null }[] =>
+  orderTreePanes(dock?.panels.map((p) => p.id) ?? []).map((id) => ({ id, root: paneView(getApp(), id).root }))
+
+/** The strip of the active files view, where Cmd-T and Cmd-O open theirs. */
+export const activeViewPlace = (): ViewPlace | undefined => {
+  const group = dock?.getPanel(getApp().activePane)?.group
+  return group ? { group } : undefined
+}
+
+/** A new files view at `root`, by default the active view's root. */
+export const newViewHere = (root: string | null = getApp().root, at?: ViewPlace) => addFilesPane(root, at)
+
+/** Opens `path` as a new files view once the backend confirms it is a folder. The view's pane registers it as an
+ *  open root, as for any root. */
+export async function openFolderAsView(path: string, at?: ViewPlace) {
+  try {
+    const root = await backend.canonicalize(path.trim())
+    await backend.listDir(root, true) // fails if not a directory
+    addFilesPane(root, at)
+  } catch (e) {
+    showError(e)
+  }
+}
+
+/** Shows the files view `id` and makes it the active one. */
+export function focusView(id: string) {
+  dock?.getPanel(id)?.api.setActive()
+  activatePane(id)
+}
+
+/** A recent root from the "+" menu: switches to a view that already shows it, or opens one (in `at` when given).
+ *  `another` opens a new view even when one is open. */
+export function openRecentAsView(root: string, another = false, at?: ViewPlace) {
+  const open = openViews().find((v) => v.root === root)
+  if (open && !another) focusView(open.id)
+  else void openFolderAsView(root, at)
 }
 
 /** The file a split pane shows. */

@@ -25,10 +25,11 @@ describe('menuItems', () => {
     expect(ids(ctx({ targets: [file] }))).toEqual(['rename', 'duplicate', 'cut', 'copy', 'paste', 'trash', 'reveal', 'copyPath'])
   })
 
-  it('a folder row adds new note and folder, Set as root and Open in new pane', () => {
+  it('a folder row adds new note and folder, Set as root and Open in new view', () => {
     expect(ids(ctx({ targets: [dir] }))).toEqual([
       'newNote', 'newFolder', 'rename', 'duplicate', 'cut', 'copy', 'paste', 'trash', 'reveal', 'copyPath', 'setRoot', 'newPane',
     ])
+    expect(find(ctx({ targets: [dir] }), 'newPane')?.label).toBe('Open in new view')
   })
 
   it('New file appears only when any file type is allowed', () => {

@@ -1,69 +1,99 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
-import type { IDockviewPanelHeaderProps } from 'dockview-react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const tab = vi.hoisted(() => ({ props: null as null | { hideClose?: boolean; closeActionOverride?: () => void } }))
+/** Effects run during a server render here, and rerun only when their dependencies change, as in the browser. */
+const fx = vi.hoisted(() => ({ i: 0, deps: [] as unknown[][] }))
+vi.mock('react', async (load) => {
+  const react = await load<typeof import('react')>()
+  const useEffect = (run: () => unknown, deps?: unknown[]) => {
+    const k = fx.i++
+    const prev = fx.deps[k]
+    if (!deps || !prev || deps.length !== prev.length || deps.some((d, j) => !Object.is(d, prev[j]))) {
+      fx.deps[k] = deps ?? []
+      run()
+    }
+  }
+  return { ...react, default: { ...react, useEffect }, useEffect }
+})
 vi.mock('dockview-react', () => ({
-  DockviewDefaultTab: (p: { hideClose?: boolean; closeActionOverride?: () => void }) => {
-    tab.props = p
-    return null
+  DockviewDefaultTab: (p: { title?: string }) => <span className="tab" title={p.title} />,
+}))
+vi.mock('./lib/api', () => ({
+  api: {
+    stat: async () => ({ size: 1 }),
+    canonicalize: async (p: string) => p,
+    homeDir: async () => '/Users/demo',
+    listDir: async () => [],
+    watchRoot: async () => undefined,
+    gitStatus: async () => ({}),
+    gitRepoRoot: async () => null,
+    gitReposUnder: async () => ({ repos: [], truncated: false }),
+    gitCancelRepoScan: async () => undefined,
   },
 }))
-const dialog = vi.hoisted(() => ({ asked: 0, answer: false }))
-vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: async () => (dialog.asked++, dialog.answer) }))
-vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: async () => undefined }))
-vi.mock('./lib/api', () => ({ api: {} }))
-const saved = JSON.stringify({
-  webBookmarks: [
-    { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true },
-    { id: 'b2', name: 'Docs', url: 'http://localhost:3000/', locked: false },
-  ],
-})
-vi.stubGlobal('localStorage', { getItem: (k: string) => (k === 'margin.settings.v1' ? saved : null), setItem: () => undefined })
-vi.mock('./lib/settingsStore', async (orig) => {
-  const real = await orig<typeof import('./lib/settingsStore')>()
-  return { ...real, useSettings: real.getSettings }
-})
-vi.mock('./lib/store', async (orig) => {
-  const real = await orig<typeof import('./lib/store')>()
-  return { ...real, useApp: real.getApp }
+vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+
+let s: typeof import('./lib/store')
+let ui: typeof import('./PaneActions')
+
+beforeEach(async () => {
+  fx.deps = []
+  vi.resetModules()
+  s = await import('./lib/store')
+  ui = await import('./PaneActions')
+  await s.setRoot('/Users/demo/dev')
 })
 
-const { PaneTab } = await import('./PaneActions')
-
-function renderTab(id: string, params: Record<string, unknown>) {
-  const close = vi.fn()
-  const api = { id, close, location: { type: 'grid' }, setTitle: () => {} }
-  const html = renderToStaticMarkup(<PaneTab {...({ api, containerApi: {}, params } as unknown as IDockviewPanelHeaderProps)} />)
-  return { html, close, props: tab.props! }
+/** One tab's api and the dock around it; records titles set and events subscribed. */
+function fakeTab(id: string, ids: string[]) {
+  const titles: string[] = []
+  const subscribed: string[] = []
+  const api = { id, setTitle: (t: string) => titles.push(t), location: { type: 'grid' } }
+  const on = (what: string) => () => (subscribed.push(what), { dispose: () => undefined })
+  const containerApi = { panels: ids.map((p) => ({ id: p })), onDidAddPanel: on('add'), onDidRemovePanel: on('remove') }
+  const render = () => {
+    fx.i = 0
+    const props = { api, containerApi } as unknown as Parameters<typeof ui.PaneTab>[0]
+    return renderToStaticMarkup(<ui.PaneTab {...props} />)
+  }
+  return { titles, subscribed, render }
 }
 
-describe('a web pane tab', () => {
-  it('a locked one shows the lock and its x asks before closing', async () => {
-    const { html, close, props } = renderTab('web:1', { bookmark: 'b1' })
-    expect(html).toContain('aria-label="Locked"')
-    expect(props.hideClose).toBe(false)
-    dialog.asked = 0
-    dialog.answer = false
-    props.closeActionOverride!()
-    await vi.waitFor(() => expect(dialog.asked).toBe(1))
-    expect(close).not.toHaveBeenCalled()
-    dialog.answer = true
-    props.closeActionOverride!()
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+describe('the files tab', () => {
+  it('is titled by its full path until home is known, then in ~ form', async () => {
+    const tab = fakeTab('tree', ['tree', 'viewer'])
+    tab.render()
+    expect(tab.titles).toEqual(['/Users/demo/dev'])
+    tab.render()
+    expect(tab.titles).toEqual(['/Users/demo/dev'])
+    await s.loadHome()
+    tab.render()
+    expect(tab.titles).toEqual(['/Users/demo/dev', '~/dev'])
   })
 
-  it('an unlocked one has no lock and closes at once', async () => {
-    const { html, close, props } = renderTab('web:2', { bookmark: 'b2' })
-    expect(html).not.toContain('aria-label="Locked"')
-    dialog.asked = 0
-    props.closeActionOverride!()
-    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
-    expect(dialog.asked).toBe(0)
+  it('shows the full absolute path as its tooltip, not the short title', async () => {
+    await s.loadHome()
+    expect(fakeTab('tree', ['tree']).render()).toContain('title="/Users/demo/dev"')
   })
 
-  it('other panes keep the default close', () => {
-    expect(renderTab('split:1', { path: '/a' }).props.closeActionOverride).toBeUndefined()
-    expect(renderTab('viewer', {}).props.hideClose).toBe(true)
+  it('counts a second view of the same root among all open files tabs', async () => {
+    await s.loadHome()
+    s.addTreePane('/Users/demo/dev')
+    const tab = fakeTab('tree:2', ['tree', 'tree:2', 'viewer'])
+    tab.render()
+    expect(tab.titles).toEqual(['~/dev (2)'])
+  })
+
+  it('redraws when a pane is added or removed, so the counters stay right', () => {
+    const tab = fakeTab('tree', ['tree'])
+    tab.render()
+    expect(tab.subscribed.sort()).toEqual(['add', 'remove'])
+  })
+
+  it('leaves other tabs alone: no title set, no subscriptions', () => {
+    const tab = fakeTab('viewer', ['tree', 'viewer'])
+    tab.render()
+    expect(tab.titles).toEqual([])
+    expect(tab.subscribed).toEqual([])
   })
 })

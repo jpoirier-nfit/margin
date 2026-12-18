@@ -2,7 +2,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { baseName } from './lib/pins'
-import { isClaudeTab, visibleTabs } from './lib/tabs'
+import { isClaudeTab, restoresScroll, visibleTabs } from './lib/tabs'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
 import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
@@ -20,6 +20,15 @@ function Pencil() {
 
 const scrolls = new Map<string, number>()
 
+/** Scales saved scroll positions by `ratio` (in place), for a text size change; `except` is the shown tab, kept live. */
+export function scaleScrolls(saved: Map<string, number>, ratio: number, except: string | null) {
+  if (!Number.isFinite(ratio) || ratio <= 0) return
+  for (const [p, top] of saved) if (p !== except) saved.set(p, top * ratio)
+}
+
+/** Scales every other tab's saved position when the text size changes, so switching back lands on the same text. */
+export const scaleSavedScrolls = (ratio: number, shown: string | null) => scaleScrolls(scrolls, ratio, shown)
+
 /** Each tab's scroll position for the session; the viewer body reports to it and gets the position back on switching. */
 export function useTabScroll(path: string | null) {
   const ref = useRef<HTMLDivElement>(null)
@@ -35,7 +44,7 @@ export function useTabScroll(path: string | null) {
   useLayoutEffect(() => {
     const body = ref.current
     const target = path ? (scrolls.get(path) ?? 0) : 0
-    if (!body || !target || getApp().jumpTo?.path === path) return
+    if (!body || !target || !restoresScroll(getApp(), path)) return
     settling.current = true
     let frames = 0
     let id = requestAnimationFrame(function step() {

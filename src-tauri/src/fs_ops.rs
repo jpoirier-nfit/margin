@@ -7,6 +7,7 @@ use std::{
     collections::HashMap,
     fs,
     io::Read,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -90,6 +91,19 @@ pub fn expand_tilde_with(path: &str, home: &str) -> String {
     }
 }
 
+/// The home folder, canonical, so the UI can show paths under it in `~` form. None when HOME is unset,
+/// relative or missing.
+pub fn home_dir() -> Option<String> {
+    home_dir_from(&std::env::var("HOME").unwrap_or_default())
+}
+
+fn home_dir_from(home: &str) -> Option<String> {
+    if !home.starts_with('/') {
+        return None;
+    }
+    fs::canonicalize(home).ok().map(|p| p.to_string_lossy().into_owned())
+}
+
 pub fn canonicalize(path: &str) -> Result<String, String> {
     let expanded = expand_tilde_with(path, &std::env::var("HOME").unwrap_or_default());
     fs::canonicalize(&expanded)
@@ -139,25 +153,48 @@ pub fn recent_files(
     hide: &Matcher,
     reveal: bool,
 ) -> Result<Recent, String> {
+    let mut files = Vec::new();
+    let hidden = walk_files(root, respect_ignore, since, hide, reveal, |e| {
+        files.extend(e);
+        ControlFlow::Continue(())
+    })?;
+    files.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
+    if limit > 0 {
+        files.truncate(limit);
+    }
+    Ok(Recent { files, hidden })
+}
+
+/// The walk behind `recent_files`: calls `visit` for every entry the walk meets, in walk order,
+/// until `visit` breaks: `Some` for a listed file, `None` for anything else (a folder, a hidden or
+/// older file, an entry that cannot be read). Returns how many files the hide filter matched.
+/// Symlinks are not followed, and `.git` and `node_modules` folders are never entered.
+pub fn walk_files(
+    root: &str,
+    respect_ignore: bool,
+    since: f64,
+    hide: &Matcher,
+    reveal: bool,
+    mut visit: impl FnMut(Option<Entry>) -> ControlFlow<()>,
+) -> Result<usize, String> {
     let root_path = Path::new(root);
     if !root_path.is_dir() {
         return Err(format!("{root}: not a directory"));
     }
     let mut hidden = 0;
-    let mut files: Vec<Entry> = walker(root_path, respect_ignore)
+    let entries = walker(root_path, respect_ignore)
         .filter_entry(|e| e.file_name() != ".git" && e.file_name() != "node_modules")
-        .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .filter_map(|e| {
+        .build();
+    for e in entries {
+        let listed = e.ok().filter(|e| e.file_type().is_some_and(|t| t.is_file())).and_then(|e| {
             let md = e.metadata().ok()?;
             let mut entry = entry_from(e.path(), &md);
             if entry.mtime < since {
                 return None;
             }
             if !hide.is_empty() {
-                let rel = e.path().strip_prefix(root_path).ok()?.to_string_lossy();
-                if hide.is_hidden_rel(&rel, false) {
+                let rel = e.path().strip_prefix(root_path).ok()?;
+                if hide.is_hidden_rel(&rel.to_string_lossy(), false) {
                     hidden += 1;
                     if !reveal {
                         return None;
@@ -166,13 +203,12 @@ pub fn recent_files(
                 }
             }
             Some(entry)
-        })
-        .collect();
-    files.sort_by(|a, b| b.mtime.total_cmp(&a.mtime));
-    if limit > 0 {
-        files.truncate(limit);
+        });
+        if visit(listed).is_break() {
+            break;
+        }
     }
-    Ok(Recent { files, hidden })
+    Ok(hidden)
 }
 
 /// Parses `git status --porcelain=v1 -z` output into absolute path -> status, leaving out untracked
@@ -450,6 +486,21 @@ mod tests {
         assert_eq!(expand_tilde_with("~other/x", "/Users/me"), "~other/x");
         assert_eq!(expand_tilde_with("/a/~/b", "/Users/me"), "/a/~/b");
         assert_eq!(expand_tilde_with("~/x", ""), "~/x");
+    }
+
+    #[test]
+    fn home_dir_is_canonical_and_matches_what_a_typed_tilde_opens() {
+        let d = tempdir().unwrap();
+        let real = d.path().join("real");
+        fs::create_dir(&real).unwrap();
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let canon = fs::canonicalize(&real).unwrap().to_string_lossy().into_owned();
+        assert_eq!(home_dir_from(link.to_str().unwrap()), Some(canon));
+        assert_eq!(home_dir_from(""), None);
+        assert_eq!(home_dir_from("relative/home"), None);
+        assert_eq!(home_dir_from(d.path().join("missing").to_str().unwrap()), None);
+        assert_eq!(home_dir(), canonicalize("~").ok());
     }
 
     #[test]

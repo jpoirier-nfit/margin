@@ -3,8 +3,9 @@
  *  `trash`), which fall back to off. Web pane bookmarks keep each sound entry (`parseBookmarks`). Loading never
  *  throws. */
 
-import { readJson } from './persisted'
+import { isRecord, readJson } from './persisted'
 import { bookmarkSeq, parseBookmarks, type WebBookmark } from './webBookmarks'
+import { clampFont, FONT_DEFAULT, parseSavedZoom, type SavedZoom } from './zoom'
 
 export const SETTINGS_KEY = 'margin.settings.v1'
 
@@ -20,8 +21,18 @@ export interface FileOpsSettings {
   newFileAnyType: boolean
 }
 
+/** Media types that keep their own saved zoom. */
+export type MediaType = 'image' | 'video'
+
+/** The text preview font size in pixels, and the zoom a newly shown image or video starts at. */
+export interface PreviewSettings {
+  fontSize: number
+  mediaZoom: Record<MediaType, SavedZoom>
+}
+
 export interface Settings {
   fileOps: FileOpsSettings
+  preview: PreviewSettings
   webBookmarks: WebBookmark[]
   /** The number of the last bookmark id given out (`bookmarkSeq`). */
   webBookmarkSeq: number
@@ -37,6 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
     trash: true,
     newFileAnyType: false,
   },
+  preview: { fontSize: FONT_DEFAULT, mediaZoom: { image: 'fit', video: 'fit' } },
   webBookmarks: [],
   webBookmarkSeq: 0,
 }
@@ -45,6 +57,16 @@ const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fa
 
 /** Switches that stay off when their saved value is present but not a boolean. */
 const FAIL_CLOSED: readonly (keyof FileOpsSettings)[] = ['master', 'trash']
+
+/** A font size or zoom that is not a finite number, or out of range, falls back or is clamped. */
+function parsePreview(saved: unknown): PreviewSettings {
+  const p = isRecord(saved) ? saved : {}
+  const zoom = isRecord(p.mediaZoom) ? p.mediaZoom : {}
+  return {
+    fontSize: clampFont(p.fontSize),
+    mediaZoom: { image: parseSavedZoom(zoom.image), video: parseSavedZoom(zoom.video) },
+  }
+}
 
 /** Parses a saved settings string. */
 export function parseSettings(raw: string | null): Settings {
@@ -56,7 +78,7 @@ export function parseSettings(raw: string | null): Settings {
     (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], k in s && FAIL_CLOSED.includes(k) ? false : d[k])]),
   ) as unknown as FileOpsSettings
   const webBookmarks = parseBookmarks(json.webBookmarks)
-  return { fileOps, webBookmarks, webBookmarkSeq: bookmarkSeq(webBookmarks, json.webBookmarkSeq) }
+  return { fileOps, preview: parsePreview(json.preview), webBookmarks, webBookmarkSeq: bookmarkSeq(webBookmarks, json.webBookmarkSeq) }
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>

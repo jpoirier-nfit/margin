@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FileAction, ItemRecord, OpRecord } from './fileOps'
 import { baseNameRange, nameError } from './names'
-import { allSkipped, describe as text, errorText } from './opText'
+import { allSkipped, conflictTitle, describe as text, errorText } from './opText'
 
 const done = (from: string | null, to: string | null): ItemRecord => ({ from, to, outcome: 'done', replaced: null })
 const skipped = (from: string): ItemRecord => ({ from, to: null, outcome: 'skipped', replaced: null })
@@ -65,5 +65,16 @@ describe('names', () => {
     expect(baseNameRange('archive.tar.gz', false)).toEqual([0, 11])
     expect(baseNameRange('Makefile', false)).toEqual([0, 8])
     expect(baseNameRange('v1.2', true)).toEqual([0, 4])
+  })
+})
+
+describe('conflictTitle', () => {
+  it.each([
+    [false, false, '"a.md" already exists in "docs"'],
+    [false, true, '"a.md" already exists in "docs"'],
+    [true, false, '"a.md" already exists in "docs" (hidden in the tree)'],
+    [true, true, '"a.md" already exists in "docs"'],
+  ])('existing hidden %s, hidden files shown %s', (existingHidden, shown, title) => {
+    expect(conflictTitle('/r/a.md', '/r/docs', existingHidden, shown)).toBe(title)
   })
 })

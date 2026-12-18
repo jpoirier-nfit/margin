@@ -53,9 +53,14 @@ const SHORTCUTS: [string, string][] = [
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
   ['Cmd-W', 'Close the open file tab (not while typing in a field)'],
+  ['Cmd-T', 'New Files view of the current root, beside it (not while typing in a field)'],
+  ['Cmd-O', 'Open a folder as a new Files view beside the current one (not while typing in a field)'],
   ['Cmd-[', 'Back to the previous file, folder or root'],
   ['Cmd-]', 'Forward to the next file, folder or root'],
   ['Cmd-Up', 'Root the focused files pane at the folder above'],
+  ['Cmd-+, Cmd--, Cmd-0', 'Preview (after a click in it): larger, smaller, default text size; or zoom in, out, 100% on images and video'],
+  ['Cmd-scroll, pinch', 'Preview: text size for text, zoom for images and video'],
+  ['Scroll, Shift-scroll, drag', 'Images and video: zoom at the pointer, pan; drag pans a zoomed one (a video above its controls)'],
   ['Cmd-S', 'Save the note being edited'],
   ['Enter', 'Create the new note or folder named in the tree'],
   ['Click, Cmd-click, Shift-click', 'Select files in the tree; Cmd-A selects every row of the pane'],
@@ -81,11 +86,13 @@ export function ShortcutsHelp() {
       {open && (
         <>
           <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
-          <ul className="shortcuts">
-            {SHORTCUTS.map(([keys, what]) => (
-              <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
-            ))}
-          </ul>
+          <div className="shortcuts" role="dialog" aria-modal="true" aria-label="Shortcuts">
+            <ul className="shortcuts-list">
+              {SHORTCUTS.map(([keys, what]) => (
+                <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
+              ))}
+            </ul>
+          </div>
         </>
       )}
     </span>

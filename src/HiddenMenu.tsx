@@ -31,7 +31,7 @@ export function HiddenMenu() {
         />
       </label>
       <div className="dim hidden-help">
-        * and ? match within a name; a trailing / matches folders only. Hidden files stay in the tree, dimmed.
+        * and ? match within a name; a trailing / matches folders only; a line of only * and ? is ignored.
       </div>
     </div>
   )
