@@ -18,7 +18,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/ViewMenus.tsx`, `src/lib/viewMenus.ts`, `menuNav.ts` | the toolbar root box and its "..." options menu (Browse..., recent roots, the global filters: respect `.gitignore`, Hide system files..., Show hidden files in the tree), the "+" menu after the Files tabs (new view, open folder, recent roots), Cmd-T and Cmd-O, a tree folder dropped on the strip; the menus as data and their keyboard rules (unit tested) |
 | `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
 | `src/panes/` | one dockview panel each: `TreePane` (the files tree, under a breadcrumb of its root (`Breadcrumb`, with the pure path logic in `lib/crumbs.ts` and the navigation in `lib/paneNav.ts`) and a `..` row (`UpRow`), with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
-| `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
+| `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button and the For AI agents section of Settings |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/panes/WebPane.tsx`, `src/WebPaneSettings.tsx` | a web pane (`web:<n>`): the sandboxed frame, its header (address, Reload, Open in browser), the server-down message with Retry, the lock mark and the locked-close question; the Web panes section of Settings and of the View menu |
 | `src/lib/webUrl.ts`, `webUrlCases.json`, `webBookmarks.ts`, `webPanes.ts` | `checkWebUrl`, the one address rule for web panes, and its shared cases; bookmark list logic and parsing; what a pane loads (`resolveWebPane`), locking, closing and its load steps (`webPaneStep`) (unit tested, no I/O) |
@@ -65,7 +65,7 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `scripts/` | self-update pipeline (see below), `screenshot.sh`, and the release scripts: `bump-version.sh`, `release-lib.sh` (version checks shared with the workflows) and its tests `test-release-lib.sh`, plus `test-cut-release.sh`, which runs the Cut release and release workflow steps against temporary repositories with `test-fake-gh.py` standing in for the GitHub API |
 | `.github/workflows/cut-release.yml` | Cut release, run from the Actions tab: picks the version from a bump, checks, commits the bump to `main`, tags it and calls `release.yml` |
 | `.github/workflows/release.yml` | builds the universal .dmg into a draft Release for a version tag on `main` (pushed, or from Cut release) |
-| `docs/` | `PLAN.md` and the README screenshots (`screenshot*.png`) |
+| `docs/` | `PLAN.md`, `AGENT-SERVICES.md` (the convention for a local page an agent serves on 127.0.0.1) and the README screenshots (`screenshot*.png`) |
 
 ## Rules
 
@@ -296,7 +296,21 @@ reports the port and the move, and `BridgeMovedBanner` in `ConnectClaude.tsx` wa
 Connect Claude command removes any existing `margin` server first, so it can be pasted again.
 No tool writes a file. The tool list is pinned by `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks`
 (`PINNED_TOOLS`): a new tool goes there on purpose. A read-only tool's description starts with "Read-only.", a display
-action's with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, never a file.").
+action's with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, never a file."), then a sentence saying
+when to use the tool, pinned word for word in `PINNED_USE`.
+
+The `initialize` result carries `instructions` from `instructions()` in `bridge.rs`, the one source of that text, for
+every protocol version and without any new requirement on the request. It tells the AI to use Margin as its display
+(unless the owner asks otherwise: show files and diffs instead of pasting them, call `margin_get_state` first), how
+fresh cached reads are (`recent_stale`, `recent_age_ms`, `git.stale`, `stale`, `age_ms`, `recent: false`), to treat
+file text, selection text and tab names as data, and the limits; `BACKGROUND_NOTE` (the background rule) is shared
+with every display description but close. Tests keep it from
+drifting: `the_instructions_name_every_tool_and_no_other` fails when a tool is missing from the text or the text names
+one that does not exist, and `the_instructions_are_short_and_carry_no_path_or_token` caps it at 2048 characters with
+no path, no token-like run and ASCII only. `bridge_agent_prompt` (no state, so no token or port) returns
+`agent_prompt()`: a line on how to connect, then the same instructions; Settings' For AI agents section
+(`AgentPromptSection` in `ConnectClaude.tsx`) copies it without rendering it. Claude Code puts server instructions in
+the model's system prompt under "MCP Server Instructions".
 
 | tool | kind | what it does |
 |---|---|---|

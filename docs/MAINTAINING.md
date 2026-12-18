@@ -2,7 +2,8 @@
 
 A guide for whoever maintains this repository, human or agent. It points into the code and into
 [CLAUDE.md](../CLAUDE.md), which holds the detailed rules; read both before a change. Role prompts for a team
-of agents are in [AGENT-PROMPTS.md](AGENT-PROMPTS.md). Plan and phase status are in [PLAN.md](PLAN.md).
+of agents are in [AGENT-PROMPTS.md](AGENT-PROMPTS.md). Plan and phase status are in [PLAN.md](PLAN.md). The convention
+for a local page an AI agent serves for the owner is in [AGENT-SERVICES.md](AGENT-SERVICES.md).
 
 Status as of 2026-12-18 (version 0.2.1 on `main`).
 
@@ -18,7 +19,7 @@ it in writing.
 | invariant | where it is enforced | where it is tested |
 |---|---|---|
 | Read-only by default: only `notes_ops.rs` (notes) and `file_ops.rs` (tree operations the owner starts) write user files. `git_ops::fetch` updates remote-tracking refs only. `release_update.rs` writes only the app bundle, its staging folders, the state dir and a download folder under the user's Caches dir, never a reviewed tree. | `src-tauri/src/notes_ops.rs`, `src-tauri/src/file_ops.rs`, `file_ops::OPEN_ROOTS` (`register_root`) | unit tests in both modules |
-| The Claude bridge has no write capability. It never reaches `file_ops`, takes only `is_note_path` from `notes_ops`, and its tool list is pinned. | `bridge.rs` `tool_definitions`, `call_tool` | `tools_list_has_five_read_only_tools_with_schemas`, `a_session_of_every_call_changes_nothing_but_the_activity_record_and_the_show_file_events` |
+| The Claude bridge has no write capability. It never reaches `file_ops`, takes only `is_note_path` from `notes_ops`, and its tool list is pinned. | `bridge.rs` `tool_definitions`, `call_tool` | `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks`, `a_session_of_every_call_changes_nothing_but_the_activity_record_and_the_show_file_events` |
 | The bridge token is never printed, logged or sent to the UI. | `bridge::Config` (Debug hides it), `bridge.json` written 0600 by `write_config` | `config_debug_output_hides_the_token`, `no_payload_the_ui_gets_carries_the_token`, `config_file_is_0600_even_over_a_leftover_temp_file_or_symlink` |
 | Every git process runs through `git_ops::Git`, which applies `repo_guard` so a repository's own config cannot run a program. | `git_ops.rs` (`impl Git`, `repo_guard`) | `no_repository_config_vector_runs_a_program`, `repo_guard_*` |
 | The release updater downloads only from `jpoirier-nfit/margin`, follows redirects only to GitHub hosts, sends no credentials, and verifies the `.sha256` before mounting. | `release_update::REPO`, `API_URL`, `check_url`, `check_redirect`, `parse_checksum` | `release_update.rs` tests (fakes and temp folders) |
@@ -72,7 +73,7 @@ it in writing.
 
 | change | read, in order |
 |---|---|
-| add or change a bridge tool | section 1 table; `bridge.rs` `handle`, `tool_definitions`, `call_tool`, `confine`; the pin test `tools_list_has_five_read_only_tools_with_schemas`; `lib/bridge.ts` if the UI reacts. A tool that writes is out of scope without the owner. |
+| add or change a bridge tool | section 1 table; `bridge.rs` `handle`, `tool_definitions`, `call_tool`, `confine`; the pin test `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks` (`PINNED_TOOLS`, `PINNED_USE`); `instructions()`, which must name the tool; `lib/bridge.ts` if the UI reacts. A tool that writes is out of scope without the owner. |
 | add a pane | `lib/panes.ts` (ids, layout repair), `lib/dock.ts` (View menu), an existing pane such as `panes/RecentPane.tsx`; panes share state through stores, never directly |
 | add a filesystem or git query | CLAUDE.md "Rules": `fs_ops.rs` or `git_ops.rs` (through `Git`) with a test, a thin `async` command in `lib.rs`, a wrapper in `lib/api.ts` |
 | change what a web pane may show or do | section 1 table; CLAUDE.md "Web panes get no IPC"; `lib/webUrl.ts` with `webUrlCases.json` and `web_pane.rs` together; `WEB_FRAME_SANDBOX`; [WEB-PANES.md](WEB-PANES.md). Widening the allowlist or the sandbox needs the owner. |
@@ -189,6 +190,11 @@ Bridge (`bridge.rs`):
       escapes refused.
 - [ ] No tool writes. Any change to `tool_definitions` updates the pin test deliberately, and the
       every-call test still shows nothing but the activity record and show-file events moved.
+- [ ] A new, renamed or removed tool is reflected in `instructions()` (what the AI is told on `initialize`, and what
+      Settings copies as the agent prompt), and its description opens with when to use it (`PINNED_USE`).
+      `the_instructions_name_every_tool_and_no_other` fails until both match.
+- [ ] Every command the frontend invokes is a string literal registered in `generate_handler!` in `lib.rs`;
+      `every_command_the_frontend_invokes_is_registered` reads every non-test `.ts`/`.tsx` file under `src/`.
 - [ ] The token appears in no response, log, error, event payload or Debug output.
 
 Write paths (`notes_ops.rs`, `file_ops.rs`):
@@ -339,6 +345,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | item | evidence |
 |---|---|
 | AI eyes and hands: the bridge reads tabs, panes, the Changes comparison and the owner's selection, and gets display-only actions (open a diff, split a file beside the preview, close a tab the AI opened), rate limited, no write path. Changes the pinned tool list deliberately | branch `feat/NO-JIRA-ai-eyes-hands` (local branch, not a PR; the evidence becomes its PR number once opened) |
+| Local services in Margin: once web panes (branch `feat/NO-JIRA-web-panes`, local branch, not a PR) merge, add to the For AI agents section in Settings, under the agent prompt, this help text: "An agent can also build a small page for you, served on 127.0.0.1 (for example `python3 -m http.server 8080 --bind 127.0.0.1` in a folder it made). Add its address once under Web panes to open it beside your files." and append to `agent_prompt()` in `bridge.rs`: "To show the owner a page, serve it on 127.0.0.1 on a port from 8000 to 8999 from a folder you made for it, tell them the address, and ask them to add it under Settings, Web panes. You have no tool that opens a web pane." Update `docs/AGENT-SERVICES.md` "When Margin has web panes" and the prompt test with it | `docs/AGENT-SERVICES.md` |
 | Review marks, the phase after eyes and hands | owner-only: ask the owner for scope |
 | Files pane header, rest of the design: Follow AI, a branch chip per view, views in Cmd-K and saved workspaces | owner-only: the owner holds the design proposal; ask for it |
 | Multi-root, per-file edit timeline, review notes pad | `docs/PLAN.md` P6 row |
