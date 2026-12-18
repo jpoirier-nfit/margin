@@ -3002,4 +3002,28 @@ mod tests {
         let remaining = second["display_actions"]["remaining"].clone();
         assert_eq!(remaining, json!(DISPLAY_ACTIONS_PER_MINUTE));
     }
+
+    #[test]
+    fn get_state_asks_git_for_the_branch_once_per_ttl() {
+        use recent_cache::{Cache, LIMITS};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::create_dir(root.join(".git")).unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let brancher = {
+            let asked = asked.clone();
+            Arc::new(move |_: &str| {
+                asked.fetch_add(1, Ordering::SeqCst);
+                Some("main".to_string())
+            })
+        };
+        let cache = Cache::with(LIMITS, Arc::new(recent_cache::walk), brancher);
+        let snap = UiState { root: Some(root.to_string_lossy().into_owned()), ..Default::default() };
+        for _ in 0..3 {
+            let s = get_state(&snap, &Shared::default(), false, &cache).unwrap();
+            assert_eq!((s["git"]["branch"].clone(), s["git"]["stale"].clone()), (json!("main"), json!(false)));
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
 }
