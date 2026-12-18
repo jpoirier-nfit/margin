@@ -21,7 +21,7 @@ struct Slot<'a>(&'a AtomicUsize);
 
 impl<'a> Slot<'a> {
     fn take(count: &'a AtomicUsize) -> Option<Self> {
-        count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_PROBES).then_some(n + 1)).ok().map(|_| Slot(count))
+        count.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_PROBES).then_some(n + 1)).ok().map(|_| Slot(count))
     }
 }
 
