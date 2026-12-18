@@ -83,9 +83,15 @@ Works on macOS 12 or later, Apple silicon or Intel.
 Click **Check for update** in the toolbar. Margin asks GitHub for the latest published release and, if it is
 newer, shows the version with a link to its release notes and asks before installing anything. When you click
 **Install**, it downloads the .dmg, checks it against the checksum published with it, replaces the copy you are
-running, saves your open notes and restarts. If anything goes wrong, the copy you have stays as it was.
-Margin must be in a folder you can write to (your Applications folder on an admin account). Releases are not
-notarized by Apple, and the checksum only proves the download arrived whole, not who made it.
+running, saves your open notes and restarts. If a step fails, the copy you have stays as it was; in the rare
+case that the new copy is already in place and the old one cannot be kept, the message says where the old
+copy is. The copy it replaced is kept in `~/Library/Application Support/Margin/previous/Margin.app`: to go
+back, quit Margin and move that over Margin in Applications.
+
+Margin must be in a folder you can write to (your Applications folder on an admin account), not on the .dmg
+or another disk under `/Volumes/`. If macOS refuses the replacement, allow Margin under **System Settings >
+Privacy & Security > App Management**, or install the new .dmg by hand. Releases are not notarized by Apple,
+and the checksum only proves the download arrived whole, not who made it.
 
 ### Connect Claude (optional)
 

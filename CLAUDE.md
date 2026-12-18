@@ -83,9 +83,11 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
   the state dir, and a download folder in `~/Library/Caches/Margin/release-update/`.
 - **Network.** Margin reaches the network in three places only: `git_ops::fetch` (and the sign-in test), the
   bridge (127.0.0.1 only), and the release updater. The updater sends only unauthenticated HTTPS GETs to
-  `api.github.com` (`/repos/jpoirier-nfit/margin/releases/latest`) and to release downloads on `github.com`,
-  following redirects only to `objects.githubusercontent.com` and `release-assets.githubusercontent.com`; no
-  token, cookie or proxy, the API answer capped at 1 MiB, the .dmg at 500 MiB. Keep it that way.
+  `api.github.com` (`/repos/jpoirier-nfit/margin/releases/latest`; a redirect may lead only to
+  `api.github.com`) and to release downloads on `github.com` (a redirect may lead only to `github.com`,
+  `objects.githubusercontent.com` or `release-assets.githubusercontent.com`), at most 5 redirects, each https
+  on the default port with no user name in it; no token, cookie or proxy, the API answer capped at 1 MiB, the
+  .dmg at 500 MiB. Keep it that way.
 - A new filesystem query goes in `fs_ops.rs`, a git query in `git_ops.rs` run through `git_ops::Git`, each
   with a test, then a thin command in `lib.rs`,
   then a wrapper in `api.ts`. Tauri commands that do I/O are `async` so they stay off the main thread.
@@ -117,19 +119,34 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
   the app shows "Update failed".
 - Shipping to the installed app = merging to local `main`. Do that only when the owner says to ship.
   Work happens on a branch; `main` is what the installed app follows. Use the `ship-change` skill.
-- `task rollback` restores the previous installed build. `task agent:status` shows updater state.
+- `task rollback` restores the previous installed build of a local-checkout build. `task agent:status` shows
+  updater state.
 - A build whose checkout is gone (a downloaded .dmg) updates from GitHub instead (`update_mode` says
   `release`): Check for update reads the latest **published** release (drafts and pre-releases are invisible to
   it, so a release must be published first) and, only when it is newer than the running version and the owner
-  confirms, `install_release` fetches and checks the release again itself (the window sends no URL), downloads
+  confirms, `install_release` gets the confirmed tag and nothing else, fetches the release again and refuses
+  unless that tag is still the latest published one (the download URLs come from the pinned template). It
+  takes an exclusive lock in the download folder (a second copy of Margin gets "another copy is installing"),
+  detaches any image still mounted there and removes what an unfinished install left there and in
+  `.margin-update-<pid>-<nanos>` folders next to the app, then downloads
   `Margin_<version>_universal.dmg`, checks it against `Margin_<version>_universal.dmg.sha256`, mounts it
   read-only, requires exactly one `Margin.app` whose Info.plist says `com.jpoirier.margin` and that version,
   copies it next to the running bundle with `ditto`, runs `codesign --verify --deep --strict`, clears the
   quarantine mark, swaps it in with one `renamex_np(RENAME_SWAP)` and moves the old copy to
-  `previous/Margin.app`. The image is detached and the work folders removed on every path; any failure leaves
-  the running app as it was. It refuses a bundle it cannot write (for example `/Applications` for a standard
-  account), one run from the .dmg or from App Translocation, and a build with a local checkout. After saving
-  open notes it quits and reopens the new copy once this process has exited.
+  `previous/Margin.app`, replacing the copy there only once the move succeeded. Every tool run has a time limit
+  (120 s for `hdiutil attach`, `ditto` and `codesign`, 30 s for the rest). On a failure the image is detached,
+  the download and staging folders are removed and the running app is as it was, with one exception: when the
+  new copy is in place, the old one cannot be moved to `previous/` and swapping back fails as well, the new
+  version stays, the error names the staging folder holding the old copy, and that folder stays until the next
+  install removes it. A swap macOS refuses for permission (App Management on macOS 13 and later) says to allow
+  Margin under System Settings > Privacy & Security > App Management or to install the .dmg by hand. It refuses
+  a bundle it cannot write (for example `/Applications` for a standard account), any bundle under `/Volumes/`
+  or run through App Translocation, and a build with a local checkout. Once an install finished, the process
+  installs nothing more and Check for update offers the restart. After saving open notes it quits and reopens
+  the new copy once this process has exited.
+- On a downloaded build the replaced copy is `~/Library/Application Support/Margin/previous/Margin.app`;
+  `scripts/rollback.sh` needs a checkout, so such a user restores it by hand: quit Margin, then move
+  `previous/Margin.app` over the app in Applications in Finder.
 - Releases are ad hoc signed and not notarized. The checksum guards against a corrupt or partial download,
   not against a compromised release: whoever can publish a release can publish a matching checksum.
 - The window position, size, maximized and fullscreen state come from `tauri-plugin-window-state`, saved on a normal quit to
@@ -172,6 +189,12 @@ Releases are built from `main` only, and a release is never published automatica
    needs.
 5. The run's summary shows the bump, the old and new version, the commit and tag, and links the draft.
    Review it, then publish it in GitHub. Downloaded copies see it only once it is published.
+6. Before cutting the first release that contains the release updater, run
+   `npx tauri build --target universal-apple-darwin` once on a Mac: the x86_64 half of `aws-lc-sys` has not
+   been built anywhere else.
+7. Try the first in-app update by hand on a real install (a published release, a copy in `/Applications`
+   installed from the previous .dmg) before telling anyone it works: App Management and Gatekeeper on a real
+   machine are not covered by the tests.
 
 To bump by hand instead, `task bump-version -- X.Y.Z` sets every version file and refuses a version that is
 not greater than the current one. It does not commit, and on any failure or Ctrl-C it puts every version
