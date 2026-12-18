@@ -26,7 +26,7 @@ import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import { SplitPane } from './panes/SplitPane'
-import { addPane, addFilesPane, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
+import { addPane, addFilesPane, capSplitPanes, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
 import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, SPLIT_PANE, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
@@ -125,6 +125,7 @@ export default function App() {
     } catch {
       defaultLayout(e.api)
     }
+    capSplitPanes(e.api)
     ensureLockedPanes(e.api)
     guardLockedPanes(e.api)
     applyMinimums(e.api)

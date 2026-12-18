@@ -1,17 +1,17 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
-  closeAiTab, editingUnsaved, expand, getApp, isAiTab, openFile, setTabNotice, type AppState,
+  closeAiTab, editingNote, expand, getApp, isAiTab, openFile, setTabNotice, type AppState,
 } from './store'
 import { noteActivity, type Activity } from './presence'
 import type { BridgeStatus } from './bridgeNotice'
-import { rev, type RefSel } from './compare'
+import type { RefSel } from './compare'
 import { closeSplitPanes, getDock, openSplitPane, splitPath } from './dock'
 import { isNote, kindOf } from './fileKind'
-import { getGit, selectionFor, setBase, showDiff, type GitState } from './gitStore'
+import { getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
 import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
 import { dropSelectionUnlessShown } from './selection'
-import { isHiddenTab, isUnder } from './tabs'
+import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
 
 const DEBOUNCE_MS = 300
 
@@ -48,11 +48,6 @@ function gitView(app: AppState, g: GitState) {
   return { repo: app.repo, base: refText(sel.base), compare: refText(sel.compare), mode: sel.mode, diffFile: g.viewMode === 'diff' ? g.viewPath : null }
 }
 
-/** Whether the owner is typing in an unsaved note, by the store or by what the editor shows. */
-function typingInUnsavedNote(app: AppState, editorDirty: boolean): boolean {
-  return editingUnsaved(app) || (editorDirty && app.editPath !== null && app.editPath === app.selected)
-}
-
 /** What the bridge's `margin_get_state` reads: the UI as shown, never note text or a token. */
 export function bridgeSnapshot(editorDirty = noteIsDirty()) {
   const app = getApp()
@@ -87,12 +82,13 @@ export function bridgeSnapshot(editorDirty = noteIsDirty()) {
     dirty: hasUnsavedNotes(app, editorDirty),
     pinned: app.pinned.filter((p) => typeof p === 'string'),
     dirtyNotes: [...app.dirtyNotes, ...editorNote],
-    editingUnsaved: typingInUnsavedNote(app, editorDirty),
+    editingNote: editingNote(app),
     tabs,
     panes,
     focusedPane,
     gitView: gitView(app, g),
     splitCap: MAX_SPLIT_PANES,
+    tabCap: MAX_TABS,
   }
 }
 
@@ -115,6 +111,8 @@ export function openFromBridge(path: string, background = false) {
 export interface DisplayRequest {
   action?: 'open' | 'diff' | 'split' | 'close'
   path: string
+  /** The repository holding `path`, for `diff`. */
+  repo?: string
   base?: string | null
   direction?: 'right' | 'below'
   background?: boolean
@@ -122,21 +120,22 @@ export interface DisplayRequest {
 
 /**
  * Carries out a display action. The backend checked the path and the rules already; this checks again that the path
- * is under the open folder, opens in the background while the owner types in an unsaved note, and closes only what
- * the AI opened.
+ * is under the open folder (and a diff's under its repository), opens in the background while the owner has a note
+ * open in the editor, never closes the owner's tabs to make room, and closes only what the AI opened.
  */
 export function handleDisplay(req: DisplayRequest) {
   const app = getApp()
   if (typeof req?.path !== 'string' || !app.root || !isUnder(app.root, req.path)) return
   const path = req.path
-  const background = req.background === true || typingInUnsavedNote(app, noteIsDirty())
+  const background = req.background === true || editingNote(app)
   switch (req.action ?? 'open') {
     case 'open':
       return openFromBridge(path, background)
     case 'diff':
-      if (typeof req.base === 'string' && req.base) setBase(rev(req.base))
+      if (typeof req.repo !== 'string' || !isUnder(req.repo, path)) return
       openFromBridge(path, background)
-      return showDiff(path)
+      if (getApp().tabs.tabs.some((t) => t.path === path)) showAiDiff(path, req.repo, typeof req.base === 'string' && req.base ? req.base : null)
+      return
     case 'split':
       if (openSplitPane(path, req.direction === 'below' ? 'below' : 'right', background) === 'full')
         setTabNotice(`The AI asked for another split pane; Margin shows at most ${MAX_SPLIT_PANES}.`)

@@ -8,12 +8,12 @@ vi.mock('./api', () => ({
     listDir: async () => [],
     watchRoot: async () => undefined,
     gitStatus: async () => ({}),
-    gitRepoRoot: async () => repo.root,
+    gitRepoRoot: async (path: string) => repo.roots.find((r) => path === r || path.startsWith(`${r}/`)) ?? null,
     gitReposUnder: async () => ({ repos: [], truncated: false }),
     gitCancelRepoScan: async () => undefined,
   },
 }))
-const repo = vi.hoisted(() => ({ root: null as string | null }))
+const repo = vi.hoisted(() => ({ roots: [] as string[] }))
 const notes = vi.hoisted(() => ({ unsaved: [] as string[] }))
 vi.mock('./noteSaver', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./noteSaver')>()),
@@ -99,7 +99,7 @@ beforeEach(async () => {
   vi.spyOn(performance, 'now').mockImplementation(() => perf)
   storage.clear()
   notes.unsaved = []
-  repo.root = null
+  repo.roots = []
   tauri.invoked = []
   tauri.handlers.clear()
   vi.resetModules()
@@ -207,13 +207,15 @@ describe('the panes and tabs the bridge reads', () => {
     expect(pane).toEqual({ id: 'split:1', kind: 'split', path: CODE, openedBy: 'ai', focused: true, visible: true })
   })
 
-  it('reports the note being typed in and its unsaved edits', () => {
+  it('reports the note in the editor, saved or not, and its unsaved edits', () => {
     typingInNote()
     const snap = b.bridgeSnapshot(false)
-    expect([snap.editingUnsaved, snap.dirtyNotes, snap.dirty]).toEqual([true, [NOTE], true])
+    expect([snap.editingNote, snap.dirtyNotes, snap.dirty, snap.tabCap]).toEqual([true, [NOTE], true, 20])
     s.setNoteDirty(NOTE, false)
-    expect(b.bridgeSnapshot(false).editingUnsaved).toBe(false)
-    expect(b.bridgeSnapshot(true)).toMatchObject({ editingUnsaved: true, dirtyNotes: [NOTE] })
+    expect(b.bridgeSnapshot(false)).toMatchObject({ editingNote: true, dirtyNotes: [] })
+    expect(b.bridgeSnapshot(true)).toMatchObject({ editingNote: true, dirtyNotes: [NOTE] })
+    s.setEditPath(null)
+    expect(b.bridgeSnapshot(false).editingNote).toBe(false)
   })
 })
 
@@ -233,30 +235,52 @@ describe('the display actions', () => {
   })
 
   it('diff opens the file in an AI tab on its diff tab', () => {
-    b.handleDisplay({ action: 'diff', path: CODE })
+    b.handleDisplay({ action: 'diff', path: CODE, repo: '/a' })
     expect(tab(CODE)).toEqual({ path: CODE, permanent: true, source: 'claude' })
     expect(s.getApp().selected).toBe(CODE)
     expect([g.getGit().viewMode, g.getGit().viewPath]).toEqual(['diff', CODE])
     expect(snapTab(CODE)?.kind).toBe('diff')
   })
 
-  it('diff with a base sets the Changes pane\'s compare base, which the bridge then reports', async () => {
-    storage.set('margin.git.v1', JSON.stringify({ selections: { '/a': { base: { kind: 'rev', value: 'main' }, compare: { kind: 'worktree' }, mode: 'since_fork' } } }))
-    repo.root = '/a'
+  it('diff with a base shows that base on the diff tab of the file\'s own repository and leaves every saved comparison alone', async () => {
+    const saved = JSON.stringify({ selections: { '/a/r1': { base: { kind: 'rev', value: 'main' }, compare: { kind: 'worktree' }, mode: 'since_fork' } } })
+    storage.set('margin.git.v1', saved)
+    repo.roots = ['/a/r1', '/a/r2']
     vi.resetModules()
     s = await import('./store')
     b = await import('./bridge')
     g = await import('./gitStore')
+    d = await import('./dock')
+    d.setDock(dock as unknown as DockviewApi)
     await s.setRoot('/a')
+    s.openFile('/a/r1/x.ts', true)
     await s.updateRepo(true)
-    expect(b.bridgeSnapshot(false).gitView).toEqual({ repo: '/a', base: 'main', compare: 'worktree', mode: 'since_fork', diffFile: null })
-    b.handleDisplay({ action: 'diff', path: CODE, base: 'release/2' })
-    expect(b.bridgeSnapshot(false).gitView).toEqual({ repo: '/a', base: 'release/2', compare: 'worktree', mode: 'since_fork', diffFile: CODE })
+    expect(s.getApp().repo).toBe('/a/r1')
+    const before = JSON.stringify(g.getGit().selections)
+
+    b.handleDisplay({ action: 'diff', path: '/a/r2/y.ts', repo: '/a/r2', base: 'v9' })
+    expect(g.getGit().aiDiff).toEqual({ path: '/a/r2/y.ts', repo: '/a/r2', base: 'v9' })
+    expect([g.getGit().viewMode, g.getGit().viewPath]).toEqual(['diff', '/a/r2/y.ts'])
+    await s.updateRepo(true)
+    expect(JSON.stringify(g.getGit().selections)).toBe(before)
+    expect(storage.get('margin.git.v1')).not.toContain('v9')
+    expect(g.getGit().selections['/a/r2']).toBeUndefined()
+
+    b.handleDisplay({ action: 'diff', path: '/a/r2/y.ts', repo: '/a/r2' })
+    expect(g.getGit().aiDiff).toBeNull()
+  })
+
+  it('diff is ignored unless the file is inside the repository it names and the open folder', () => {
+    b.handleDisplay({ action: 'diff', path: CODE, repo: '/a/other' })
+    b.handleDisplay({ action: 'diff', path: CODE })
+    b.handleDisplay({ action: 'diff', path: '/b/x.ts', repo: '/b' })
+    expect(s.getApp().tabs.tabs).toEqual([])
+    expect(g.getGit().viewMode).toBe('file')
   })
 
   it('open in the background while the owner types in an unsaved note: the note stays in front and in the editor', () => {
     typingInNote()
-    for (const action of ['open', 'diff'] as const) b.handleDisplay({ action, path: action === 'open' ? CODE : OTHER })
+    for (const action of ['open', 'diff'] as const) b.handleDisplay({ action, path: action === 'open' ? CODE : OTHER, repo: '/a' })
     b.handleDisplay({ action: 'split', path: CODE, direction: 'right' })
     const app = s.getApp()
     expect([app.selected, app.tabs.active, app.editPath]).toEqual([NOTE, NOTE, NOTE])
@@ -267,12 +291,61 @@ describe('the display actions', () => {
     expect(app.expanded).not.toContain('/a/src')
   })
 
-  it('open comes to the front when the note being edited has no unsaved edits', () => {
-    s.openFile(NOTE, true)
-    s.setEditPath(NOTE)
+  it('stays in the background after autosave, while the note is still in the editor, and comes to the front after Done', () => {
+    typingInNote()
+    s.setNoteDirty(NOTE, false)
     b.handleDisplay({ action: 'open', path: CODE })
-    expect(s.getApp().selected).toBe(CODE)
+    expect(s.getApp().selected).toBe(NOTE)
+    s.setEditPath(null)
+    b.handleDisplay({ action: 'open', path: OTHER })
+    expect(s.getApp().selected).toBe(OTHER)
     expect(s.getApp().expanded).toContain('/a/src')
+  })
+
+  it('at the tab cap an AI open never closes the owner\'s tabs: it is refused with a notice', () => {
+    for (let i = 0; i < 20; i++) s.openFile(`/a/user${i}.ts`, true)
+    const before = s.getApp().tabs.tabs.map((t) => t.path)
+    b.handleDisplay({ action: 'open', path: CODE })
+    expect(s.getApp().tabs.tabs.map((t) => t.path)).toEqual(before)
+    expect(s.getApp().tabNotice).toContain('your tabs fill every place')
+    typingInNote()
+    b.handleDisplay({ action: 'diff', path: OTHER, repo: '/a' })
+    expect(tab(OTHER)).toBeUndefined()
+    expect(g.getGit().viewMode).toBe('file')
+    expect(s.getApp().tabs.tabs).toHaveLength(20)
+  })
+
+  it('at the tab cap an AI open replaces the oldest tab the AI opened', () => {
+    b.handleDisplay({ action: 'open', path: '/a/ai-old.ts' })
+    for (let i = 0; i < 19; i++) s.openFile(`/a/user${i}.ts`, true)
+    b.handleDisplay({ action: 'open', path: CODE })
+    expect(tab('/a/ai-old.ts')).toBeUndefined()
+    expect(tab(CODE)?.source).toBe('claude')
+    expect(s.getApp().tabs.tabs.filter((t) => t.source !== 'claude')).toHaveLength(19)
+    expect(s.getApp().tabNotice).toContain('ai-old.ts')
+  })
+
+  it('a file the owner opens deliberately becomes theirs, by a double click on its tab too', () => {
+    b.handleDisplay({ action: 'open', path: CODE })
+    b.handleDisplay({ action: 'open', path: OTHER })
+    s.openFile(CODE)
+    expect(tab(CODE)?.source).toBe('claude')
+    s.openFile(CODE, true)
+    expect(tab(CODE)).toEqual({ path: CODE, permanent: true })
+    expect(s.closeAiTab(CODE)).toBe('not-ai')
+    s.claimFileTab(OTHER)
+    expect(tab(OTHER)).toEqual({ path: OTHER, permanent: true })
+    b.handleDisplay({ action: 'open', path: OTHER })
+    expect(tab(OTHER)?.source).toBeUndefined()
+  })
+
+  it('close of one split pane leaves the others, and a restored layout is cut to the split cap', () => {
+    for (const path of [CODE, OTHER]) b.handleDisplay({ action: 'split', path, direction: 'right' })
+    b.handleDisplay({ action: 'close', path: CODE })
+    expect(splits().map((x) => x.params?.path)).toEqual([OTHER])
+    for (let i = 0; i < 4; i++) dock.addPanel({ id: `split:${10 + i}`, params: { path: `/a/s${i}.ts` } })
+    d.capSplitPanes(dock as unknown as DockviewApi)
+    expect(splits().map((x) => x.id)).toEqual(['split:2', 'split:10', 'split:11'])
   })
 
   it('a background request from the backend stays in the background', () => {

@@ -121,12 +121,14 @@ and paste again.
   you hid), the comparison in the Changes pane, and the text you have selected in the preview or a split pane, with
   its file and line numbers. Only the first 8 KB of a selection is passed on. The selection stays in Margin's memory
   while it is on screen: it is never saved or logged, and it is gone once you switch files or close the tab.
-- **What Claude can do.** Only change what Margin shows: open a file in a tab, open a file's diff against the
-  Changes pane's base (it may pick another base, as you could), open a file in a pane to the right of or below the
-  preview (at most three), and close a tab or pane it opened itself. It never writes, moves or deletes a file, never
-  closes a tab you opened or pinned, and never closes a note with unsaved edits. Every tab and pane it opens carries
-  the spark. While you are typing in a note with unsaved changes, what it opens goes to the background so your note
-  keeps the keyboard. It is limited to 60 of these actions a minute. You can close anything it opened, the usual way.
+- **What Claude can do.** Only change what Margin shows: open a file in a tab, open a file's diff (against the
+  Changes pane's base, or against a base it names, on that diff tab only: your Changes pane keeps its own), open a
+  file in a pane to the right of or below the preview (at most three), and close a tab or pane it opened itself. It
+  never writes, moves or deletes a file, never closes a tab you opened or pinned, not even to make room when your
+  tabs fill all 20 places (it is told no instead), and never closes a note with unsaved edits. Every tab and pane it
+  opens carries the spark. While a note is open in the editor, what it opens goes to the background so your note
+  keeps the keyboard. It is limited to 60 of these actions a minute. You can close anything it opened, the usual
+  way, and a file you open yourself (double-click it, or its tab) becomes yours, spark gone.
 
 ---
 

@@ -19,7 +19,9 @@ const LANG: Record<string, string> = {
   kt: 'kotlin', cs: 'csharp', h: 'c', hpp: 'cpp', patch: 'diff',
 }
 
-function Code({ text, path }: { text: string; path: string }) {
+/** `fileLines` says the text shown is the file's own text line for line (not pretty-printed): only then can a selection
+ *  in it report line numbers (`data-file-lines`, read by `selectionDom.ts`). */
+function Code({ text, path, fileLines = true }: { text: string; path: string; fileLines?: boolean }) {
   const html = useMemo(() => {
     if (!canHighlight(text.length)) return null
     const ext = extOf(path).replace(/^\./, '')
@@ -52,9 +54,9 @@ function Code({ text, path }: { text: string; path: string }) {
       {flash && <div className="jump-line" style={flash} />}
       <pre className="gutter">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
       {html === null ? (
-        <pre className="src">{text}</pre>
+        <pre className="src" data-file-lines={fileLines || undefined}>{text}</pre>
       ) : (
-        <pre className="src hljs" dangerouslySetInnerHTML={{ __html: html }} />
+        <pre className="src hljs" data-file-lines={fileLines || undefined} dangerouslySetInnerHTML={{ __html: html }} />
       )}
     </div>
   )
@@ -151,7 +153,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   return (
     <>
       {note}
-      <Code text={text} path={path} />
+      <Code text={text} path={path} fileLines={text === file.content} />
     </>
   )
 }

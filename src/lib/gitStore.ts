@@ -31,6 +31,9 @@ export interface GitState {
   /** The preview shows the diff tab only for `viewPath`. */
   viewMode: ViewMode
   viewPath: string | null
+  /** A diff the AI asked for with its own base: that file's Diff tab compares `base` with the working tree of
+   *  `repo`, whatever the Changes pane compares. In memory only; the owner's selections never change for it. */
+  aiDiff: AiDiff | null
   // persisted
   selections: Record<string, Selection>
   reviewed: Record<string, string>
@@ -62,6 +65,7 @@ let state: GitState = {
   lastSync: 0,
   viewMode: 'file',
   viewPath: null,
+  aiDiff: null,
   selections: {},
   reviewed: {},
   autoSync: false,
@@ -251,6 +255,17 @@ export function setViewMode(viewMode: ViewMode) {
 
 /** Puts `absPath` on its diff tab, shown whenever its tab is in front. */
 export const showDiff = (absPath: string) => set({ viewMode: 'diff', viewPath: absPath })
+
+export interface AiDiff {
+  path: string
+  repo: string
+  base: string
+}
+
+/** Puts `absPath` on its diff tab for the AI. With `base`, the tab compares that base with `repo`'s working tree;
+ *  without, it shows the Changes pane's comparison. One AI base at a time. */
+export const showAiDiff = (absPath: string, repo: string, base: string | null) =>
+  set({ viewMode: 'diff', viewPath: absPath, aiDiff: base ? { path: absPath, repo, base } : null })
 
 /** Selects a file and opens it on its diff tab. */
 export function openDiff(absPath: string, permanent = false) {

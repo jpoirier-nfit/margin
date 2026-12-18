@@ -19,7 +19,7 @@ import {
 } from './treePanes'
 import { nextTreePaneId, TREE_PANE } from './panes'
 import {
-  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, isClaudeTab, isHiddenTab, isUnder, moveTab, openTab, openTabInBackground,
+  claimTab, closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, isClaudeTab, isHiddenTab, isUnder, moveTab, openTab, openTabInBackground,
   promoteTab, restoreTabs, toSaved, unmarkTab, type OpenResult, type SavedTabs, type Tabs,
 } from './tabs'
 import { aiActive } from './presence'
@@ -336,16 +336,16 @@ function roomNotice({ closedClaudeTab, closedHiddenTab }: OpenResult): string | 
 export function openFile(path: string, permanent = false, source?: 'claude', background = false) {
   if (!state.root) return background ? undefined : set({ selected: path })
   const opened = background ? openTabInBackground(state.tabs, path, protection(), source) : openTab(state.tabs, path, permanent, protection(), source)
-  if (opened.refused) return set({ tabNotice: REFUSED_NOTICE })
+  if (opened.refused)
+    return set({ tabNotice: source === 'claude' ? `The AI asked to open "${path.slice(path.lastIndexOf('/') + 1)}", but your tabs fill every place and Margin never closes them for the AI.` : REFUSED_NOTICE })
   const tabNotice = roomNotice(opened)
   if (background) return set({ tabs: opened.tabs, tabNotice })
   set({ tabs: opened.tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
 }
 
-/** Whether the owner is typing in a note: the shown file is the note in the editor and it has unsaved edits.
- *  Bridge display actions then open in the background. */
-export const editingUnsaved = (app: Pick<AppState, 'editPath' | 'selected' | 'dirtyNotes'>) =>
-  app.editPath !== null && app.editPath === app.selected && app.dirtyNotes.includes(app.editPath)
+/** Whether the owner has a note open in the editor: the shown file is the note being edited, saved or not (autosave
+ *  saves a second after typing stops). Bridge display actions then open in the background. */
+export const editingNote = (app: Pick<AppState, 'editPath' | 'selected'>) => app.editPath !== null && app.editPath === app.selected
 
 /** Whether a tab counts as the AI's: Claude opened it and the owner has not pinned the file. */
 export const isAiTab = (app: Pick<AppState, 'pinned'>, tab: { path: string; source?: 'claude' }) =>
@@ -367,6 +367,12 @@ export function closeAiTab(path: string): 'closed' | 'not-ai' | 'unsaved' | 'non
 export const setTabNotice = (tabNotice: string | null) => set({ tabNotice })
 
 export const select = (selected: string | null) => (selected ? openFile(selected) : set({ selected }))
+
+/** Makes a tab the owner's: a double click on it. */
+export const claimFileTab = (path: string) => {
+  const tabs = claimTab(state.tabs, path)
+  if (tabs !== state.tabs) set({ tabs })
+}
 
 /** Makes an open tab permanent. */
 export const keepTab = (path: string) => {

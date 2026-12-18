@@ -85,6 +85,11 @@ export function openSplitPane(path: string, direction: 'right' | 'below', backgr
   return 'opened'
 }
 
+/** Closes the split panes past the first `MAX_SPLIT_PANES` in the layout: a restored layout never holds more than the cap. */
+export function capSplitPanes(api: Pick<DockviewApi, 'panels' | 'removePanel'>) {
+  api.panels.filter((p) => isSplitPane(p.id)).slice(MAX_SPLIT_PANES).forEach((p) => api.removePanel(p))
+}
+
 /** Closes every split pane showing `path`; returns how many closed. */
 export function closeSplitPanes(path: string): number {
   if (!dock) return 0
