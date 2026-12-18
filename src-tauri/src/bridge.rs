@@ -539,7 +539,8 @@ diff; read the selection before asking what the owner means.
 Limits: no tool writes a file, so make changes with your own tools; Margin only shows them. At most \
 {DISPLAY_ACTIONS_PER_MINUTE} display actions a minute. A display result means Margin was asked: the UI checks again \
 and may refuse, so read margin_get_state to see what it shows. margin_close_my_tab closes only what you opened; you \
-never close the owner's tabs. While the owner is typing in a note, what you open goes to the background. Paths are \
+never close the owner's tabs. While the owner has a note open in the editor, what you open goes \
+to the background. Paths are \
 absolute or relative to the open folder."
     )
 }
