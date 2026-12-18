@@ -129,13 +129,13 @@ export function viewKey(e: Keyish & { repeat?: boolean; isComposing?: boolean },
 }
 
 /** Runs the view key `e` stands for; false when it is not one, so the event is left alone. A Cmd-O while a picker
- *  is open is swallowed. */
+ *  is open is swallowed: `pickFolder` shows one picker at a time. */
 export function handleViewKey(e: Keyish & { repeat?: boolean; isComposing?: boolean; preventDefault: () => void }, ctx: KeyContext): boolean {
   const cmd = viewKey(e, ctx)
   if (!cmd) return false
   e.preventDefault()
   if (cmd === 'newView') newViewHere()
-  else if (!picking) void pickFolderAsView()
+  else void pickFolderAsView()
   return true
 }
 
