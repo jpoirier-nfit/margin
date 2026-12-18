@@ -1,0 +1,122 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
+
+import { applyOp, emptyPane, loadedOf, PALETTE, reload, type PaneModel, type PaneOp } from '../lib/paneControl'
+import { cellAt, colourOf, layout, PaneOverlay, type Measured } from './PaneOverlay'
+
+const TEXT = 'fn main() {\n\tlet x = 1;\n}\n'
+/** Line 1 at y 8, 18 px rows, text from x 40, 7 px cells, a 400 x 200 pane. */
+const SOURCE: Measured = {
+  geometry: { view: 'source', lineTop: 8, lineHeight: 18, clientHeight: 200, scrollHeight: 400, scrollTop: 0 },
+  metrics: { lineTop: 8, lineHeight: 18, textLeft: 40, charWidth: 7, contentWidth: 600, paneWidth: 400, paneHeight: 200 },
+  paneWidth: 400,
+  paneHeight: 200,
+}
+const RENDERED: Measured = { ...SOURCE, geometry: { ...SOURCE.geometry, view: 'rendered' }, metrics: null }
+
+const pane = (...ops: PaneOp[]): PaneModel =>
+  ops.reduce((m, op) => applyOp(m, op, null).model, reload(emptyPane(), loadedOf(TEXT, TEXT.length, false, false)))
+const hl = (id: string, line: number, more: object = {}): PaneOp => ({ op: 'highlight', id, line, toLine: line, startCol: null, endCol: null, colour: 'yellow', note: null, ...more })
+const draw = (id: string, shape: 'arrow' | 'box' | 'underline' | 'polyline' | 'label', points: object[], more: object = {}): PaneOp =>
+  ({ op: 'draw', id, shape, anchor: 'lines', points, colour: 'red', width: 2, text: null, ...more }) as PaneOp
+
+describe('cellAt', () => {
+  it('counts characters as cells, a tab to the next multiple of 8, and past the end one cell each', () => {
+    expect(cellAt('abc', 2)).toBe(2)
+    expect(cellAt('\tx', 1)).toBe(8)
+    expect(cellAt('ab\tx', 3)).toBe(8)
+    expect(cellAt('ab', 5)).toBe(5)
+    expect(cellAt('abc', 1.5)).toBe(1.5)
+    expect(cellAt('é😀x', 2)).toBe(2)
+  })
+})
+
+describe('layout', () => {
+  it('puts a line highlight on its rows across the text, with a bar, from real line geometry', () => {
+    const { lines, pane: fixed } = layout(pane(hl('h', 2, { toLine: 3 })), SOURCE)
+    expect(lines[0]).toMatchObject({ kind: 'rect', key: 'h:h', x: 36, y: 8 + 18, w: 600 - 36, h: 36, colour: PALETTE.yellow })
+    expect(lines[1]).toMatchObject({ key: 'h:h:bar', w: 3, h: 36 })
+    expect(fixed).toEqual([])
+  })
+
+  it('puts a span highlight on its characters, a tab counted in cells, and its note after the line', () => {
+    const { lines } = layout(pane(hl('s', 2, { startCol: 2, endCol: 4, note: 'x is set here' })), SOURCE)
+    // Line 2 is "\tlet x = 1;": column 1 is the tab (cells 0-8), columns 2-4 are "let" (cells 8-11).
+    expect(lines[0]).toMatchObject({ key: 'h:s', x: 40 + 8 * 7, w: 3 * 7, y: 26, h: 18 })
+    const note = lines.find((i) => i.kind === 'text')!
+    expect(note).toMatchObject({ key: 'h:s:note', text: 'x is set here' })
+    expect(note.kind === 'text' && note.x).toBeGreaterThan(40 + 18 * 7)
+  })
+
+  it('draws an arrow between line points with a head at the end, and a box over whole lines', () => {
+    const { lines } = layout(pane(draw('a', 'arrow', [{ line: 1, col: 0 }, { line: 3, col: 2 }]), draw('b', 'box', [{ line: 1, col: 0 }, { line: 2, col: 0 }], { colour: 'blue' })), SOURCE)
+    const [shaft, tip, box] = lines
+    expect(shaft).toMatchObject({ kind: 'path', key: 'd:a', colour: PALETTE.red, width: 2, fill: false })
+    expect(shaft.kind === 'path' && shaft.d.startsWith('M40 17L')).toBe(true)
+    expect(tip).toMatchObject({ kind: 'path', key: 'd:a:head', fill: true })
+    expect(tip.kind === 'path' && tip.d.startsWith('M54 53')).toBe(true)
+    expect(box).toMatchObject({ kind: 'rect', key: 'd:b', x: 36, y: 8, w: 560, h: 36, fill: 0, stroke: 2, colour: PALETTE.blue })
+  })
+
+  it('underlines a whole line or a part of it, and draws a polyline through its points', () => {
+    const { lines } = layout(pane(
+      draw('u', 'underline', [{ line: 1, col: 0 }, { line: 1, col: 0 }]),
+      draw('v', 'underline', [{ line: 1, col: 3 }, { line: 1, col: 7 }]),
+      draw('p', 'polyline', [{ line: 1, col: 0 }, { line: 2, col: 1 }, { line: 3, col: 0 }]),
+    ), SOURCE)
+    expect(lines.map((i) => (i.kind === 'path' ? i.d : ''))).toEqual(['M40 25L117 25', 'M61 25L89 25', 'M40 17L96 35L40 53'])
+  })
+
+  it('anchors pane shapes to the pane, and draws no line anchors outside the source view', () => {
+    const model = pane(
+      { op: 'draw', id: 'l', shape: 'label', anchor: 'pane', points: [{ x: 0.5, y: 0.25 }], colour: 'green', width: 2, text: 'look here' },
+      hl('h', 1),
+      draw('a', 'arrow', [{ line: 1, col: 0 }, { line: 2, col: 0 }]),
+    )
+    const source = layout(model, SOURCE)
+    expect(source.pane.find((i) => i.kind === 'text')).toMatchObject({ x: 204, text: 'look here' })
+    expect(source.lines.length).toBeGreaterThan(0)
+    const rendered = layout(model, RENDERED)
+    expect(rendered.lines).toEqual([])
+    expect(rendered.pane.map((i) => i.key)).toEqual(['d:l:bg', 'd:l'])
+    expect(layout(model, null)).toEqual({ lines: [], pane: [] })
+  })
+
+  it('maps only palette names to colours: anything else draws grey', () => {
+    expect(colourOf('purple')).toBe(PALETTE.purple)
+    for (const bad of ['#ff0000', 'url(javascript:alert(1))', 'toString', '__proto__', 'constructor']) expect(colourOf(bad)).toBe(PALETTE.grey)
+    const forged: PaneModel = { ...pane(), highlights: [{ id: 'f', line: 1, toLine: 1, startCol: null, endCol: null, colour: 'url(x)' as never, note: null }] }
+    const html = renderToStaticMarkup(<PaneOverlay model={forged} measured={SOURCE} layer="lines" />)
+    expect(html).not.toContain('url(x)')
+    expect(html).toContain(PALETTE.grey)
+  })
+})
+
+describe('PaneOverlay', () => {
+  it('renders notes and labels as text, never as markup', () => {
+    const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>'
+    const model = pane(hl('h', 1, { note: evil }), { op: 'draw', id: 'l', shape: 'label', anchor: 'lines', points: [{ line: 2, col: 0 }], colour: 'red', width: 2, text: '<b>bold</b>' })
+    const html = renderToStaticMarkup(<PaneOverlay model={model} measured={SOURCE} layer="lines" />)
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;')
+    expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;')
+    expect(html).not.toContain('<script')
+    expect(html).not.toContain('<b>')
+    expect(html).not.toContain('<img')
+  })
+
+  it('draws each layer in its own svg that ignores the pointer, and nothing without a model or shapes', () => {
+    const model = pane(hl('h', 1), { op: 'draw', id: 'p', shape: 'polyline', anchor: 'pane', points: [{ x: 0, y: 0 }, { x: 1, y: 1 }], colour: 'blue', width: 3, text: null })
+    const lines = renderToStaticMarkup(<PaneOverlay model={model} measured={SOURCE} layer="lines" />)
+    const fixed = renderToStaticMarkup(<PaneOverlay model={model} measured={SOURCE} layer="pane" />)
+    expect(lines).toContain('class="pane-overlay pane-overlay-lines"')
+    expect(lines).toContain('aria-hidden="true"')
+    expect(lines).toContain('<rect')
+    expect(lines).not.toContain('<path')
+    expect(fixed).toContain('class="pane-overlay pane-overlay-pane"')
+    expect(fixed).toContain('d="M0 0L400 200"')
+    expect(renderToStaticMarkup(<PaneOverlay model={null} measured={SOURCE} layer="lines" />)).toBe('')
+    expect(renderToStaticMarkup(<PaneOverlay model={pane()} measured={SOURCE} layer="lines" />)).toBe('')
+  })
+})

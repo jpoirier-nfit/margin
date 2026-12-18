@@ -11,6 +11,7 @@ import { isNote, kindOf } from './fileKind'
 import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
 import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
 import { dropSelectionUnlessShown } from './selection'
+import { handlePaneRequest, prunePanes, pushPaneReports, subscribePanes, type PaneRequest } from './paneControlStore'
 import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
 
 const DEBOUNCE_MS = 300
@@ -159,30 +160,40 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   let timer: ReturnType<typeof setTimeout> | undefined
   let last = ''
   const push = () => {
+    pushPaneReports()
     const snap = bridgeSnapshot()
     const json = JSON.stringify(snap)
     if (json === last) return
     last = json
     void invoke('bridge_report_state', { snapshot: snap }).catch(() => {})
   }
+  const splitPaths = () => new Set((getDock()?.panels ?? []).filter((p) => isSplitPane(p.id)).map(splitPath))
   const schedule = () => {
     dropSelectionUnlessShown((p) => shownPaths(getApp()).has(p))
     dropAiDiffUnlessOpen((p) => getApp().tabs.tabs.some((t) => t.path === p && !isHiddenTab(t)))
+    if (getDock()) prunePanes((p) => splitPaths().has(p))
     clearTimeout(timer)
     timer = setTimeout(push, DEBOUNCE_MS)
   }
   const unsubscribe = subscribe(schedule)
+  const unsubscribePanes = subscribePanes(schedule)
   // The note editor keeps its dirty flag in component state, so it is polled rather than subscribed.
   const poll = setInterval(schedule, 1000)
   schedule()
   const off = listen<DisplayRequest>('bridge-open', (e) => handleDisplay(e.payload))
   const offActivity = listen<Activity>('bridge-activity', (e) => noteActivity(e.payload))
+  const offPane = listen<PaneRequest>('bridge-pane', (e) => {
+    const root = getApp().root
+    handlePaneRequest(e.payload, (p) => root !== null && isUnder(root, p) && splitPaths().has(p))
+  })
   void refreshActivity()
   return () => {
     clearTimeout(timer)
     clearInterval(poll)
     unsubscribe()
+    unsubscribePanes()
     void off.then((f) => f())
+    void offPane.then((f) => f())
     void offActivity.then((f) => f())
   }
 }

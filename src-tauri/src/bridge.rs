@@ -20,8 +20,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 const PREFERRED_PORT: u16 = 47821;
 const SERVER_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
-const DEFAULT_READ_BYTES: u64 = 200 * 1024;
-const HARD_READ_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const DEFAULT_READ_BYTES: u64 = 200 * 1024;
+pub(crate) const HARD_READ_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const MAX_NOTES: usize = 200;
 /// The UI calls the AI active while its last authenticated call is under this many seconds old;
@@ -237,6 +237,8 @@ pub struct Shared {
     pub ui: Mutex<UiState>,
     pub selection: Mutex<Option<Selection>>,
     pub limit: Mutex<RateLimit>,
+    /// The AI pane models, the pane budget and the channel pane operations reach the UI through.
+    pub panes: crate::pane_control::PaneState,
 }
 
 #[cfg(test)]
@@ -514,11 +516,19 @@ fn initialize_result(params: &Value) -> Value {
 }
 
 /// The line every display action's description starts with, so the AI sees which tools change the display.
-const DISPLAY_NOTE: &str = "Display action: changes only what Margin shows, never a file.";
+pub(crate) const DISPLAY_NOTE: &str = "Display action: changes only what Margin shows, never a file.";
 /// What a display action's result means, in every display description and result.
 const REQUESTED_NOTE: &str = "The result means Margin was asked; the UI checks again and may refuse, so read margin_get_state to see what it shows.";
 
 fn tool_definitions() -> Value {
+    let mut tools = base_tool_definitions();
+    if let Some(list) = tools.as_array_mut() {
+        list.extend(crate::pane_control::tool_definitions());
+    }
+    tools
+}
+
+fn base_tool_definitions() -> Value {
     let path_arg = json!({"type": "string", "description": "Absolute path, or a path relative to the open folder"});
     let file_arg = json!({"type": "string", "description": "A file inside the open folder: absolute, or relative to it"});
     let limit = format!("At most {DISPLAY_ACTIONS_PER_MINUTE} display actions a minute.");
@@ -635,6 +645,7 @@ fn call_tool(params: &Value, shared: &Shared, show: &dyn Fn(&Display)) -> Result
             let root = require_root(&snapshot)?;
             list_notes(&root, args.get("dir").and_then(Value::as_str))?
         }
+        n if crate::pane_control::is_pane_tool(n) => crate::pane_control::call(n, &args, &snapshot, shared)?,
         "margin_open_file" | "margin_focus_file" | "margin_open_diff" | "margin_split_file" | "margin_close_my_tab" => {
             let action = display_action(name, &args, &snapshot)?;
             shared.limit.lock().map_err(|e| e.to_string())?.take(Instant::now())?;
@@ -647,7 +658,7 @@ fn call_tool(params: &Value, shared: &Shared, show: &dyn Fn(&Display)) -> Result
 }
 
 /// A tool result: the output as `structuredContent` and again as JSON text.
-fn tool_result(out: Value) -> Value {
+pub(crate) fn tool_result(out: Value) -> Value {
     let text = serde_json::to_string(&out).unwrap_or_default();
     json!({"content": [{"type": "text", "text": text}], "structuredContent": out})
 }
@@ -792,7 +803,7 @@ fn display_result(action: &Display) -> Value {
 
 /// A path argument for a display action or a selection: at most `MAX_PATH_BYTES`, no control characters,
 /// inside the open folder by `confine` (symlinks resolved, `.git/` refused) and a file, not a folder.
-fn checked_file(root: &Path, input: &str) -> Result<PathBuf, String> {
+pub(crate) fn checked_file(root: &Path, input: &str) -> Result<PathBuf, String> {
     if input.len() > MAX_PATH_BYTES {
         return Err(format!("path: longer than {MAX_PATH_BYTES} bytes"));
     }
@@ -815,14 +826,14 @@ fn checked_ref(r: &str) -> Result<String, String> {
     if ok { Ok(r.to_string()) } else { Err(format!("base: not a branch, tag or commit name (letters, digits and ._/@^~- only, at most {MAX_REF_CHARS})")) }
 }
 
-fn string_arg(args: &Value, key: &str) -> Result<String, String> {
+pub(crate) fn string_arg(args: &Value, key: &str) -> Result<String, String> {
     args.get(key)
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| format!("Missing string argument: {key}"))
 }
 
-fn require_root(ui: &UiState) -> Result<PathBuf, String> {
+pub(crate) fn require_root(ui: &UiState) -> Result<PathBuf, String> {
     let root = ui.root.as_deref().ok_or("Margin has no folder open")?;
     fs::canonicalize(root).map_err(|e| format!("Open folder is unavailable: {e}"))
 }
@@ -858,11 +869,18 @@ fn open_regular(path: &Path) -> Result<(fs::File, u64), String> {
     Ok((file, md.len()))
 }
 
-fn read_file(root: &Path, input: &str, max: u64) -> Result<Value, String> {
+/// Reads a file the way `margin_read_file` does: `confine`, then `open_regular`, then at most `max` bytes (clamped to
+/// 1..=`HARD_READ_BYTES`). The caller decides what a binary file means.
+pub(crate) fn open_text(root: &Path, input: &str, max: u64) -> Result<(PathBuf, fs_ops::TextFile), String> {
     let path = confine(root, input)?;
     let (handle, size) = open_regular(&path).map_err(|e| format!("{input}: {e}"))?;
     let cap = max.clamp(1, HARD_READ_BYTES);
     let file = fs_ops::read_text_from(handle, size, cap).map_err(|e| format!("{input}: {e}"))?;
+    Ok((path, file))
+}
+
+fn read_file(root: &Path, input: &str, max: u64) -> Result<Value, String> {
+    let (path, file) = open_text(root, input, max)?;
     if file.binary {
         return Err(format!("{input}: binary file, refusing to read"));
     }
@@ -953,6 +971,8 @@ fn get_state(ui: &UiState, shared: &Shared) -> Result<Value, String> {
             "per_minute": DISPLAY_ACTIONS_PER_MINUTE,
             "remaining": shared.limit.lock().map(|mut l| l.remaining(Instant::now())).unwrap_or(0),
         },
+        "pane_actions": crate::pane_control::budget_state(shared),
+        "pane_models": crate::pane_control::state_models(ui, shared),
     });
     if let Value::Object(layout) = layout_state(ui) {
         state.as_object_mut().unwrap().extend(layout);
@@ -1121,7 +1141,7 @@ pub fn serve(
 
 #[derive(Default)]
 pub struct BridgeState {
-    shared: Arc<Shared>,
+    pub(crate) shared: Arc<Shared>,
     activity: Arc<Mutex<ActivityLog>>,
     config: Mutex<Option<Config>>,
     status: Mutex<Status>,
@@ -1154,6 +1174,10 @@ pub fn init(app: &AppHandle) {
             let show: Arc<dyn Fn(&Display) + Send + Sync> = Arc::new(move |action| {
                 let _ = handle.emit("bridge-open", action);
             });
+            let handle = app.clone();
+            shared.panes.connect(Arc::new(move |request| {
+                let _ = handle.emit("bridge-pane", request);
+            }));
             let handle = app.clone();
             let seen = recorder(activity, move |a| {
                 let _ = handle.emit("bridge-activity", a);
@@ -1374,7 +1398,7 @@ mod tests {
 
     /// Every tool the bridge offers, in order: its name, whether it changes the display, its required
     /// arguments and its optional ones. A new tool is added here on purpose or this test fails.
-    const PINNED_TOOLS: [(&str, bool, &[&str], &[&str]); 8] = [
+    const PINNED_TOOLS: [(&str, bool, &[&str], &[&str]); 13] = [
         ("margin_get_state", false, &[], &[]),
         ("margin_read_file", false, &["path"], &["max_bytes"]),
         ("margin_open_file", true, &["path"], &[]),
@@ -1383,7 +1407,16 @@ mod tests {
         ("margin_open_diff", true, &["path"], &["base"]),
         ("margin_split_file", true, &["path", "direction"], &[]),
         ("margin_close_my_tab", true, &["path"], &[]),
+        ("margin_pane_scroll", true, &["path"], &["line", "fraction", "edge", "smooth"]),
+        ("margin_pane_highlight", true, &["path"], &["action", "id", "line", "to_line", "start_col", "end_col", "colour", "note"]),
+        ("margin_pane_draw", true, &["path"], &["action", "id", "shape", "anchor", "points", "colour", "width", "text"]),
+        ("margin_pane_batch", true, &["path", "ops"], &["stop_on_error"]),
+        ("margin_pane_read", false, &["path"], &["from_line", "to_line", "max_bytes"]),
     ];
+
+    /// The pane tools that drive the AI's split pane: display actions on their own budget, whose results are the pane
+    /// model rather than a request.
+    const PANE_DRIVE_TOOLS: [&str; 4] = ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch"];
 
     const DISPLAY_TOOLS: [&str; 5] = ["margin_open_file", "margin_focus_file", "margin_open_diff", "margin_split_file", "margin_close_my_tab"];
 
@@ -1398,11 +1431,18 @@ mod tests {
         let pinned: Vec<_> = PINNED_TOOLS.iter().map(|t| t.0).collect();
         assert_eq!(names, pinned);
         let display: Vec<_> = PINNED_TOOLS.iter().filter(|t| t.1).map(|t| t.0).collect();
-        assert_eq!(display, DISPLAY_TOOLS);
+        assert_eq!(display, [&DISPLAY_TOOLS[..], &PANE_DRIVE_TOOLS[..]].concat());
         for (tool, (name, changes_display, required, optional)) in tools.iter().zip(PINNED_TOOLS) {
             let description = tool["description"].as_str().unwrap();
             assert!(!tool["title"].as_str().unwrap().is_empty(), "{name}");
-            if changes_display {
+            if PANE_DRIVE_TOOLS.contains(&name) {
+                assert!(description.starts_with(DISPLAY_NOTE), "{name}: {description}");
+                assert!(description.contains("At most 600 pane actions a minute, counted apart from the display actions"), "{name}");
+                assert!(!description.contains("display actions a minute"), "{name}: the pane tools have their own budget");
+                assert!(description.ends_with("not pixels) with each operation's status."), "{name}: results are the pane model");
+                assert_eq!(tool["annotations"]["readOnlyHint"], false, "{name}");
+                assert_eq!(tool["annotations"]["destructiveHint"], false, "{name}");
+            } else if changes_display {
                 assert!(description.starts_with(DISPLAY_NOTE), "{name}: {description}");
                 assert!(description.contains("At most 60 display actions a minute."), "{name}");
                 assert!(description.ends_with(REQUESTED_NOTE), "{name}: results are requests, not outcomes");

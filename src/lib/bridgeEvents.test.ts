@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const tauri = vi.hoisted(() => ({
   handlers: new Map<string, (e: { payload: unknown }) => void>(),
   invoked: [] as string[],
+  args: [] as unknown[],
   activity: null as unknown,
 }))
 vi.mock('@tauri-apps/api/event', () => ({
@@ -12,8 +13,9 @@ vi.mock('@tauri-apps/api/event', () => ({
   },
 }))
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: async (cmd: string) => {
+  invoke: async (cmd: string, args?: unknown) => {
     tauri.invoked.push(cmd)
+    tauri.args.push(args)
     return cmd === 'bridge_activity' ? tauri.activity : null
   },
 }))
@@ -29,6 +31,7 @@ beforeEach(() => {
   vi.resetModules()
   tauri.handlers.clear()
   tauri.invoked = []
+  tauri.args = []
 })
 
 describe('startBridge and the activity record', () => {
@@ -43,5 +46,26 @@ describe('startBridge and the activity record', () => {
     expect(p.getActivity()?.lastCall).toBe('margin_open_file')
     stop()
     await vi.waitFor(() => expect(tauri.handlers.has('bridge-activity')).toBe(false))
+  })
+})
+
+describe('startBridge and the pane tools', () => {
+  it('answers a bridge-pane request for a file that is not an AI split pane with the pane closed, and stops listening', async () => {
+    const b = await import('./bridge')
+    const store = await import('./store')
+    await store.setRoot('/r')
+    store.openFile('/r/mine.ts', true)
+    const panes = await import('./paneControlStore')
+    panes.paneLoaded('/r/mine.ts', 'x', 1, false, false)
+    const stop = b.startBridge(() => () => {})
+    await vi.waitFor(() => expect(tauri.handlers.has('bridge-pane')).toBe(true))
+    const op = { op: 'highlight', id: 'h', line: 1, toLine: 1, startCol: null, endCol: null, colour: 'red', note: null }
+    for (const path of ['/r/mine.ts', '/elsewhere/a.ts']) tauri.handlers.get('bridge-pane')?.({ payload: { id: 9, path, ops: [op], stopOnError: true } })
+    await vi.waitFor(() => expect(tauri.invoked.filter((c) => c === 'bridge_pane_reply')).toHaveLength(2))
+    const answers = tauri.args.filter((_, i) => tauri.invoked[i] === 'bridge_pane_reply')
+    expect(answers).toEqual([{ id: 9, reply: { error: 'the pane is closed' } }, { id: 9, reply: { error: 'the pane is closed' } }])
+    expect(panes.getPane('/r/mine.ts')?.highlights).toEqual([])
+    stop()
+    await vi.waitFor(() => expect(tauri.handlers.has('bridge-pane')).toBe(false))
   })
 })

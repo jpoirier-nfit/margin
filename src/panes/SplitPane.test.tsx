@@ -51,6 +51,15 @@ describe('the AI split pane', () => {
   })
 })
 
+describe('the AI split pane overlay', () => {
+  it('wraps the scrolled body in a stage for the pane layer, and draws nothing before the AI does', () => {
+    const html = render('/r/src/a.ts')
+    expect(html).toContain('class="pane-stage"')
+    expect(html).toContain('class="viewer-body pane-body"')
+    expect(html).not.toContain('pane-overlay')
+  })
+})
+
 describe('the Preview pane', () => {
   it('shows zoom controls for the file, and none while a Diff tab the AI asked for shows', async () => {
     const { ViewerPane } = await import('./ViewerPane')
