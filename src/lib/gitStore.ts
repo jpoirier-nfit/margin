@@ -94,6 +94,7 @@ export function useGit(): GitState {
       return () => listeners.delete(l)
     },
     () => state,
+    () => state,
   )
 }
 

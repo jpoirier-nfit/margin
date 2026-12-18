@@ -5,10 +5,12 @@ import { api, type Entry, type TextFile } from '../lib/api'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
-import { useTabScroll, ViewerTabs } from '../ViewerTabs'
-import { GitTabs } from './DiffView'
+import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
+import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
+import { GitTabs, useDiffShown } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
+import { previewZoomKey, TextZoom, useKeepReadingPosition, useTextZoomWheel, viewerZoomTarget, ZoomControls, ZoomMedia } from './PreviewZoom'
 
 const MAX_TEXT = 2 * 1024 * 1024
 const LANG: Record<string, string> = {
@@ -151,7 +153,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
 }
 
 /** Frames the file only once its first bytes say it is a PDF; anything else shows as text. */
-function PdfBody({ path, src, rev }: { path: string; src: string; rev: number }) {
+function PdfBody({ path, src, rev, zoom }: { path: string; src: string; rev: number; zoom: boolean }) {
   const [real, setReal] = useState<boolean | null>(null)
   useEffect(() => {
     let live = true
@@ -169,14 +171,22 @@ function PdfBody({ path, src, rev }: { path: string; src: string; rev: number })
   return (
     <>
       <div className="note">This file is named .pdf but is not a PDF, so it is shown as text.</div>
-      <TextBody path={path} kind="text" rev={rev} />
+      {zoom ? (
+        <TextZoom>
+          <TextBody path={path} kind="text" rev={rev} />
+        </TextZoom>
+      ) : (
+        <TextBody path={path} kind="text" rev={rev} />
+      )}
     </>
   )
 }
 
-export function Body({ path, rev }: { path: string; rev: number }) {
+/** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. */
+export function Body({ path, rev, zoom = false }: { path: string; rev: number; zoom?: boolean }) {
   const kind = kindOf(path)
   const src = `${api.assetUrl(path)}?v=${rev}`
+  if (zoom && (kind === 'image' || kind === 'video')) return <ZoomMedia path={path} src={src} type={kind} />
   switch (kind) {
     case 'image':
       return (
@@ -197,9 +207,15 @@ export function Body({ path, rev }: { path: string; rev: number }) {
         </div>
       )
     case 'pdf':
-      return <PdfBody path={path} src={src} rev={rev} />
+      return <PdfBody path={path} src={src} rev={rev} zoom={zoom} />
     default:
-      return <TextBody path={path} kind={kind} rev={rev} />
+      return zoom ? (
+        <TextZoom>
+          <TextBody path={path} kind={kind} rev={rev} />
+        </TextZoom>
+      ) : (
+        <TextBody path={path} kind={kind} rev={rev} />
+      )
   }
 }
 
@@ -210,6 +226,11 @@ export function ViewerPane() {
   const [rev, setRev] = useState(0)
   const scroll = useTabScroll(path)
   const editing = path !== null && app.editPath === path && app.root !== null
+  const zoomTarget = viewerZoomTarget(path, editing, useDiffShown(path))
+  useTextZoomWheel(scroll.ref, zoomTarget === 'text')
+  const open = app.tabs.tabs.map((t) => t.path).join('\n')
+  useEffect(() => keepMediaZoom(mediaZoomKeep(open.split('\n'), path)), [open, path])
+  useKeepReadingPosition(scroll.ref, (ratio) => scaleSavedScrolls(ratio, path))
 
   useEffect(() => {
     if (path && app.changed.includes(path)) setRev((r) => r + 1)
@@ -229,7 +250,7 @@ export function ViewerPane() {
       </div>
     )
   return (
-    <div className="viewer">
+    <div className="viewer" onKeyDown={(e) => previewZoomKey(e.nativeEvent, path, zoomTarget) && e.preventDefault()}>
       <PinBar />
       <ViewerTabs />
       <div className="viewer-head">
@@ -241,6 +262,7 @@ export function ViewerPane() {
           <span className="dim ellipsis">{path}</span>
         </div>
         <span className="dim">{meta && formatSize(meta.size)}</span>
+        <ZoomControls path={path} target={zoomTarget} />
         {isNote(path) && (
           <button className={editing ? 'on' : ''} onClick={() => setEditPath(editing ? null : path)}>
             {editing ? 'Done' : 'Edit note'}
@@ -250,12 +272,12 @@ export function ViewerPane() {
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
-      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path}>
+      <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path} tabIndex={-1}>
         {editing && app.root ? (
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />
         ) : (
           <GitTabs path={path} rev={rev}>
-            <Body key={path} path={path} rev={rev} />
+            <Body key={path} path={path} rev={rev} zoom />
           </GitTabs>
         )}
       </div>

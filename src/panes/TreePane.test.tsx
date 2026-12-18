@@ -22,11 +22,7 @@ vi.mock('../lib/api', () => ({
   },
 }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: async () => undefined }))
-// These hooks have no server snapshot; the render reads their current state instead.
-vi.mock('../lib/settingsStore', async (orig) => {
-  const real = await orig<typeof import('../lib/settingsStore')>()
-  return { ...real, useSettings: real.getSettings }
-})
+// useFileOps has no server snapshot; the render reads its current state instead.
 vi.mock('../lib/fileOpsStore', async (orig) => {
   const real = await orig<typeof import('../lib/fileOpsStore')>()
   return { ...real, useFileOps: real.getFileOps }

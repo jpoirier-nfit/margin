@@ -59,22 +59,32 @@ label { color: var(--dim); white-space: nowrap; }
 .viewer-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .viewer-body { flex: 1; overflow: auto; min-height: 0; }
 .note, .subbar { padding: 6px 10px; color: var(--dim); border-bottom: 1px solid var(--line); }
-.code { display: flex; font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace; min-width: max-content; }
+.code { display: flex; font: var(--preview-font, 12px)/1.5 ui-monospace, 'SF Mono', Menlo, monospace; min-width: max-content; }
 .code pre { margin: 0; padding: 8px 0; }
 .gutter { color: #5b6472; text-align: right; padding: 8px 10px !important; user-select: none; position: sticky; left: 0; background: var(--panel); }
 .src { padding: 8px 12px !important; flex: 1; background: transparent !important; }
 .hljs { background: transparent; }
-.hex { margin: 0; padding: 10px; font: 12px/1.5 ui-monospace, Menlo, monospace; }
+.hex { margin: 0; padding: 10px; font: var(--preview-font, 12px)/1.5 ui-monospace, Menlo, monospace; }
 .media { display: flex; justify-content: center; align-items: center; padding: 16px; min-height: 100%; background: repeating-conic-gradient(#171b21 0% 25%, #12151a 0% 50%) 50% / 20px 20px; }
 .media img, .media video { max-width: 100%; max-height: calc(100vh - 140px); }
+.viewer-body:focus { outline: none; }
+.media.zoomable { position: relative; height: 100%; min-height: 120px; padding: 0; overflow: hidden; touch-action: none; }
+.media.zoomable .zoom-content.placed { position: absolute; max-width: none; max-height: none; }
+.media.pannable { cursor: grab; }
+.media.pannable:active { cursor: grabbing; }
+.zoom-controls { display: flex; flex: none; }
+.zoom-controls button { padding: 1px 7px; border-radius: 0; margin-left: -1px; }
+.zoom-controls button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.zoom-controls button:last-child { border-radius: 0 4px 4px 0; }
+.zoom-value { min-width: 52px; font-variant-numeric: tabular-nums; }
 .pdf { width: 100%; height: 100%; border: 0; background: #fff; }
 .markdown { padding: 16px 24px 32px; }
 .markdown pre { background: #0f1217; padding: 10px; border-radius: 6px; overflow: auto; }
-.markdown code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.markdown code { font-family: ui-monospace, Menlo, monospace; font-size: var(--preview-font, 12px); }
 .markdown table { border-collapse: collapse; } .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
 .markdown a { color: var(--accent); }
 .markdown .remote-image { color: var(--dim); font-size: 12px; border-style: dashed; }
-.csv { border-collapse: collapse; margin: 8px; font-size: 12px; }
+.csv { border-collapse: collapse; margin: 8px; font-size: var(--preview-font, 12px); }
 .csv th, .csv td { border: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
 .csv th { background: #0f1217; position: sticky; top: 0; }
 .update-note { color: var(--accent); }
@@ -324,12 +334,12 @@ label { color: var(--dim); white-space: nowrap; }
 
 /* Markdown reading layout: prose keeps a readable measure and is centered; code blocks, tables and images
    grow with their content up to the full pane width, so a wide pane is used instead of left empty. */
-.markdown { --prose: 860px; font-size: 14.5px; line-height: 1.65; }
+.markdown { --prose: 860px; font-size: calc(var(--preview-font, 12px) * 14.5 / 12); line-height: 1.65; }
 .markdown > * { max-width: var(--prose); margin-inline: auto; }
 .markdown > pre, .markdown > table, .markdown > img { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
 .markdown > pre { overflow: auto; }
 .markdown > img { display: block; height: auto; }
-.markdown pre code { font-size: 12.5px; line-height: 1.55; }
+.markdown pre code { font-size: calc(var(--preview-font, 12px) * 12.5 / 12); line-height: 1.55; }
 .markdown th { text-align: left; }
 .markdown > blockquote { margin-inline: auto; }
 
