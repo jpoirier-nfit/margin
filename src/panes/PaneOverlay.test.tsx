@@ -44,6 +44,21 @@ describe('cellAt', () => {
     expect(at(long, MAX_CELL_CHARS + 5)).toBe(MAX_CELL_CHARS * 8 + 5)
   })
 
+  it('walks a very long line only MAX_CELL_CHARS characters far', () => {
+    let walked = 0
+    const line = {
+      length: 5_000_000,
+      *[Symbol.iterator]() {
+        for (let i = 0; i < 5_000_000; i++) {
+          walked++
+          yield 'a'
+        }
+      },
+    } as unknown as string
+    expect(cellOffsets(line)).toHaveLength(MAX_CELL_CHARS + 1)
+    expect(walked).toBeLessThanOrEqual(MAX_CELL_CHARS + 1)
+  })
+
   it('lays out 2,000 points on a 2 MB line and a column far past a short line without walking the text each time', () => {
     const line = 'x\t'.repeat(1_000_000)
     const text = `${line}\nshort`
