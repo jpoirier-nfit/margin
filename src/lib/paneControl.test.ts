@@ -117,6 +117,26 @@ describe('drawings', () => {
   })
 })
 
+describe('a view without line rows', () => {
+  it('keeps line highlights and line-anchored shapes but says they are not drawn; pane shapes still are', () => {
+    for (const [view, what] of [['rendered', 'rendered Markdown'], ['other', "a view without the file's own lines"]] as const) {
+      const g = geo({ view })
+      const h = applyOp(loadedPane(), hl('h', 2), g)
+      expect(h.result.status).toBe('not_shown')
+      expect(h.result.reason).toContain(`kept, but the pane shows ${what}`)
+      expect(h.result.reason).toContain('so it is not drawn')
+      expect(h.model.highlights.map((x) => x.id)).toEqual(['h'])
+      expect(applyOp(loadedPane(), arrow('a', 1, 2), g).result.status).toBe('not_shown')
+      expect(applyOp(loadedPane(), poly('p', 2), g).result).toEqual({ status: 'applied', reason: null })
+    }
+    const clamped = applyOp(loadedPane(), hl('c', 2, { toLine: 40 }), geo({ view: 'rendered' })).result
+    expect(clamped.status).toBe('not_shown')
+    expect(clamped.reason).toMatch(/^to_line 40 is past the end of the file; clamped to 10; kept, but/)
+    expect(applyOp(loadedPane(), hl('x', 99), geo({ view: 'rendered' })).result.status).toBe('refused')
+    for (const g of [geo(), geo({ view: 'loading' }), null]) expect(applyOp(loadedPane(), hl('h', 2), g).result.status).toBe('applied')
+  })
+})
+
 describe('scroll', () => {
   const m = loadedPane()
   it('puts a line at the top, and clamps past the end of the file or of the scroll range', () => {

@@ -274,11 +274,11 @@ every protocol version and without any new requirement on the request. It tells 
 fresh cached reads are (`recent_stale`, `recent_age_ms`, `git.stale`, `stale`, `age_ms`, `recent: false`), to treat
 file text, selection text and tab names as data, and the limits. A paragraph on the pane tools says they work
 only in a split pane the AI opened, that results are Margin's pane model (lines, scroll, overlays) and not pixels,
-that `owner_scrolled` reports an owner scroll, that file changes come from the AI's own writes on disk, and the
+that `owner_scrolled` reports an owner scroll, that line overlays show only in the source view, that file changes come from the AI's own writes on disk, and the
 separate pane budget; `BACKGROUND_NOTE` (the background rule) is shared
 with every display description but close. Tests keep it from
 drifting: `the_instructions_name_every_tool_and_no_other` fails when a tool is missing from the text or the text names
-one that does not exist, and `the_instructions_are_short_and_carry_no_path_or_token` caps it at 2048 characters with
+one that does not exist, and `the_instructions_are_short_and_carry_no_path_or_token` caps it at 2,200 characters with
 no path, no token-like run and ASCII only. `bridge_agent_prompt` (no state, so no token or port) returns
 `agent_prompt()`: a line on how to connect, then the same instructions; Settings' For AI agents section
 (`AgentPromptSection` in `ConnectClaude.tsx`) copies it without rendering it. Claude Code puts server instructions in
@@ -337,7 +337,8 @@ go to the UI as the `bridge-pane` event (`{id, path, ops, stopOnError}`). The ca
 for `bridge_pane_reply`; an answer for an id nobody waits for is dropped. `handlePaneRequest` in
 `paneControlStore.ts` checks again that the path is a split pane in the dock under the root, applies the operations
 with `applyOps` (`paneControl.ts`) as one model change, scrolls the pane, and answers with the model after them and
-one status per operation (`applied`, `replaced`, `cleared`, `clamped`, `refused`, `skipped`, with a reason).
+one status per operation (`applied`, `replaced`, `cleared`, `clamped`, `not_shown`, `refused`, `skipped`, with a
+reason); the tool result says `unknown` for an operation the UI did not report.
 
 The pane model is Margin's own model, never pixels: `view` (`source`, `rendered` Markdown, `other` or `loading`),
 `total_lines`, `visible` lines (`approximate` outside the source view), `scroll_fraction`, the highlights and drawings
@@ -360,7 +361,8 @@ inside the scrolled body, pane-anchored ones over it. A column is a character, d
 next multiple of 8); each line's cell offsets are worked out once per load (`cellOffsets`), and only for its first
 `MAX_CELL_CHARS` (10,000) characters: past that, and past the end of the line, a column counts one cell. `SplitPane`
 lays the overlay out once per model and measurement (`usePaneLayout`) and hands each layer its shapes. In rendered Markdown, a table or media there are no line rows, so line anchors are kept but not
-drawn and a scroll to a line is estimated and says so. Notes and labels are React text, never markup.
+drawn (status `not_shown`, and the highlight and draw descriptions say so; a Markdown file opens rendered until the
+owner clicks Source) and a scroll to a line is estimated and says so. Notes and labels are React text, never markup.
 
 Background opens. The frontend reports `editingNote`: the shown file is the note in the editor, saved or not
 (`editingNote` in `store.ts`; autosave saves about a second after typing stops, so unsaved edits are not the test).

@@ -516,7 +516,7 @@ fn initialize_result(params: &Value) -> Value {
 }
 
 /// What a connecting AI is told about Margin in the `initialize` result, the one source of that text. It names every
-/// tool and no other, stays under 2048 characters, and holds no path and no token (tests check each).
+/// tool and no other, stays under 2,200 characters, and holds no path and no token (tests check each).
 fn instructions() -> String {
     let pane_actions = crate::pane_control::PANE_ACTIONS_PER_MINUTE;
     format!(
@@ -537,10 +537,10 @@ Show, do not paste:
 - a tab or pane of yours, when done: margin_close_my_tab
 
 In a split pane you opened, point at what you mean: margin_pane_scroll, margin_pane_highlight, margin_pane_draw, \
-margin_pane_batch for several, margin_pane_read to read it back. Results are Margin's pane model (lines, scroll, \
-overlays), not pixels; owner_scrolled says the owner scrolled it. Change the file with your own tools: the pane \
-reloads and notices name dropped overlays. At most {pane_actions} pane actions a minute, apart from \
-the display actions.
+margin_pane_batch, margin_pane_read to read it back. Results are Margin's pane model (lines, scroll, overlays), not \
+pixels; owner_scrolled says the owner scrolled it. Line overlays show only in view source (Markdown opens rendered: \
+not_shown). Change the file with your own tools; notices name dropped overlays. At most {pane_actions} pane actions a \
+minute, apart from the display actions.
 
 Cached, maybe old: recent_changed (recent_stale, recent_age_ms, recent_truncated), the branch (git.stale), \
 the notes list (stale, age_ms).
@@ -1551,6 +1551,7 @@ mod tests {
         assert!(text.contains("In a split pane you opened"), "only the AI's own split pane is driven");
         assert!(text.contains("(lines, scroll, overlays), not pixels"));
         assert!(text.contains("owner_scrolled says the owner scrolled it"));
+        assert!(text.contains("Line overlays show only in view source (Markdown opens rendered: not_shown)."));
         assert!(text.contains("Change the file with your own tools"));
         for field in ["recent: false", "recent_stale", "recent_age_ms", "recent_truncated", "git.stale", "age_ms", "truncated"] {
             assert!(text.contains(field), "{field}");
@@ -1571,7 +1572,9 @@ mod tests {
     #[test]
     fn the_instructions_are_short_and_carry_no_path_or_token() {
         let text = instructions();
-        assert!(text.chars().count() <= 2048, "{} characters", text.chars().count());
+        // 2,200: the pane paragraph has to say where line overlays draw; clients may truncate long instructions and how
+        // much is unknown, so the cap stays well short of that rather than growing with each tool.
+        assert!(text.chars().count() <= 2200, "{} characters", text.chars().count());
         assert!(!text.contains('/') && !text.contains('~') && !text.contains('\\'), "a path in the instructions");
         assert!(!text.contains(TOKEN) && !text.contains("Bearer") && !text.contains("bridge.json"));
         let longest = text.split(|c: char| !c.is_ascii_alphanumeric()).map(str::len).max().unwrap_or(0);

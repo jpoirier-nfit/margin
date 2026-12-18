@@ -53,6 +53,11 @@ const DEFAULT_READ_LINES: u64 = 200;
 pub const MODEL_NOTE: &str = "Margin's own model of the pane: line numbers, scroll position and overlays, not pixels.";
 const RESULT_NOTE: &str = "The result is the pane model after the operations ran (Margin's line numbers, scroll position and overlays, not pixels) with each operation's status.";
 
+/// The statuses the UI may report for an operation; anything else reaches the AI as `unknown`.
+const STATUSES: [&str; 7] = ["applied", "replaced", "cleared", "clamped", "not_shown", "refused", "skipped"];
+/// Where line highlights and line-anchored shapes draw, in the highlight and draw descriptions.
+const LINE_ROWS_NOTE: &str = "Line overlays draw only over the file's own lines (view source); in rendered Markdown (how a Markdown file opens, until the owner clicks Source), a table, formatted text or hex they are kept but not drawn and the status is not_shown, while pane-anchored shapes still draw.";
+
 const TOOL_NAMES: [&str; 5] = ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch", "margin_pane_read"];
 
 pub fn is_pane_tool(name: &str) -> bool {
@@ -572,7 +577,8 @@ pub struct PaneReply {
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OpResult {
-    /// `applied`, `replaced`, `cleared`, `clamped`, `refused` or `skipped`.
+    /// `applied`, `replaced`, `cleared`, `clamped`, `not_shown` (kept in the model, but the pane's view has no line rows to
+    /// draw it on), `refused` or `skipped`; a tool result says `unknown` for an operation the UI did not report.
     pub status: String,
     pub reason: Option<String>,
 }
@@ -777,7 +783,7 @@ pub fn call(name: &str, args: &Value, ui: &UiState, shared: &Shared) -> Result<V
         .map(|(index, p)| match p {
             Planned::Send(op) => {
                 let r = answers.next().unwrap_or_else(|| OpResult { status: "unknown".into(), reason: Some("Margin did not report this operation".into()) });
-                let status = one_of(&r.status, &["applied", "replaced", "cleared", "clamped", "refused", "skipped"], "unknown");
+                let status = one_of(&r.status, &STATUSES, "unknown");
                 json!({"index": index, "op": op.family(), "status": status, "reason": r.reason.map(|s| clip(&s, MAX_REASON_CHARS))})
             }
             Planned::Refused(family, e) => json!({"index": index, "op": family, "status": "refused", "reason": e}),
@@ -917,21 +923,21 @@ pub fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "margin_pane_highlight",
             "title": "Highlight lines in the AI's pane",
-            "description": drive("Use it to mark the lines or the part of a line you mean in your split pane.", "Adds a highlight of a line range, or of a span within one line, with an optional note, or clears one by id or all of them. The pane holds at most a fixed number (caps in the pane model); highlights follow their line numbers and are dropped, with a notice, when the file reloads without those lines. Highlights are never saved."),
+            "description": drive("Use it to mark the lines or the part of a line you mean in your split pane.", &format!("Adds a highlight of a line range, or of a span within one line, with an optional note, or clears one by id or all of them. The pane holds at most a fixed number (caps in the pane model); highlights follow their line numbers and are dropped, with a notice, when the file reloads without those lines. Highlights are never saved. {LINE_ROWS_NOTE}")),
             "inputSchema": with_path(&highlight_props, &["path"]),
             "annotations": hand
         }),
         json!({
             "name": "margin_pane_draw",
             "title": "Draw over the AI's pane",
-            "description": drive("Use it to point at something in your split pane with an arrow, a box, an underline, a freehand line or a text label.", "Adds a shape anchored to lines or to the pane, or clears one by id or all of them. Labels are plain text. Drawings are never saved."),
+            "description": drive("Use it to point at something in your split pane with an arrow, a box, an underline, a freehand line or a text label.", &format!("Adds a shape anchored to lines or to the pane, or clears one by id or all of them. Labels are plain text. Drawings are never saved. {LINE_ROWS_NOTE}")),
             "inputSchema": with_path(&draw_props, &["path"]),
             "annotations": hand
         }),
         json!({
             "name": "margin_pane_batch",
             "title": "Run several pane operations",
-            "description": drive("Use it to set up a view in one call, such as scroll, highlight and arrow together.", &format!("Runs 1 to {MAX_BATCH_OPS} operations in order and reports each one's status; each counts as a pane action. Each operation is an object with op (scroll, highlight or draw) and that tool's arguments without path. With stop_on_error (the default) the first refused operation stops the rest.")),
+            "description": drive("Use it to set up a view in one call, such as scroll, highlight and arrow together.", &format!("Runs 1 to {MAX_BATCH_OPS} operations in order and reports each one's status (unknown when Margin did not report it); each counts as a pane action. Each operation is an object with op (scroll, highlight or draw) and that tool's arguments without path. With stop_on_error (the default) the first refused operation stops the rest.")),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1337,6 +1343,17 @@ mod tests {
         let reply = out(&call(&rig, "margin_pane_scroll", json!({"path": a, "edge": "top"})));
         assert_eq!(reply["pane_model"]["path"], json!(a), "a model for another path is not this pane's");
         assert_eq!(reply["results"][0]["status"], "unknown");
+
+        for status in STATUSES.into_iter().chain(["drawn", "APPLIED", ""]) {
+            rig.answer(move |r| Some(PaneReply {
+                model: Some(model_for(&r.path, 9100, 0)),
+                results: vec![OpResult { status: status.into(), reason: None }],
+                ..Default::default()
+            }));
+            let reply = out(&call(&rig, "margin_pane_highlight", json!({"path": a, "id": "s", "line": 2})));
+            let want = if STATUSES.contains(&status) { status } else { "unknown" };
+            assert_eq!(reply["results"][0]["status"], want, "{status:?}");
+        }
     }
 
     #[test]

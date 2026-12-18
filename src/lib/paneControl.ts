@@ -89,7 +89,7 @@ export interface Geometry {
   scrollTop: number
 }
 
-export type Status = 'applied' | 'replaced' | 'cleared' | 'clamped' | 'refused' | 'skipped'
+export type Status = 'applied' | 'replaced' | 'cleared' | 'clamped' | 'not_shown' | 'refused' | 'skipped'
 export interface OpResult {
   status: Status
   reason: string | null
@@ -224,6 +224,16 @@ function clear<K extends 'highlights' | 'drawings'>(m: PaneModel, key: K, id: st
   return [{ ...m, [key]: list.filter((x) => x.id !== id) }, { status: 'cleared', reason: null }]
 }
 
+const NO_LINE_ROWS = { rendered: 'rendered Markdown', other: "a view without the file's own lines (a table, formatted text, hex or media)" } as const
+
+/** A line highlight or line-anchored shape the model keeps but the pane cannot draw, because its view has no line rows:
+ *  `not_shown`, with why. */
+function shownOrKept(result: OpResult, g: Geometry | null, lineAnchored: boolean): OpResult {
+  if (!lineAnchored || !g || (g.view !== 'rendered' && g.view !== 'other') || result.status === 'refused') return result
+  const why = `kept, but the pane shows ${NO_LINE_ROWS[g.view]}, so it is not drawn; line overlays draw over the file's own lines (for Markdown, once the owner clicks Source)`
+  return { status: 'not_shown', reason: result.reason ? `${result.reason}; ${why}` : why }
+}
+
 /** Applies one operation. A scroll changes no model; its landing place comes back as `top`. */
 export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null): { model: PaneModel; result: OpResult; top?: number } {
   switch (op.op) {
@@ -233,7 +243,7 @@ export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null): { model: 
     }
     case 'highlight': {
       const [model, result] = addHighlight(m, op)
-      return { model, result }
+      return { model, result: shownOrKept(result, g, true) }
     }
     case 'clear_highlights': {
       const [model, result] = clear(m, 'highlights', op.id, 'highlight')
@@ -241,7 +251,7 @@ export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null): { model: 
     }
     case 'draw': {
       const [model, result] = addDrawing(m, op)
-      return { model, result }
+      return { model, result: shownOrKept(result, g, op.anchor === 'lines') }
     }
     case 'clear_drawings': {
       const [model, result] = clear(m, 'drawings', op.id, 'drawing')
