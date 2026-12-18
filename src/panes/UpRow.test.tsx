@@ -17,7 +17,7 @@ vi.mock('../lib/api', () => ({
   },
 }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: async () => undefined }))
-// These two hooks have no server snapshot; the render reads their current state instead.
+// These hooks have no server snapshot; the render reads their current state instead.
 vi.mock('../lib/settingsStore', async (orig) => {
   const real = await orig<typeof import('../lib/settingsStore')>()
   return { ...real, useSettings: real.getSettings }
@@ -25,6 +25,10 @@ vi.mock('../lib/settingsStore', async (orig) => {
 vi.mock('../lib/fileOpsStore', async (orig) => {
   const real = await orig<typeof import('../lib/fileOpsStore')>()
   return { ...real, useFileOps: real.getFileOps }
+})
+vi.mock('../lib/hiddenStore', async () => {
+  const { defaultHidden } = await import('../lib/hidden')
+  return { useHidden: defaultHidden, setHidden: () => undefined }
 })
 
 const storage = new Map<string, string>()

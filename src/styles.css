@@ -314,6 +314,8 @@ label { color: var(--dim); white-space: nowrap; }
 .hidden-custom { display: block; margin-top: 6px; }
 .hidden-custom textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; font-family: ui-monospace, Menlo, monospace; }
 .hidden-help { font-size: 11px; margin-top: 4px; }
+.hidden-tree { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; }
+.hidden-tree .hidden-cat { white-space: normal; }
 .hidden-note { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; }
 .recent-foot .hidden-note { margin-left: 8px; }
 .hidden-note:hover { text-decoration: underline; }

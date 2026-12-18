@@ -9,10 +9,11 @@ import { useHomeDir } from '../lib/home'
 import { paneNav } from '../lib/paneNav'
 import { visibleRows } from '../FileOpsUI'
 import {
-  getFileOps, pasteInto, perform, redo, selectionOf, setClipboard, setSelection, showToast, startRename, stopRename, transfer, undo,
-  useFileOps,
+  getFileOps, noteMade, pasteInto, perform, redo, selectionOf, setClipboard, setSelection, showToast, startRename, stopRename, transfer,
+  undo, useFileOps,
 } from '../lib/fileOpsStore'
 import type { FileAction } from '../lib/fileOps'
+import { useHidden } from '../lib/hiddenStore'
 import { isTextEntry } from '../lib/keys'
 import { baseNameRange, nameError } from '../lib/names'
 import { errorText } from '../lib/opText'
@@ -27,6 +28,7 @@ import {
   clickSelection, contextSelection, dropTarget, emptySelection, nameOf, parentOf, pasteTarget, selectAll, topLevel,
   type DropOver, type TreeSelection,
 } from '../lib/treeSelection'
+import { paneFilter, treeRows, type TreeFilter } from '../lib/treeFilter'
 import type { PaneView } from '../lib/treePanes'
 import { Breadcrumb } from './Breadcrumb'
 import { UpRow } from './UpRow'
@@ -43,6 +45,8 @@ interface RowContext {
   root: string
   flags: FileOpsSettings
   sel: TreeSelection
+  /** Which listed entries are drawn; hidden rows that are not drawn are out of Cmd-A and Shift ranges too. */
+  filter: TreeFilter
   cut: Set<string>
   dropDir: string | null
   onRowClick: (e: ReactMouseEvent, entry: Entry) => void
@@ -80,6 +84,7 @@ function NewRow({ parent, depth, pane, flags }: { parent: string; depth: number;
         path = record.items[0]?.to ?? parent
       } else {
         path = kind === 'folder' ? await api.createFolder(root, parent, name) : await api.createNote(root, parent, name)
+        noteMade([path])
         onFsChanged([path])
       }
       setCreating(null)
@@ -235,7 +240,7 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
         {dirty && <span className="dot" />}
       </div>
       {open && app.creating?.parent === entry.path && <NewRow parent={entry.path} depth={depth + 1} pane={ctx.pane} flags={ctx.flags} />}
-      {open && children.map((c) => <Node key={c.path} entry={c} depth={depth + 1} view={view} ctx={ctx} parentHidden={dim} />)}
+      {open && treeRows(children, ctx.filter).map((c) => <Node key={c.path} entry={c} depth={depth + 1} view={view} ctx={ctx} parentHidden={dim} />)}
     </>
   )
 }
@@ -261,6 +266,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
   const app = useApp()
   const { fileOps: flags } = useSettings()
   const fo = useFileOps()
+  const { showInTree } = useHidden()
   const view = paneView(app, paneId)
   const root = view.root
   const crowded = Object.keys(app.panes).length > 0
@@ -374,6 +380,9 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     root,
     flags,
     sel,
+    filter: paneFilter(paneId, showInTree, {
+      selection: sel.paths, selected: app.selected, cursor: view.cursor, renaming: fo.renaming, made: fo.made,
+    }),
     cut: new Set(fo.clipboard?.mode === 'cut' ? fo.clipboard.paths : []),
     dropDir,
     onRowClick: (e, entry) => {
@@ -531,7 +540,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
       >
         {showsUpRow(root, home) && <UpRow onUp={nav.up} onNoDrop={clearDrop} />}
         {app.creating?.parent === root && <NewRow parent={root} depth={0} pane={paneId} flags={flags} />}
-        {top.map((e) => (
+        {treeRows(top, ctx.filter).map((e) => (
           <Node key={e.path} entry={e} depth={0} view={view} ctx={ctx} />
         ))}
       </div>

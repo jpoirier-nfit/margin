@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  defaultHidden, hiddenNote, parseHidden, sameSpec, toSpec, withCategory, withCustom,
+  defaultHidden, hiddenNote, parseHidden, sameSpec, toSpec, withCategory, withCustom, withShowInTree,
 } from './hidden'
 
 describe('parseHidden', () => {
@@ -23,6 +23,31 @@ describe('parseHidden', () => {
     const saved = withCustom(withCategory(defaultHidden(), 'logs', true), '*.orig\nscratch/')
     expect(parseHidden(JSON.stringify(saved))).toEqual(saved)
     expect(parseHidden(JSON.stringify({ custom: 'x'.repeat(10_000) })).custom).toHaveLength(4000)
+  })
+})
+
+describe('showInTree', () => {
+  it('is off by default and for saved settings that predate it', () => {
+    expect(defaultHidden().showInTree).toBe(false)
+    expect(parseHidden(JSON.stringify({ categories: { macos: true }, custom: '*.orig' })).showInTree).toBe(false)
+  })
+
+  it.each([
+    ['true', true, true],
+    ['false', false, false],
+    ['a string', 'yes', false],
+    ['a number', 1, false],
+    ['null', null, false],
+  ])('a stored %s reads as %s', (_name, stored, expected) => {
+    expect(parseHidden(JSON.stringify({ showInTree: stored })).showInTree).toBe(expected)
+  })
+
+  it('round-trips, leaves the other fields alone and is not sent to the backend', () => {
+    const s = withShowInTree(withCustom(defaultHidden(), '*.orig'), true)
+    expect(s).toEqual({ ...defaultHidden(), custom: '*.orig', showInTree: true })
+    expect(parseHidden(JSON.stringify(s))).toEqual(s)
+    expect(withShowInTree(s, false).showInTree).toBe(false)
+    expect(toSpec(s)).toEqual(toSpec(withShowInTree(s, false)))
   })
 })
 

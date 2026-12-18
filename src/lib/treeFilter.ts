@@ -20,15 +20,16 @@ export function shownInTree(entry: { path: string; hidden: boolean }, filter: Tr
 export const treeRows = <E extends { path: string; hidden: boolean }>(entries: E[], filter: TreeFilter): E[] =>
   entries.filter((e) => shownInTree(e, filter))
 
-/** The paths of a pane the filter keeps: selected rows, the app's selected file and cursor, the row being renamed
- *  and what the owner's operations made this session. */
-export function keptPaths(parts: {
+/** One files pane's filter: the switch, plus the paths it keeps on screen (selected rows, the app's selected file and
+ *  the pane's cursor, the row being renamed in this pane, what the owner's operations made this session). */
+export function paneFilter(pane: string, showHidden: boolean, parts: {
   selection: readonly string[]
   selected: string | null
   cursor: string | null
-  renaming: string | null
+  renaming: { pane: string; path: string } | null
   made: readonly string[]
-}): string[] {
-  const one = [parts.selected, parts.cursor, parts.renaming].filter((p): p is string => !!p)
-  return [...parts.selection, ...one, ...parts.made]
+}): TreeFilter {
+  const renaming = parts.renaming?.pane === pane ? parts.renaming.path : null
+  const one = [parts.selected, parts.cursor, renaming].filter((p): p is string => !!p)
+  return { showHidden, keep: [...parts.selection, ...one, ...parts.made] }
 }

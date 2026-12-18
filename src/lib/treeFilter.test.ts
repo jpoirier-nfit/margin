@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { keptPaths, shownInTree, treeRows, type TreeFilter } from './treeFilter'
+import { paneFilter, shownInTree, treeRows, type TreeFilter } from './treeFilter'
 import { clickSelection, selectAll, emptySelection } from './treeSelection'
 
 const off: TreeFilter = { showHidden: false, keep: [] }
@@ -68,13 +68,24 @@ describe('treeRows over a whole tree', () => {
   })
 })
 
-describe('keptPaths', () => {
-  it('collects the selection, the selected file, the cursor, the renaming row and what was made', () => {
-    expect(keptPaths({ selection: ['/r/s1', '/r/s2'], selected: '/r/sel', cursor: '/r/cur', renaming: '/r/ren', made: ['/r/new'] }))
-      .toEqual(['/r/s1', '/r/s2', '/r/sel', '/r/cur', '/r/ren', '/r/new'])
+describe('paneFilter', () => {
+  const parts = { selection: ['/r/s1', '/r/s2'], selected: '/r/sel', cursor: '/r/cur', renaming: { pane: 'tree', path: '/r/ren' }, made: ['/r/new'] }
+
+  it('carries the switch and keeps the selection, the selected file, the cursor, the renaming row and what was made', () => {
+    expect(paneFilter('tree', false, parts)).toEqual({ showHidden: false, keep: ['/r/s1', '/r/s2', '/r/sel', '/r/cur', '/r/ren', '/r/new'] })
+    expect(paneFilter('tree', true, parts).showHidden).toBe(true)
+  })
+
+  it('keeps a row being renamed only in the pane that renames it', () => {
+    expect(paneFilter('files:2', false, parts).keep).not.toContain('/r/ren')
   })
 
   it('leaves out the parts that are not set', () => {
-    expect(keptPaths({ selection: [], selected: null, cursor: null, renaming: null, made: [] })).toEqual([])
+    expect(paneFilter('tree', false, { selection: [], selected: null, cursor: null, renaming: null, made: [] }).keep).toEqual([])
+  })
+
+  it('a just-made hidden file stays on screen after the selection moves elsewhere', () => {
+    const f = paneFilter('tree', false, { selection: ['/r/a.md'], selected: '/r/a.md', cursor: null, renaming: null, made: ['/r/.DS_Store'] })
+    expect(treeRows(LISTING['/r'], f).map((x) => x.path)).toEqual(['/r/.DS_Store', '/r/docs', '/r/a.md', '/r/only-junk'])
   })
 })
