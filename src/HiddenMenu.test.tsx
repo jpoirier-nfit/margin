@@ -57,7 +57,7 @@ describe('HiddenMenu', () => {
     expect(store.setHidden).toHaveBeenCalledWith({ ...defaultHidden(), custom: '*.orig', showInTree: on })
   })
 
-  it('no longer says hidden files stay in the tree', () => {
+  it('leaves what the tree shows to the switch in its help text', () => {
     expect(renderToStaticMarkup(<HiddenMenu />)).not.toContain('stay in the tree')
   })
 })
