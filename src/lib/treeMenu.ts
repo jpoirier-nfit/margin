@@ -86,7 +86,7 @@ export function menuItems(ctx: MenuContext): MenuEntry[] {
   out.push(item('reveal', 'Reveal in Finder'), item('copyPath', targets.length > 1 ? 'Copy paths' : 'Copy path'))
   if (folder) {
     if (folder.path !== root) out.push(item('setRoot', 'Set as root'))
-    out.push(item('newPane', 'Open in new pane'))
+    out.push(item('newPane', 'Open in new view'))
   }
   return out
 }

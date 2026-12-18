@@ -91,6 +91,19 @@ pub fn expand_tilde_with(path: &str, home: &str) -> String {
     }
 }
 
+/// The home folder, canonical, so the UI can show paths under it in `~` form. None when HOME is unset,
+/// relative or missing.
+pub fn home_dir() -> Option<String> {
+    home_dir_from(&std::env::var("HOME").unwrap_or_default())
+}
+
+fn home_dir_from(home: &str) -> Option<String> {
+    if !home.starts_with('/') {
+        return None;
+    }
+    fs::canonicalize(home).ok().map(|p| p.to_string_lossy().into_owned())
+}
+
 pub fn canonicalize(path: &str) -> Result<String, String> {
     let expanded = expand_tilde_with(path, &std::env::var("HOME").unwrap_or_default());
     fs::canonicalize(&expanded)
@@ -473,6 +486,21 @@ mod tests {
         assert_eq!(expand_tilde_with("~other/x", "/Users/me"), "~other/x");
         assert_eq!(expand_tilde_with("/a/~/b", "/Users/me"), "/a/~/b");
         assert_eq!(expand_tilde_with("~/x", ""), "~/x");
+    }
+
+    #[test]
+    fn home_dir_is_canonical_and_matches_what_a_typed_tilde_opens() {
+        let d = tempdir().unwrap();
+        let real = d.path().join("real");
+        fs::create_dir(&real).unwrap();
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let canon = fs::canonicalize(&real).unwrap().to_string_lossy().into_owned();
+        assert_eq!(home_dir_from(link.to_str().unwrap()), Some(canon));
+        assert_eq!(home_dir_from(""), None);
+        assert_eq!(home_dir_from("relative/home"), None);
+        assert_eq!(home_dir_from(d.path().join("missing").to_str().unwrap()), None);
+        assert_eq!(home_dir(), canonicalize("~").ok());
     }
 
     #[test]

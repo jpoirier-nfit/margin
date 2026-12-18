@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  homePosition, isBrokenLayout, isCloseablePane, isLockedPane, isSplitPane, isTreePane, missingLockedPanes, savedPanes, nextSplitPaneId, nextTreePaneId,
-  paneStatuses, savedTreePanes, withoutPanels,
+  homePosition, isBrokenLayout, isCloseablePane, isLockedPane, isSplitPane, isTreePane, missingLockedPanes, orderTreePanes, savedPanes, nextSplitPaneId,
+  nextTreePaneId, paneStatuses, savedTreePanes, withoutPanels,
 } from './panes'
 
 describe('paneStatuses', () => {
@@ -234,6 +234,12 @@ describe('locked panes', () => {
     expect(homePosition('viewer', ['tree', 'recent'])).toEqual({ referencePanel: 'tree', direction: 'right' })
     expect(homePosition('tree', ['viewer', 'recent'])).toEqual({ referencePanel: 'viewer', direction: 'left' })
     expect(homePosition('viewer', ['git'])).toEqual({ referencePanel: 'git', direction: 'left' })
+  })
+})
+
+describe('orderTreePanes', () => {
+  it('keeps only files panes, the first one first and the rest by number', () => {
+    expect(orderTreePanes(['viewer', 'tree:10', 'tree:3', 'recent', 'tree', 'tree:2'])).toEqual(['tree', 'tree:2', 'tree:3', 'tree:10'])
   })
 })
 

@@ -82,7 +82,7 @@ export function GitAuthDialog() {
   return (
     <>
       <div className="modal-backdrop" onClick={() => openGitAuthDialog(false)} />
-      <div className="modal auth-dialog" role="dialog" aria-label="Git sign-in">
+      <div className="modal auth-dialog" role="dialog" aria-modal="true" aria-label="Git sign-in">
         <h3>Git sign-in</h3>
         <p className="dim">
           When a fetch fails because the remote needs a login, Margin can look for one in these places. A login

@@ -31,7 +31,7 @@ export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
       {open && (
         <>
           <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
-          <div className="menu-list settings" role="dialog" aria-label="Settings">
+          <div className="menu-list settings" role="dialog" aria-modal="true" aria-label="Settings">
             <section>
               <div className="settings-title">File operations</div>
               <label className="settings-row master">

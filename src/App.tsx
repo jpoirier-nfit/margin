@@ -1,5 +1,4 @@
 import { DockviewReact, type DockviewApi, type DockviewReadyEvent, type IDockviewPanelProps } from 'dockview-react'
-import { open } from '@tauri-apps/plugin-dialog'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
@@ -26,12 +25,17 @@ import { SearchBox } from './SearchBox'
 import { TreePane } from './panes/TreePane'
 import { ViewerPane } from './panes/ViewerPane'
 import { SplitPane } from './panes/SplitPane'
-import { addPane, addFilesPane, capSplitPanes, ensureLockedPanes, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout, dockAllFloating, setDock, snapFloatingDrag, togglePane } from './lib/dock'
+import {
+  addPane, addFilesPane, capSplitPanes, ensureLockedPanes, followActiveTab, guardLockedPanes, applyMinimums, balanceAtSash, balanceLayout, defaultLayout,
+  dockAllFloating, setDock, snapFloatingDrag, togglePane,
+} from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
+import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
+import { bindFolderDrop } from './lib/viewMenus'
 import { isBrokenLayout, isLockedPane, isTreePane, paneStatuses, PANE_TITLES, savedTreePanes, SPLIT_PANE, TREE_PANE, withoutPanels } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, forgetRecentRoot, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setRespectIgnore, setRoot, subscribe, useApp,
+  dismissError, loadHome, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -52,15 +56,13 @@ export default function App() {
   const app = useApp()
   const dock = useRef<DockviewApi | null>(null)
   const dockEl = useRef<HTMLDivElement>(null)
-  const [input, setInput] = useState(app.root ?? '')
   const [, force] = useState(0)
   const [viewOpen, setViewOpen] = useState(false)
-  const [rootsOpen, setRootsOpen] = useState(false)
   const theme = useTheme()
   useGlobalShortcuts()
   useFileOpsShortcuts()
+  useViewShortcuts()
 
-  useEffect(() => setInput(app.root ?? ''), [app.root])
   useGitRefresh(app.repo, app.tick)
   useGitAutoSync()
   useEffect(() => {
@@ -77,6 +79,7 @@ export default function App() {
   }, [])
   useEffect(() => {
     void resumeRoot()
+    void loadHome()
     const off = listen<string[]>('fs-changed', (e) => onFsChanged(e.payload))
     return () => void off.then((f) => f())
   }, [])
@@ -128,8 +131,10 @@ export default function App() {
     capSplitPanes(e.api)
     ensureLockedPanes(e.api)
     guardLockedPanes(e.api)
+    bindFolderDrop(e.api)
     applyMinimums(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
+    followActiveTab(e.api)
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     // A sash drag fires this on every frame: the save waits for a pause, and the View menu re-renders
     // only when the set of open panes changes.
@@ -154,68 +159,11 @@ export default function App() {
 
   const openPaneIds = PANE_IDS.filter((id) => dock.current?.getPanel(id))
 
-  const pickFolder = async () => {
-    const dir = await open({ directory: true, defaultPath: app.root ?? undefined })
-    if (typeof dir === 'string') await setRoot(dir)
-  }
-
   return (
     <div className="shell">
       <div className="toolbar">
         <HistoryButtons />
-        <form
-          className="rootbar"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void setRoot(input)
-          }}
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Root folder, e.g. ~/dev/project (Enter to set)"
-            spellCheck={false}
-          />
-          <button type="button" onClick={pickFolder}>Browse…</button>
-          <span className="shortcuts-wrap">
-            <button type="button" className={rootsOpen ? 'on' : ''} onClick={() => setRootsOpen(!rootsOpen)} title="Recent roots">
-              Recent roots
-            </button>
-            {rootsOpen && (
-              <>
-                <div className="shortcuts-backdrop" onClick={() => setRootsOpen(false)} />
-                <div className="menu-list roots-list">
-                  {app.recents.length === 0 && <div className="empty">No recent roots yet.</div>}
-                  {app.recents.map((r) => (
-                    <div key={r} className={`menu-row${r === app.root ? ' current' : ''}`}>
-                      <button
-                        type="button"
-                        title={r}
-                        onClick={() => {
-                          setRootsOpen(false)
-                          void setRoot(r)
-                        }}
-                      >
-                        {r}
-                      </button>
-                      <button type="button" className="menu-x" title="Remove from recent roots" onClick={() => forgetRecentRoot(r)}>
-                        x
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </span>
-        </form>
-        <label title="Hide files matched by .gitignore">
-          <input
-            type="checkbox"
-            checked={app.respectIgnore}
-            onChange={(e) => setRespectIgnore(e.target.checked)}
-          />
-          respect .gitignore
-        </label>
+        <RootBar onShowHidden={() => setViewOpen(true)} />
         <SearchBox />
         <span className="toolbar-right">
           <span className="shortcuts-wrap">
@@ -232,7 +180,7 @@ export default function App() {
                   ))}
                   <button onClick={() => addFilesPane(app.root)}>
                     <span className="menu-check" />
-                    Add files pane
+                    New Files view
                   </button>
                   <button onClick={() => dock.current && balanceLayout(dock.current)}>
                     <span className="menu-check" />
@@ -283,6 +231,7 @@ export default function App() {
         onReady={onReady}
         components={components}
         defaultTabComponent={PaneTab}
+        leftHeaderActionsComponent={FilesStripActions}
         rightHeaderActionsComponent={PaneActions}
         floatingGroupBounds="boundedWithinViewport"
         transformFloatingGroupDrag={snapFloatingDrag}
