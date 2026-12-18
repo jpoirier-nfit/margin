@@ -18,7 +18,7 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Mutex, atomic::{AtomicBool, AtomicU64, Ordering}, mpsc},
+    sync::{Mutex, atomic::{AtomicU64, Ordering}, mpsc},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, State};
@@ -382,10 +382,14 @@ fn has_local_updater() -> bool {
     agent_script().is_file()
 }
 
-/// "local" when this build follows a local checkout's `main`, "release" when it updates from GitHub releases.
+/// "local" when `script` (the local updater) exists, "release" when this build updates from GitHub releases.
+fn mode_for(script: &Path) -> &'static str {
+    if script.is_file() { "local" } else { "release" }
+}
+
 #[tauri::command]
 fn update_mode() -> &'static str {
-    if has_local_updater() { "local" } else { "release" }
+    mode_for(&agent_script())
 }
 
 /// Asks the updater to compare `main` with the installed build and update if they differ.
@@ -398,32 +402,28 @@ fn running_version() -> Result<release_update::Version, String> {
     release_update::Version::parse(env!("CARGO_PKG_VERSION")).ok_or_else(|| "This build has no X.Y.Z version.".to_string())
 }
 
-/// Compares the latest published GitHub release with this build.
+/// This process's release installs: one at a time, none after one finished.
+static RELEASE: release_update::Session = release_update::Session::new();
+
+/// Compares the latest published GitHub release with this build, or reports an install waiting for a restart.
 #[tauri::command]
 async fn check_release() -> Result<release_update::Check, String> {
-    blocking(|| release_update::check(&release_sys::Http::new(), running_version()?)).await
+    blocking(|| release_update::check(&RELEASE, &release_sys::Http::new(), running_version()?)).await
 }
 
-/// One release install at a time; set while one runs.
-static INSTALLING: AtomicBool = AtomicBool::new(false);
-
-/// The bundle a finished release install replaced, which `relaunch_after_update` opens.
-static INSTALLED: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
-
-/// Downloads, verifies and installs the latest release over the running bundle. It fetches and checks
-/// the release itself, so nothing the window sends decides what is downloaded. Emits
-/// `release-update` with each phase and returns the installed version.
+/// Downloads, verifies and installs the release `tag` the owner confirmed over the running bundle. It
+/// fetches the release again and refuses unless `tag` is still the latest published one; the download
+/// URLs come from the pinned template, never from the window. Emits `release-update` with each phase and
+/// returns the installed version.
 #[tauri::command]
-async fn install_release(app: AppHandle) -> Result<String, String> {
+async fn install_release(app: AppHandle, tag: String) -> Result<String, String> {
     if has_local_updater() {
         return Err("This copy follows a local checkout: Check for update builds main instead.".into());
     }
-    if INSTALLING.swap(true, Ordering::SeqCst) {
-        return Err("An update is already being installed.".into());
-    }
-    let result = blocking(move || {
+    let ticket = RELEASE.begin()?;
+    blocking(move || {
         let net = release_sys::Http::new();
-        let release = release_update::newer_release(&net, running_version()?)?;
+        let release = release_update::confirmed_release(&net, running_version()?, &tag)?;
         let exe = std::env::current_exe().map_err(|e| format!("Could not find the running app: {e}."))?;
         let paths = release_update::Paths {
             dest: release_update::destination(&exe)?,
@@ -435,12 +435,10 @@ async fn install_release(app: AppHandle) -> Result<String, String> {
         };
         release_update::install(&net, &release_sys::System, &release, &paths, &progress)?;
         record_release_install(&release.tag);
-        *INSTALLED.lock().map_err(|e| e.to_string())? = Some(paths.dest);
+        RELEASE.finish(&ticket, release_update::Installed { dest: paths.dest, version: release.version });
         Ok(release.version.to_string())
     })
-    .await;
-    INSTALLING.store(false, Ordering::SeqCst);
-    result
+    .await
 }
 
 fn cache_dir() -> std::path::PathBuf {
@@ -464,8 +462,8 @@ fn record_release_install(tag: &str) {
 /// Quits and opens the bundle a release install just replaced. Refused when no install finished.
 #[tauri::command]
 fn relaunch_after_update(app: AppHandle) -> Result<(), String> {
-    let dest = INSTALLED.lock().map_err(|e| e.to_string())?.clone().ok_or("No update has been installed.")?;
-    release_sys::relaunch_when_gone(&dest)?;
+    let installed = RELEASE.installed().ok_or("No update has been installed.")?;
+    release_sys::relaunch_when_gone(&installed.dest)?;
     app.exit(0);
     Ok(())
 }
@@ -639,7 +637,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileOpsFlags, is_app_url, is_noise, start_update_check};
+    use super::{FileOpsFlags, is_app_url, is_noise, mode_for, start_update_check};
 
     #[test]
     fn file_ops_flags_refuse_when_the_master_or_the_feature_switch_is_off() {
@@ -670,6 +668,19 @@ mod tests {
     fn update_check_explains_a_build_without_a_checkout() {
         let err = start_update_check(std::path::Path::new("/nonexistent/scripts/agent.sh")).unwrap_err();
         assert!(err.contains("cannot update itself"), "{err}");
+    }
+
+    #[test]
+    fn a_build_with_its_checkout_follows_main_and_one_without_updates_from_releases() {
+        let t = tempfile::tempdir().unwrap();
+        let script = t.path().join("scripts/agent.sh");
+        assert_eq!(mode_for(&script), "release");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::create_dir(&script).unwrap();
+        assert_eq!(mode_for(&script), "release", "a folder is not the script");
+        std::fs::remove_dir(&script).unwrap();
+        std::fs::write(&script, "").unwrap();
+        assert_eq!(mode_for(&script), "local");
     }
 
     #[test]

@@ -62,8 +62,8 @@ export const api = {
   /** 'local' follows a local checkout's main; 'release' updates from published GitHub releases. */
   updateMode: () => invoke<'local' | 'release' | null>('update_mode'),
   checkRelease: () => invoke<ReleaseCheck>('check_release'),
-  /** Installs the latest release; the backend fetches and checks it, so no URL is sent. */
-  installRelease: () => invoke<string>('install_release'),
+  /** Installs the confirmed release `tag`; the backend fetches and checks it again, so no URL is sent. */
+  installRelease: (tag: string) => invoke<string>('install_release', { tag }),
   relaunchAfterUpdate: () => invoke<void>('relaunch_after_update'),
   canonicalize: (path: string) => invoke<string>('canonicalize_path', { path }),
   stat: (path: string) => invoke<Entry>('stat_path', { path }),

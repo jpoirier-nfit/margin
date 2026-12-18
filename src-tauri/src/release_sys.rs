@@ -2,14 +2,13 @@
 //! request is an unauthenticated https GET to GitHub, and every tool runs from `/usr/bin` with its
 //! arguments passed one by one, never through a shell built from data.
 
-use crate::release_update::{self, Kind, MAX_REDIRECTS, Net, NetError, Tools};
+use crate::release_update::{self, Answer, Kind, Net, NetError, Tools};
 use std::{
-    io::Write,
-    path::Path,
+    io::{Read, Write},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
-use url::Url;
 
 /// HTTPS through rustls with the system's trust store; no proxy, no cookies, no token, and redirects
 /// followed only to the hosts `Kind` allows.
@@ -40,31 +39,24 @@ impl Http {
 
 impl Net for Http {
     fn get(&self, url: &str, kind: Kind, limit: u64, out: &mut dyn Write) -> Result<u64, NetError> {
-        let mut url = Url::parse(url).map_err(|e| NetError::Other(e.to_string()))?;
-        release_update::check_url(&url, kind.hosts()).map_err(NetError::Other)?;
         let (agent, accept) = match kind {
             Kind::Api => (&self.api, "application/vnd.github+json"),
             Kind::Asset => (&self.asset, "application/octet-stream"),
         };
-        for _ in 0..=MAX_REDIRECTS {
+        let resp = release_update::follow(url, kind, |url| {
             let mut req = agent.get(url.as_str()).header("Accept", accept);
             if kind == Kind::Api {
                 req = req.header("X-GitHub-Api-Version", "2022-11-28");
             }
             let resp = req.call().map_err(|e| NetError::Other(plain(&e)))?;
-            let status = resp.status().as_u16();
-            if (300..400).contains(&status) {
-                let location = resp.headers().get("location").and_then(|v| v.to_str().ok());
-                url = release_update::check_redirect(&url, location, kind.hosts()).map_err(NetError::Other)?;
-                continue;
-            }
-            if status != 200 {
-                return Err(NetError::Status(status));
-            }
-            let mut body = resp.into_body().into_with_config().reader();
-            return release_update::copy_limited(&mut body, out, limit).map_err(|e| NetError::Other(format!("the download stopped ({e})")));
-        }
-        Err(NetError::Other("GitHub redirected too many times".into()))
+            Ok(match resp.status().as_u16() {
+                300..400 => Answer::Redirect(resp.headers().get("location").and_then(|v| v.to_str().ok()).map(str::to_string)),
+                200 => Answer::Body(resp),
+                status => Answer::Status(status),
+            })
+        })?;
+        let mut body = resp.into_body().into_with_config().reader();
+        release_update::copy_limited(&mut body, out, limit).map_err(|e| NetError::Other(format!("the download stopped ({e})")))
     }
 }
 
@@ -80,12 +72,43 @@ fn plain(e: &ureq::Error) -> String {
 /// `hdiutil`, `ditto`, `codesign` and `xattr`.
 pub struct System;
 
-fn run(cmd: &mut Command, what: &str) -> Result<(), String> {
-    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("Could not run {what}: {e}."))?;
-    if out.status.success() {
+const SLOW: Duration = Duration::from_secs(120);
+const QUICK: Duration = Duration::from_secs(30);
+
+/// Runs `cmd`, killing it when it takes longer than `limit`.
+fn run(cmd: &mut Command, what: &str, limit: Duration) -> Result<(), String> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Could not run {what}: {e}."))?;
+    let mut stderr = child.stderr.take();
+    // Read on another thread so a chatty tool cannot block on a full pipe.
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(s) = stderr.as_mut() {
+            let _ = s.take(64 * 1024).read_to_string(&mut text);
+        }
+        text
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("{what} took longer than {} seconds and was stopped.", limit.as_secs()));
+            }
+            Err(e) => return Err(format!("Could not run {what}: {e}.")),
+        }
+    };
+    if status.success() {
         return Ok(());
     }
-    let err = String::from_utf8_lossy(&out.stderr);
+    let err = reader.join().unwrap_or_default();
     let err = err.trim();
     Err(format!("{what} failed{}{}", if err.is_empty() { "" } else { ": " }, err.chars().take(300).collect::<String>()))
 }
@@ -98,25 +121,51 @@ impl Tools for System {
                 .arg(mountpoint)
                 .arg(dmg),
             "Opening the download",
+            SLOW,
         )
     }
 
     fn detach(&self, mountpoint: &Path) -> Result<(), String> {
-        run(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet"]).arg(mountpoint), "Closing the download")
-            .or_else(|_| run(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(mountpoint), "Closing the download"))
+        run(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet"]).arg(mountpoint), "Closing the download", QUICK).or_else(|_| {
+            run(Command::new("/usr/bin/hdiutil").args(["detach", "-quiet", "-force"]).arg(mountpoint), "Closing the download", QUICK)
+        })
     }
 
     fn copy_bundle(&self, from: &Path, to: &Path) -> Result<(), String> {
-        run(Command::new("/usr/bin/ditto").arg(from).arg(to), "Copying the new version")
+        run(Command::new("/usr/bin/ditto").arg(from).arg(to), "Copying the new version", SLOW)
     }
 
     fn verify_signature(&self, app: &Path) -> Result<(), String> {
-        run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(app), "Checking the new version's signature")
+        run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(app), "Checking the new version's signature", SLOW)
     }
 
     fn clear_quarantine(&self, app: &Path) -> Result<(), String> {
-        run(Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(app), "Clearing the download mark")
+        run(Command::new("/usr/bin/xattr").args(["-dr", "com.apple.quarantine"]).arg(app), "Clearing the download mark", QUICK)
     }
+
+    fn mounts_under(&self, dir: &Path) -> Vec<PathBuf> {
+        let Ok(dir) = std::fs::canonicalize(dir) else { return vec![] };
+        mount_points().into_iter().filter(|m| m.starts_with(&dir)).collect()
+    }
+}
+
+/// Every mounted file system's mount point, from `getmntinfo`.
+fn mount_points() -> Vec<PathBuf> {
+    use std::{ffi::CStr, os::unix::ffi::OsStrExt};
+    let mut buf: *mut libc::statfs = std::ptr::null_mut();
+    // SAFETY: getmntinfo points `buf` at `n` statfs records it owns, valid until the next call on this thread.
+    let n = unsafe { libc::getmntinfo(&mut buf, libc::MNT_NOWAIT) };
+    if n <= 0 || buf.is_null() {
+        return vec![];
+    }
+    // SAFETY: see above; `n` records start at `buf`, and each f_mntonname is NUL-terminated.
+    unsafe { std::slice::from_raw_parts(buf, n as usize) }
+        .iter()
+        .map(|fs| {
+            let name = unsafe { CStr::from_ptr(fs.f_mntonname.as_ptr()) };
+            PathBuf::from(std::ffi::OsStr::from_bytes(name.to_bytes()))
+        })
+        .collect()
 }
 
 /// Opens `app` as a new instance once this process has exited (waiting at most 30 seconds), so the new
@@ -142,6 +191,7 @@ mod tests {
     use super::*;
     use crate::release_update::{self as ru, BUNDLE_ID, Paths, Release, Version};
     use sha2::Digest;
+    use url::Url;
     use std::{collections::HashMap, fs};
 
     /// Serves files from disk by URL, after the same URL check the real client makes.
@@ -222,9 +272,10 @@ mod tests {
         ru::install(&net, &System, &release, &paths, &|_| {}).unwrap();
         assert_eq!(version_of(&paths.dest), "0.3.0");
         assert_eq!(version_of(&paths.previous), "0.2.0");
-        run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(&paths.dest), "codesign").unwrap();
+        run(Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(&paths.dest), "codesign", SLOW).unwrap();
         assert!(!mounted_under(t.path()), "the image is still mounted");
-        assert_eq!(fs::read_dir(&paths.work_root).unwrap().count(), 0);
+        let work: Vec<_> = fs::read_dir(&paths.work_root).unwrap().filter_map(Result::ok).map(|e| e.file_name()).collect();
+        assert_eq!(work, [".lock"], "only the lock file is left");
         let left: Vec<_> = fs::read_dir(t.path().join("Applications")).unwrap().filter_map(Result::ok).map(|e| e.file_name()).collect();
         assert_eq!(left, ["Margin.app"]);
     }
@@ -286,9 +337,44 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_that_hangs_is_stopped_at_its_limit() {
+        let start = Instant::now();
+        let err = run(Command::new("/bin/sleep").arg("30"), "Sleeping", Duration::from_millis(300)).unwrap_err();
+        assert!(err.contains("took longer than"), "{err}");
+        assert!(start.elapsed() < Duration::from_secs(10));
+        let err = run(Command::new("/bin/sh").args(["-c", "echo nope >&2; exit 3"]), "Failing", QUICK).unwrap_err();
+        assert_eq!(err, "Failing failed: nope");
+        assert!(run(&mut Command::new("/usr/bin/true"), "True", QUICK).is_ok());
+    }
+
+    #[test]
+    fn mount_points_include_the_root() {
+        assert!(mount_points().iter().any(|m| m == Path::new("/")));
+        assert!(System.mounts_under(Path::new("/nonexistent-margin-dir")).is_empty());
+    }
+
+    #[test]
+    #[ignore = "runs hdiutil"]
+    fn a_mount_left_under_the_work_root_is_found_and_detached() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("x"), "x").unwrap();
+        let dmg = t.path().join("x.dmg");
+        sh(Command::new("/usr/bin/hdiutil").args(["create", "-quiet", "-volname", "X", "-format", "UDZO", "-srcfolder"]).arg(&src).arg(&dmg));
+        let mnt = t.path().join("work/1-2/volume");
+        fs::create_dir_all(&mnt).unwrap();
+        System.attach(&dmg, &mnt).unwrap();
+        let found = System.mounts_under(&t.path().join("work"));
+        assert_eq!(found, [fs::canonicalize(&mnt).unwrap()]);
+        System.detach(&found[0]).unwrap();
+        assert!(System.mounts_under(&t.path().join("work")).is_empty());
+    }
+
+    #[test]
     #[ignore = "reads the public GitHub API"]
     fn checks_the_real_latest_release() {
-        let c = ru::check(&Http::new(), Version::parse("0.0.1").unwrap());
+        let c = ru::check(&ru::Session::new(), &Http::new(), Version::parse("0.0.1").unwrap());
         println!("{c:?}");
         assert!(c.is_ok() || c.as_ref().unwrap_err().contains("has no"), "{c:?}");
     }

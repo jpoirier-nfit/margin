@@ -9,6 +9,8 @@ export interface ReleaseCheck {
   newer: boolean
   tag: string
   notesUrl: string
+  /** `latest` is installed already and runs after a restart. */
+  restartPending: boolean
 }
 
 export type ReleaseState =
@@ -62,8 +64,8 @@ export function withPhase(s: ReleaseState, phase: unknown): ReleaseState {
 
 export interface ReleaseDeps {
   check: () => Promise<ReleaseCheck>
-  /** Installs the latest release and resolves to its version. Takes nothing: the backend picks the release. */
-  install: () => Promise<string>
+  /** Installs the release `tag` the owner confirmed and resolves to its version; the backend refuses when `tag` is no longer the latest. */
+  install: (tag: string) => Promise<string>
   /** Saves open notes; true when nothing unsaved is left or the owner chose to restart anyway. */
   readyToQuit: () => Promise<boolean>
   relaunch: () => Promise<void>
@@ -75,7 +77,8 @@ export async function runCheck(deps: Pick<ReleaseDeps, 'check'>, set: Set): Prom
   set({ kind: 'checking' })
   try {
     const c = await deps.check()
-    set(c.newer ? { kind: 'available', check: c } : { kind: 'upToDate', current: c.current })
+    if (c.restartPending) set({ kind: 'installed', version: c.latest })
+    else set(c.newer ? { kind: 'available', check: c } : { kind: 'upToDate', current: c.current })
   } catch (e) {
     set({ kind: 'failed', message: errorText(e) })
   }
@@ -86,7 +89,7 @@ export async function runInstall(deps: ReleaseDeps, check: ReleaseCheck, set: Se
   set({ kind: 'working', phase: 'downloading', version: check.latest })
   let version: string
   try {
-    version = await deps.install()
+    version = await deps.install(check.tag)
   } catch (e) {
     set({ kind: 'failed', message: errorText(e) })
     return

@@ -15,6 +15,10 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use url::Url;
@@ -75,6 +79,34 @@ pub trait Tools {
     /// Checks the bundle's code signature seals every file in it (ad hoc signatures pass).
     fn verify_signature(&self, app: &Path) -> Result<(), String>;
     fn clear_quarantine(&self, app: &Path) -> Result<(), String>;
+    /// Mount points at or below `dir`.
+    fn mounts_under(&self, dir: &Path) -> Vec<PathBuf>;
+    /// Swaps two paths in one rename (`renamex_np(RENAME_SWAP)`); both must exist on one volume.
+    fn exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
+        exchange(a, b)
+    }
+}
+
+/// What one request in a redirect chain got back.
+pub enum Answer<B> {
+    Redirect(Option<String>),
+    Body(B),
+    Status(u16),
+}
+
+/// Sends `send` to `start` and to each redirect it is given, at most `MAX_REDIRECTS` of them, every URL
+/// checked against `kind`'s hosts first. Resolves to the first body.
+pub fn follow<B>(start: &str, kind: Kind, mut send: impl FnMut(&Url) -> Result<Answer<B>, NetError>) -> Result<B, NetError> {
+    let mut url = Url::parse(start).map_err(|e| NetError::Other(e.to_string()))?;
+    check_url(&url, kind.hosts()).map_err(NetError::Other)?;
+    for _ in 0..=MAX_REDIRECTS {
+        match send(&url)? {
+            Answer::Redirect(location) => url = check_redirect(&url, location.as_deref(), kind.hosts()).map_err(NetError::Other)?,
+            Answer::Body(b) => return Ok(b),
+            Answer::Status(code) => return Err(NetError::Status(code)),
+        }
+    }
+    Err(NetError::Other("GitHub redirected too many times".into()))
 }
 
 /// `X.Y.Z`: each part 1 to 9 digits, no leading zeros.
@@ -309,10 +341,7 @@ pub fn destination(exe: &Path) -> Result<PathBuf, String> {
         Some(b) if ok && b.extension().is_some_and(|e| e == "app") => b.to_path_buf(),
         _ => return Err("This copy of Margin is not running from an app bundle, so it cannot replace itself.".into()),
     };
-    let text = bundle.to_string_lossy();
-    if text.contains("/AppTranslocation/") || text.starts_with("/Volumes/") {
-        return Err("Move Margin to your Applications folder and open it from there, then check again.".into());
-    }
+    refuse_location(&bundle)?;
     let (id, _) = bundle_identity(&bundle)?;
     if id != BUNDLE_ID {
         return Err("The running app is not Margin's bundle, so it is not replaced.".into());
@@ -325,6 +354,16 @@ pub fn destination(exe: &Path) -> Result<PathBuf, String> {
         ));
     }
     Ok(bundle)
+}
+
+/// A bundle under `/Volumes/` (a mounted .dmg or another disk) or run through App Translocation is not
+/// replaced.
+fn refuse_location(bundle: &Path) -> Result<(), String> {
+    let text = bundle.to_string_lossy();
+    if text.contains("/AppTranslocation/") || text.starts_with("/Volumes/") {
+        return Err("Move Margin to your Applications folder and open it from there, then check again.".into());
+    }
+    Ok(())
 }
 
 fn writable(p: &Path) -> bool {
@@ -353,10 +392,75 @@ pub struct Check {
     pub newer: bool,
     pub tag: String,
     pub notes_url: String,
+    /// `latest` is installed already and runs after a restart.
+    pub restart_pending: bool,
+}
+
+/// An install this process finished: the bundle it replaced and the version now in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Installed {
+    pub dest: PathBuf,
+    pub version: Version,
+}
+
+/// The release installs of this process: one at a time, and none after one finished, because the
+/// running code still says the old version until a restart.
+#[derive(Debug)]
+pub struct Session {
+    installing: AtomicBool,
+    installed: Mutex<Option<Installed>>,
+}
+
+/// Held while an install runs; dropping it lets another start.
+#[derive(Debug)]
+pub struct Ticket<'a>(&'a Session);
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        self.0.installing.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Session {
+    pub const fn new() -> Session {
+        Session { installing: AtomicBool::new(false), installed: Mutex::new(None) }
+    }
+
+    pub fn installed(&self) -> Option<Installed> {
+        self.installed.lock().map(|g| g.clone()).unwrap_or(None)
+    }
+
+    pub fn begin(&self) -> Result<Ticket<'_>, String> {
+        if let Some(i) = self.installed() {
+            return Err(format!("Margin {} is installed. Restart Margin to use it.", i.version));
+        }
+        if self.installing.swap(true, Ordering::SeqCst) {
+            return Err("An update is already being installed.".into());
+        }
+        Ok(Ticket(self))
+    }
+
+    pub fn finish(&self, _ticket: &Ticket<'_>, installed: Installed) {
+        if let Ok(mut g) = self.installed.lock() {
+            *g = Some(installed);
+        }
+    }
 }
 
 /// Compares the latest published release with `current`. A newer release must also be installable.
-pub fn check(net: &dyn Net, current: Version) -> Result<Check, String> {
+/// Once this process installed a release, it reports that one, waiting for a restart, without asking GitHub.
+pub fn check(session: &Session, net: &dyn Net, current: Version) -> Result<Check, String> {
+    if let Some(i) = session.installed() {
+        let tag = format!("v{}", i.version);
+        return Ok(Check {
+            current: current.to_string(),
+            latest: i.version.to_string(),
+            newer: false,
+            notes_url: notes_url(&tag),
+            tag,
+            restart_pending: true,
+        });
+    }
     let latest = fetch_latest(net)?;
     let newer = latest.version > current;
     if newer {
@@ -368,12 +472,22 @@ pub fn check(net: &dyn Net, current: Version) -> Result<Check, String> {
         newer,
         notes_url: notes_url(&latest.tag),
         tag: latest.tag,
+        restart_pending: false,
     })
 }
 
-/// The latest release when it is newer than `current` and installable.
-pub fn newer_release(net: &dyn Net, current: Version) -> Result<Release, String> {
+/// The latest release, refused unless it is still the `confirmed` tag the owner agreed to install, newer
+/// than `current` and installable.
+pub fn confirmed_release(net: &dyn Net, current: Version, confirmed: &str) -> Result<Release, String> {
+    let wanted = Version::parse_tag(confirmed).ok_or("That is not a release tag.")?;
     let latest = fetch_latest(net)?;
+    if latest.tag != confirmed {
+        return Err(if latest.version > wanted {
+            "A newer release was published since you checked. Check for update again.".into()
+        } else {
+            format!("{confirmed} is no longer the latest published release. Check for update again.")
+        });
+    }
     if latest.version <= current {
         return Err(format!("Margin {current} is up to date."));
     }
@@ -430,16 +544,14 @@ fn unique() -> String {
     format!("{}-{nanos}", std::process::id())
 }
 
-/// Downloads, verifies and installs `release` over `paths.dest`. On any error `paths.dest` is what it
-/// was, the image is detached and the work and staging folders are gone.
+/// Downloads, verifies and installs `release` over `paths.dest`, holding the work root's lock. On an
+/// error `paths.dest` is what it was, the image is detached and the work and staging folders are gone,
+/// with one exception: when the new copy is in place, the old one cannot be kept as the previous copy
+/// and the swap back fails too (`Swap::Stranded`), the new version stays and the staging folder is kept,
+/// holding the copy that was running; the next install removes it.
 pub fn install(net: &dyn Net, tools: &dyn Tools, release: &Release, paths: &Paths, progress: &dyn Fn(Phase)) -> Result<(), String> {
-    // Leftovers of an install that did not finish.
-    if let Ok(old) = fs::read_dir(&paths.work_root) {
-        for e in old.filter_map(Result::ok) {
-            let _ = fs::remove_dir_all(e.path());
-        }
-    }
-    fs::create_dir_all(&paths.work_root).map_err(|e| format!("Could not make a download folder: {e}."))?;
+    let _lock = lock_work_root(&paths.work_root)?;
+    sweep(tools, paths);
     let work = paths.work_root.join(unique());
     fs::create_dir(&work).map_err(|e| format!("Could not make a download folder: {e}."))?;
     let _work = Cleanup(work.clone());
@@ -452,8 +564,7 @@ pub fn install(net: &dyn Net, tools: &dyn Tools, release: &Release, paths: &Path
     let dmg = work.join(&release.dmg.name);
     let mut file = File::create_new(&dmg).map_err(|e| format!("Could not save the download: {e}."))?;
     let mut hashing = HashingWriter { inner: &mut file, hash: Sha256::new(), written: 0 };
-    let size = net
-        .get(&release.dmg.url, Kind::Asset, MAX_DMG_BYTES, &mut hashing)
+    net.get(&release.dmg.url, Kind::Asset, MAX_DMG_BYTES, &mut hashing)
         .map_err(|e| format!("Could not download {}: {e}.", release.dmg.name))?;
     let got = hex(&hashing.hash.finalize());
     let written = hashing.written;
@@ -461,7 +572,7 @@ pub fn install(net: &dyn Net, tools: &dyn Tools, release: &Release, paths: &Path
     drop(file);
 
     progress(Phase::Verifying);
-    if size != written || size != release.dmg.size {
+    if written != release.dmg.size {
         return Err(format!("The download of {} is incomplete. Try again.", release.dmg.name));
     }
     if got != want {
@@ -478,7 +589,7 @@ pub fn install(net: &dyn Net, tools: &dyn Tools, release: &Release, paths: &Path
     progress(Phase::Installing);
     let parent = paths.dest.parent().ok_or("The running app has no folder around it.")?;
     let staging = parent.join(format!(".margin-update-{}", unique()));
-    fs::create_dir(&staging).map_err(|e| format!("Could not stage the new version next to the app: {e}."))?;
+    fs::create_dir(&staging).map_err(|e| refused_or(&e, "Could not stage the new version next to the app"))?;
     let staging_guard = Cleanup(staging.clone());
     let staged = staging.join("Margin.app");
     tools.copy_bundle(&app, &staged)?;
@@ -494,6 +605,77 @@ pub fn install(net: &dyn Net, tools: &dyn Tools, release: &Release, paths: &Path
             std::mem::forget(staging_guard);
             Err(msg)
         }
+    }
+}
+
+const LOCK_FILE: &str = ".lock";
+const STAGING_PREFIX: &str = ".margin-update-";
+
+/// Takes an exclusive lock on `work_root/.lock`, held until the file is dropped, so two copies of
+/// Margin never install at once. It tries for about a second, not longer: a process forked by another
+/// thread (git started with its own PATH is forked, then exec'd) briefly holds a copy of the descriptor,
+/// while another install holds the lock for minutes.
+pub fn lock_work_root(work_root: &Path) -> Result<File, String> {
+    use std::os::fd::AsRawFd;
+    fs::create_dir_all(work_root).map_err(|e| format!("Could not make a download folder: {e}."))?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(work_root.join(LOCK_FILE))
+        .map_err(|e| format!("Could not make a download folder: {e}."))?;
+    for _ in 0..20 {
+        // SAFETY: a valid open descriptor owned by `file`.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(file);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err("Another copy of Margin is installing an update.".into())
+}
+
+/// A staging folder this module names: `.margin-update-<pid>-<nanos>`.
+fn is_staging_name(name: &str) -> bool {
+    name.strip_prefix(STAGING_PREFIX)
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(a, b)| [a, b].iter().all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit())))
+}
+
+/// Removes what an install that did not finish left: images still mounted under the work root are
+/// detached first, then everything there but the lock goes, then staging folders next to the app.
+/// Runs only under `lock_work_root`.
+fn sweep(tools: &dyn Tools, paths: &Paths) {
+    for m in tools.mounts_under(&paths.work_root) {
+        let _ = tools.detach(&m);
+    }
+    if let Ok(entries) = fs::read_dir(&paths.work_root) {
+        for e in entries.filter_map(Result::ok).filter(|e| e.file_name() != LOCK_FILE) {
+            remove_any(&e.path());
+        }
+    }
+    if let Some(Ok(entries)) = paths.dest.parent().map(fs::read_dir) {
+        for e in entries.filter_map(Result::ok).filter(|e| is_staging_name(&e.file_name().to_string_lossy())) {
+            remove_any(&e.path());
+        }
+    }
+}
+
+/// Removes a folder, file or symlink without following a symlink.
+fn remove_any(p: &Path) {
+    match fs::symlink_metadata(p) {
+        Ok(m) if m.is_dir() => drop(fs::remove_dir_all(p)),
+        Ok(_) => drop(fs::remove_file(p)),
+        Err(_) => {}
+    }
+}
+
+/// An error moving the app: macOS's App Management protection gets its own explanation.
+fn refused_or(e: &io::Error, what: &str) -> String {
+    if e.kind() == io::ErrorKind::PermissionDenied {
+        "macOS did not let Margin replace itself. Allow Margin under System Settings > Privacy & Security > \
+         App Management and try again, or install the new version from the .dmg by hand. Nothing was changed."
+            .into()
+    } else {
+        format!("{what}: {e}. Nothing was changed.")
     }
 }
 
@@ -528,10 +710,10 @@ pub enum Swap {
 /// Exchanges `staged` and `dest` in one rename, then moves the replaced copy to `previous`. When that
 /// move fails, the exchange is undone, so `dest` is the original again.
 pub fn swap_in(staged: &Path, dest: &Path, previous: &Path, tools: &dyn Tools) -> Result<(), Swap> {
-    exchange(staged, dest).map_err(|e| Swap::Restored(format!("Could not put the new version in place: {e}. Nothing was changed.")))?;
+    tools.exchange(staged, dest).map_err(|e| Swap::Restored(refused_or(&e, "Could not put the new version in place")))?;
     // `staged` now holds the copy that was running.
     if let Err(e) = keep_previous(staged, previous, tools) {
-        return Err(match exchange(staged, dest) {
+        return Err(match tools.exchange(staged, dest) {
             Ok(()) => Swap::Restored(format!("Could not keep the current version as the previous one: {e}. Nothing was changed.")),
             Err(back) => Swap::Stranded(format!(
                 "Could not keep the current version ({e}) or put it back ({back}). It is at {}.",
@@ -542,27 +724,33 @@ pub fn swap_in(staged: &Path, dest: &Path, previous: &Path, tools: &dyn Tools) -
     Ok(())
 }
 
-/// Moves `old` to `previous`, replacing an older previous copy. Across volumes it copies instead and
-/// leaves `old` for the caller to remove.
+/// Moves `old` to `previous`. Whatever was at `previous` (a folder, a file or a symlink, never followed)
+/// is moved aside first and removed only once `old` is in place; when the move fails it is put back.
+/// Across volumes it copies instead and leaves `old` for the caller to remove.
 fn keep_previous(old: &Path, previous: &Path, tools: &dyn Tools) -> Result<(), String> {
     let parent = previous.parent().ok_or("no folder for the previous version")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    match fs::symlink_metadata(previous) {
-        Ok(m) if m.is_dir() => fs::remove_dir_all(previous).map_err(|e| e.to_string())?,
-        Ok(_) => fs::remove_file(previous).map_err(|e| e.to_string())?,
-        Err(_) => {}
+    let aside = parent.join(format!(".previous-{}", unique()));
+    let had = fs::symlink_metadata(previous).is_ok();
+    if had {
+        fs::rename(previous, &aside).map_err(|e| e.to_string())?;
     }
-    match fs::rename(old, previous) {
+    let moved = match fs::rename(old, previous) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => tools.copy_bundle(old, previous).inspect_err(|_| {
-            let _ = fs::remove_dir_all(previous);
-        }),
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => tools.copy_bundle(old, previous).inspect_err(|_| remove_any(previous)),
         Err(e) => Err(e.to_string()),
+    };
+    if had {
+        match moved {
+            Ok(()) => remove_any(&aside),
+            Err(_) => drop(fs::rename(&aside, previous)),
+        }
     }
+    moved
 }
 
 /// Swaps two paths in one `renamex_np(RENAME_SWAP)`; both must exist on one volume.
-fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+pub fn exchange(a: &Path, b: &Path) -> io::Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput));
     let (a, b) = (c(a)?, c(b)?);
@@ -903,9 +1091,18 @@ mod tests {
         volume: PathBuf,
         fail: &'static str,
         log: RefCell<Vec<String>>,
+        /// Mount points `mounts_under` reports.
+        mounts: RefCell<Vec<PathBuf>>,
+        /// The copy changes the bundle's version, as an unfaithful copy would.
+        unfaithful: bool,
+        exchanges: std::cell::Cell<usize>,
     }
 
     impl FakeTools {
+        fn new(volume: PathBuf, fail: &'static str) -> FakeTools {
+            FakeTools { volume, fail, log: RefCell::new(vec![]), mounts: RefCell::new(vec![]), unfaithful: false, exchanges: 0.into() }
+        }
+
         fn step(&self, name: &str) -> Result<(), String> {
             self.log.borrow_mut().push(name.to_string());
             if self.fail == name { Err(format!("{name} failed")) } else { Ok(()) }
@@ -942,13 +1139,30 @@ mod tests {
         }
         fn copy_bundle(&self, from: &Path, to: &Path) -> Result<(), String> {
             self.step("copy")?;
-            copy_tree(from, to).map_err(|e| e.to_string())
+            copy_tree(from, to).map_err(|e| e.to_string())?;
+            if self.unfaithful {
+                write_plist(to, BUNDLE_ID, "0.2.9");
+            }
+            Ok(())
         }
         fn verify_signature(&self, _app: &Path) -> Result<(), String> {
             self.step("codesign")
         }
         fn clear_quarantine(&self, _app: &Path) -> Result<(), String> {
             self.step("xattr")
+        }
+        fn mounts_under(&self, dir: &Path) -> Vec<PathBuf> {
+            self.mounts.borrow().iter().filter(|m| m.starts_with(dir)).cloned().collect()
+        }
+        /// `fail` "exchange1" refuses the first exchange as App Management would; "exchange2" fails the second.
+        fn exchange(&self, a: &Path, b: &Path) -> io::Result<()> {
+            let n = self.exchanges.get() + 1;
+            self.exchanges.set(n);
+            match (self.fail, n) {
+                ("exchange1", 1) => Err(io::Error::from_raw_os_error(libc::EPERM)),
+                ("exchange2", 2) => Err(io::Error::other("second exchange failed")),
+                _ => exchange(a, b),
+            }
         }
     }
 
@@ -989,7 +1203,7 @@ mod tests {
             previous: t.path().join("state/previous/Margin.app"),
             work_root: t.path().join("cache/release-update"),
         };
-        Case { net, tools: FakeTools { volume, fail, log: RefCell::new(vec![]) }, release, paths, t }
+        Case { net, tools: FakeTools::new(volume, fail), release, paths, t }
     }
 
     impl Case {
@@ -1004,7 +1218,7 @@ mod tests {
         }
         /// Nothing is left of the work or staging folders.
         fn clean(&self) -> bool {
-            let work_empty = fs::read_dir(&self.paths.work_root).map(|mut d| d.next().is_none()).unwrap_or(true);
+            let work_empty = fs::read_dir(&self.paths.work_root).map(|d| d.filter_map(Result::ok).all(|e| e.file_name() == LOCK_FILE)).unwrap_or(true);
             let staging_left = fs::read_dir(self.t.path().join("Applications")).unwrap().filter_map(Result::ok)
                 .any(|e| e.file_name().to_string_lossy().starts_with(".margin-update-"));
             work_empty && !staging_left
@@ -1133,7 +1347,7 @@ mod tests {
     #[test]
     fn swap_in_exchanges_and_restores() {
         let t = tempfile::tempdir().unwrap();
-        let tools = FakeTools { volume: t.path().into(), fail: "", log: RefCell::new(vec![]) };
+        let tools = FakeTools::new(t.path().into(), "");
         let dest = t.path().join("Margin.app");
         let staged = t.path().join("stage/Margin.app");
         write_plist(&dest, BUNDLE_ID, "1.0.0");
@@ -1159,25 +1373,62 @@ mod tests {
     #[test]
     fn check_reports_newer_and_up_to_date() {
         let net = fake_api(good_json("v0.3.0"));
-        let c = check(&net, v("0.2.0")).unwrap();
+        let s = Session::new();
+        let c = check(&s, &net, v("0.2.0")).unwrap();
         assert_eq!(c, Check { current: "0.2.0".into(), latest: "0.3.0".into(), newer: true, tag: "v0.3.0".into(),
-            notes_url: "https://github.com/jpoirier-nfit/margin/releases/tag/v0.3.0".into() });
+            notes_url: "https://github.com/jpoirier-nfit/margin/releases/tag/v0.3.0".into(), restart_pending: false });
         assert_eq!(net.calls.borrow()[0], (API_URL.to_string(), Kind::Api));
-        assert!(!check(&net, v("0.3.0")).unwrap().newer);
-        assert!(!check(&net, v("0.4.0")).unwrap().newer);
-        assert!(newer_release(&net, v("0.3.0")).unwrap_err().contains("up to date"));
-        assert_eq!(newer_release(&net, v("0.2.9")).unwrap().tag, "v0.3.0");
+        assert!(!check(&s, &net, v("0.3.0")).unwrap().newer);
+        assert!(!check(&s, &net, v("0.4.0")).unwrap().newer);
+    }
+
+    #[test]
+    fn an_install_needs_the_tag_the_owner_confirmed() {
+        let net = fake_api(good_json("v0.3.0"));
+        assert_eq!(confirmed_release(&net, v("0.2.9"), "v0.3.0").unwrap().tag, "v0.3.0");
+        assert!(confirmed_release(&net, v("0.3.0"), "v0.3.0").unwrap_err().contains("up to date"));
+        assert!(confirmed_release(&net, v("0.2.0"), "v0.2.5").unwrap_err().contains("A newer release was published"));
+        assert!(confirmed_release(&net, v("0.2.0"), "v0.4.0").unwrap_err().contains("no longer the latest"));
+        for bad in ["0.3.0", "v0.3", "v0.3.0/../../x", "https://evil.example/a.dmg", ""] {
+            assert!(confirmed_release(&net, v("0.2.0"), bad).unwrap_err().contains("not a release tag"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn after_an_install_check_reports_the_restart_and_another_install_is_refused() {
+        let s = Session::new();
+        let t = s.begin().unwrap();
+        assert!(s.begin().unwrap_err().contains("already being installed"), "the guard holds while one runs");
+        s.finish(&t, Installed { dest: "/A/Margin.app".into(), version: v("0.3.0") });
+        drop(t);
+        assert!(s.begin().unwrap_err().contains("Margin 0.3.0 is installed. Restart"));
+        let net = fake_api(good_json("v0.4.0"));
+        let c = check(&s, &net, v("0.2.0")).unwrap();
+        assert!(c.restart_pending && !c.newer);
+        assert_eq!((c.latest.as_str(), c.tag.as_str()), ("0.3.0", "v0.3.0"));
+        assert!(net.calls.borrow().is_empty(), "GitHub is not asked again");
+    }
+
+    #[test]
+    fn a_finished_or_failed_run_releases_the_guard() {
+        let s = Session::new();
+        drop(s.begin().unwrap());
+        assert!(s.begin().is_ok(), "a run that ended without installing lets another start");
+        assert_eq!(s.installed(), None);
     }
 
     #[test]
     fn check_refuses_a_newer_release_it_cannot_install_but_not_an_older_one() {
         let net = fake_api(release_json("v0.3.0", false, false, vec![]));
-        assert!(check(&net, v("0.2.0")).unwrap_err().contains("has no"));
-        assert!(!check(&net, v("0.3.0")).unwrap().newer);
+        let s = Session::new();
+        assert!(check(&s, &net, v("0.2.0")).unwrap_err().contains("has no"));
+        assert!(!check(&s, &net, v("0.3.0")).unwrap().newer);
     }
 
     #[test]
     fn check_explains_api_failures() {
+        let s = Session::new();
+        let check = |net: &FakeNet, cur| check(&s, net, cur);
         assert!(check(&FakeNet::default(), v("0.2.0")).unwrap_err().contains("No release"));
         let mut net = FakeNet::default();
         net.bodies.insert(API_URL.to_string(), Err(NetError::Status(403)));
@@ -1186,5 +1437,177 @@ mod tests {
         assert!(check(&net, v("0.2.0")).unwrap_err().contains("timed out"));
         let big = vec![b' '; MAX_API_BYTES as usize + 1];
         assert!(check(&fake_api(big), v("0.2.0")).is_err());
+    }
+
+    #[test]
+    fn redirects_are_followed_at_most_max_redirects_times() {
+        let start = "https://github.com/jpoirier-nfit/margin/releases/download/v1.0.0/a.dmg";
+        let run = |redirects: usize| {
+            let mut n = 0;
+            let r = follow(start, Kind::Asset, |_| {
+                n += 1;
+                Ok(if n <= redirects { Answer::Redirect(Some(format!("/hop/{n}"))) } else { Answer::Body(n) })
+            });
+            (r, n)
+        };
+        assert_eq!(run(0), (Ok(1), 1));
+        assert_eq!(run(MAX_REDIRECTS), (Ok(MAX_REDIRECTS + 1), MAX_REDIRECTS + 1));
+        let (r, n) = run(MAX_REDIRECTS + 1);
+        assert_eq!(n, MAX_REDIRECTS + 1);
+        assert!(matches!(r, Err(NetError::Other(m)) if m.contains("too many")));
+        assert_eq!(follow::<()>(start, Kind::Asset, |_| Ok(Answer::Status(404))), Err(NetError::Status(404)));
+        let mut seen = vec![];
+        let r = follow::<()>(start, Kind::Asset, |u| {
+            seen.push(u.to_string());
+            Ok(Answer::Redirect(Some("https://evil.example/x".into())))
+        });
+        assert!(r.is_err() && seen.len() == 1, "a redirect off the allowed hosts is never requested");
+        assert!(follow::<()>("http://github.com/x", Kind::Asset, |_| panic!("not sent")).is_err());
+    }
+
+    #[test]
+    fn a_second_lock_on_the_work_root_is_refused_until_the_first_is_dropped() {
+        let t = tempfile::tempdir().unwrap();
+        let first = lock_work_root(t.path()).unwrap();
+        assert!(lock_work_root(t.path()).unwrap_err().contains("Another copy of Margin"));
+        drop(first);
+        assert!(lock_work_root(t.path()).is_ok());
+    }
+
+    #[test]
+    fn an_install_waits_for_no_one_while_another_holds_the_lock() {
+        let c = case("");
+        let held = lock_work_root(&c.paths.work_root).unwrap();
+        fs::create_dir_all(c.paths.work_root.join("1-2")).unwrap();
+        let err = c.run().unwrap_err();
+        assert!(err.contains("Another copy"), "{err}");
+        assert!(c.paths.work_root.join("1-2").exists(), "nothing is swept without the lock");
+        assert_eq!(c.dest_version(), "binary 0.2.0");
+        drop(held);
+        c.run().unwrap();
+    }
+
+    #[test]
+    fn leftovers_are_swept_and_mounts_under_the_work_root_detached_first() {
+        let c = case("");
+        let old = c.paths.work_root.join("111-222");
+        fs::create_dir_all(old.join("volume")).unwrap();
+        fs::write(old.join("Margin_0.3.0_universal.dmg"), "old").unwrap();
+        c.tools.mounts.borrow_mut().push(old.join("volume"));
+        c.tools.mounts.borrow_mut().push(c.t.path().join("elsewhere/volume"));
+        let apps = c.t.path().join("Applications");
+        fs::create_dir_all(apps.join(".margin-update-1-2/Margin.app")).unwrap();
+        std::os::unix::fs::symlink(c.t.path().join("keepme"), apps.join(".margin-update-3-4")).unwrap();
+        fs::create_dir(c.t.path().join("keepme")).unwrap();
+        for keep in [".margin-update-x", ".margin-update-1-", ".margin-update-1-2-3", "Other.app", ".margin-update"] {
+            fs::create_dir(apps.join(keep)).unwrap();
+        }
+        c.run().unwrap();
+        let log = c.log();
+        assert_eq!(log[0], "detach", "the old mount is detached before anything is removed: {log:?}");
+        assert_eq!(log.iter().filter(|s| *s == "detach").count(), 2, "only mounts under the work root: {log:?}");
+        assert!(!old.exists());
+        assert!(!apps.join(".margin-update-1-2").exists());
+        assert!(fs::symlink_metadata(apps.join(".margin-update-3-4")).is_err(), "a symlink is removed itself");
+        assert!(c.t.path().join("keepme").exists(), "and not followed");
+        for keep in [".margin-update-x", ".margin-update-1-", ".margin-update-1-2-3", "Other.app", ".margin-update"] {
+            assert!(apps.join(keep).exists(), "{keep}");
+        }
+        assert!(c.paths.work_root.join(LOCK_FILE).exists());
+    }
+
+    #[test]
+    fn staging_names_are_only_ours() {
+        assert!(is_staging_name(".margin-update-123-456"));
+        for n in [".margin-update-", ".margin-update-1", ".margin-update-a-1", ".margin-update-1-2-3", "margin-update-1-2", ".margin-update--1"] {
+            assert!(!is_staging_name(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_bundle_on_another_volume_or_translocated_is_refused() {
+        for p in ["/Volumes/Margin/Margin.app", "/Volumes/External/Apps/Margin.app",
+            "/private/var/folders/x/AppTranslocation/ABC/d/Margin.app"] {
+            assert!(refuse_location(Path::new(p)).unwrap_err().contains("Applications folder"), "{p}");
+        }
+        assert!(refuse_location(Path::new("/Applications/Margin.app")).is_ok());
+        assert!(refuse_location(Path::new("/Users/me/Applications/Margin.app")).is_ok());
+        assert!(refuse_location(Path::new("/Users/me/Volumes/Margin.app")).is_ok());
+    }
+
+    #[test]
+    fn an_unfaithful_copy_is_caught_before_the_swap() {
+        let mut c = case("");
+        c.tools.unfaithful = true;
+        let err = c.run().unwrap_err();
+        assert_untouched(&c, &err, "says version 0.2.9");
+        assert_eq!(c.log(), ["attach", "copy", "detach"]);
+    }
+
+    #[test]
+    fn app_management_refusing_the_swap_says_what_to_allow() {
+        let c = case("exchange1");
+        let err = c.run().unwrap_err();
+        assert_untouched(&c, &err, "System Settings > Privacy & Security > App Management");
+        assert!(err.contains("Nothing was changed"));
+        assert!(!c.paths.previous.exists());
+        assert!(refused_or(&io::Error::from_raw_os_error(libc::EACCES), "x").contains("App Management"));
+        assert_eq!(refused_or(&io::Error::from_raw_os_error(libc::ENOSPC), "Could not x"),
+            format!("Could not x: {}. Nothing was changed.", io::Error::from_raw_os_error(libc::ENOSPC)));
+    }
+
+    #[test]
+    fn a_stranded_swap_keeps_the_staging_folder_with_the_original() {
+        let c = case("exchange2");
+        fs::create_dir_all(c.t.path().join("state")).unwrap();
+        fs::write(c.t.path().join("state/previous"), "in the way").unwrap();
+        let err = c.run().unwrap_err();
+        assert!(err.contains("or put it back") && err.contains("It is at"), "{err}");
+        assert_eq!(c.dest_version(), "binary 0.3.0", "the new version stays in place");
+        let staging: Vec<_> = fs::read_dir(c.t.path().join("Applications")).unwrap().filter_map(Result::ok)
+            .filter(|e| is_staging_name(&e.file_name().to_string_lossy())).collect();
+        assert_eq!(staging.len(), 1, "the staging folder is kept");
+        assert_eq!(fs::read_to_string(staging[0].path().join("Margin.app/Contents/MacOS/margin")).unwrap(), "binary 0.2.0");
+    }
+
+    #[test]
+    fn the_old_previous_copy_survives_a_failed_move_and_goes_after_a_good_one() {
+        let t = tempfile::tempdir().unwrap();
+        let tools = FakeTools::new(t.path().into(), "");
+        let prev = t.path().join("state/previous/Margin.app");
+        write_plist(&prev, BUNDLE_ID, "0.1.0");
+        // Nothing to move: the old previous copy is put back.
+        assert!(keep_previous(&t.path().join("missing.app"), &prev, &tools).is_err());
+        assert_eq!(fs::read_to_string(prev.join("Contents/MacOS/margin")).unwrap(), "binary 0.1.0");
+        let old = t.path().join("old/Margin.app");
+        write_plist(&old, BUNDLE_ID, "0.2.0");
+        keep_previous(&old, &prev, &tools).unwrap();
+        assert_eq!(fs::read_to_string(prev.join("Contents/MacOS/margin")).unwrap(), "binary 0.2.0");
+        let left: Vec<_> = fs::read_dir(prev.parent().unwrap()).unwrap().filter_map(Result::ok).map(|e| e.file_name()).collect();
+        assert_eq!(left, ["Margin.app"], "the aside copy is gone");
+    }
+
+    #[test]
+    fn a_file_or_symlink_at_the_previous_path_is_replaced_without_following_it() {
+        let t = tempfile::tempdir().unwrap();
+        let tools = FakeTools::new(t.path().into(), "");
+        let prev = t.path().join("state/previous/Margin.app");
+        fs::create_dir_all(prev.parent().unwrap()).unwrap();
+        fs::write(&prev, "a file").unwrap();
+        let old = t.path().join("a/Margin.app");
+        write_plist(&old, BUNDLE_ID, "0.2.0");
+        keep_previous(&old, &prev, &tools).unwrap();
+        assert!(prev.join("Contents/Info.plist").exists());
+
+        let target = t.path().join("precious");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("keep"), "x").unwrap();
+        fs::remove_dir_all(&prev).unwrap();
+        std::os::unix::fs::symlink(&target, &prev).unwrap();
+        let old = t.path().join("b/Margin.app");
+        write_plist(&old, BUNDLE_ID, "0.2.1");
+        keep_previous(&old, &prev, &tools).unwrap();
+        assert!(fs::symlink_metadata(&prev).unwrap().is_dir());
+        assert!(target.join("keep").exists(), "the symlink's target is untouched");
     }
 }

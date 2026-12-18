@@ -19,6 +19,7 @@ const newer: ReleaseCheck = {
   newer: true,
   tag: 'v0.3.0',
   notesUrl: 'https://github.com/jpoirier-nfit/margin/releases/tag/v0.3.0',
+  restartPending: false,
 }
 
 const last = (states: ReleaseState[]) => states[states.length - 1]
@@ -32,8 +33,8 @@ function deps(over: Partial<ReleaseDeps> = {}) {
   const calls: string[] = []
   const d: ReleaseDeps = {
     check: async () => newer,
-    install: async () => {
-      calls.push('install')
+    install: async (tag) => {
+      calls.push(`install ${tag}`)
       return '0.3.0'
     },
     readyToQuit: async () => {
@@ -59,6 +60,17 @@ describe('runCheck', () => {
     expect(last(r.states)).toEqual({ kind: 'upToDate', current: '0.2.0' })
     expect(releaseLabel(last(r.states))).toBe('Up to date (0.2.0)')
   })
+  it('offers a restart, not the same update again, once it is installed', async () => {
+    const r = recorder()
+    await runCheck(deps({ check: async () => ({ ...newer, newer: false, restartPending: true }) }).d, r.set)
+    expect(last(r.states)).toEqual({ kind: 'installed', version: '0.3.0' })
+  })
+  it('shows a refused install plainly when a newer release appeared', async () => {
+    const r = recorder()
+    const msg = 'A newer release was published since you checked. Check for update again.'
+    await runInstall(deps({ install: () => Promise.reject(msg) }).d, newer, r.set)
+    expect(last(r.states)).toEqual({ kind: 'failed', message: msg })
+  })
   it('shows the backend message plainly when the check fails', async () => {
     const r = recorder()
     await runCheck(deps({ check: () => Promise.reject('No release of Margin has been published yet.') }).d, r.set)
@@ -76,7 +88,7 @@ describe('runInstall', () => {
       { kind: 'working', phase: 'downloading', version: '0.3.0' },
       { kind: 'installed', version: '0.3.0' },
     ])
-    expect(calls).toEqual(['install', 'readyToQuit', 'relaunch'])
+    expect(calls).toEqual(['install v0.3.0', 'readyToQuit', 'relaunch'])
   })
   it('stays on the installed state when the owner keeps unsaved notes open', async () => {
     const r = recorder()
@@ -84,7 +96,7 @@ describe('runInstall', () => {
     await runInstall(d, newer, r.set)
     expect(last(r.states)).toEqual({ kind: 'installed', version: '0.3.0' })
     expect(releaseLabel(last(r.states))).toBe('Installed 0.3.0. Restart Margin to use it.')
-    expect(calls).toEqual(['install'])
+    expect(calls).toEqual(['install v0.3.0'])
   })
   it('reports a failed install and never restarts', async () => {
     const r = recorder()
