@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the shell of the Cut release steps (cut-release.yml: gate, commit, tag) and of release.yml's gate,
-# taken from the workflow files as they are, against temporary git repositories. scripts/test-fake-gh.py
-# stands in for the GitHub API, so what GitHub itself does is not tested here. Nothing here uses the network
+# checksum and draft steps, taken from the workflow files as they are, against temporary git repositories.
+# scripts/test-fake-gh.py and a smaller fake gh stand in for GitHub, so what GitHub itself does is not tested here. Nothing here uses the network
 # or this repository's refs. CUT_RELEASE_WORKFLOW and RELEASE_WORKFLOW point it at other copies of the
 # workflows; test function names as arguments run only those tests.
 set -euo pipefail
@@ -39,7 +39,7 @@ step_body() {
     }' "$1"
 }
 for spec in "${cut_wf}:gate:check-gate" "${cut_wf}:released:released" "${cut_wf}:commit:commit" "${cut_wf}:tag:tag" \
-  "${release_wf}:gate:release-gate"; do
+  "${release_wf}:gate:release-gate" "${release_wf}:checksum:release-checksum" "${release_wf}:draft:release-draft"; do
   file="${spec%%:*}"; rest="${spec#*:}"
   step_body "$file" "${rest%%:*}" >"${tmp}/${rest#*:}.sh"
   [[ -s "${tmp}/${rest#*:}.sh" ]] || { echo "no run script for step ${rest%%:*} in ${file}" >&2; exit 1; }
@@ -412,12 +412,65 @@ test_release_gate() {
   release_case fail "a tag off main's first-parent history" "v${next}" "${called[@]}" SHA="$side"
 }
 
+# release_job_case: a fresh ${cdir}/job holding the downloaded artifact folder dmg/, and a gh in ${cdir}/bin
+# that records `gh release create`'s arguments in ${cdir}/runner/gh-args. `gh release view` finds a release
+# only while FAKE_RELEASE_EXISTS is set.
+release_job_case() {
+  rm -rf "${cdir}"
+  mkdir -p "${cdir}/job/dmg" "${cdir}/runner" "${cdir}/bin"
+  cat >"${cdir}/bin/gh" <<'GH'
+#!/bin/sh
+case "$1 $2" in
+  "release view") [ -n "${FAKE_RELEASE_EXISTS:-}" ] ;;
+  "release create") shift 2; printf '%s\n' "$@" >"${FAKE_TMP}/gh-args"; echo https://github.com/owner/margin/releases/tag/untagged-1 ;;
+  *) exit 1 ;;
+esac
+GH
+  chmod +x "${cdir}/bin/gh"
+  # The release job runs on Linux, which has sha256sum; this stands in where it is missing.
+  if ! command -v sha256sum >/dev/null; then
+    printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' >"${cdir}/bin/sha256sum"
+    chmod +x "${cdir}/bin/sha256sum"
+  fi
+}
+release_job() { run_step "$1" "${cdir}/job" PATH="${cdir}/bin:${PATH}" TAG="v${next}" "${@:2}"; }
+
+test_release_uploads_the_checksum() {
+  local name="Margin_${next}_universal.dmg" want_args
+  release_job_case
+  printf 'disk image' >"${cdir}/job/dmg/${name}"
+  release_job release-checksum
+  check "release checksum: a sha256sum line for the dmg" \
+    '[[ "$rc" == 0 && "$(cat "${cdir}/job/dmg/${name}.sha256")" == "$(cd "${cdir}/job/dmg" && shasum -a 256 "$name")" ]]'
+  check "release checksum: the line is <64 hex>, two spaces, the dmg name" \
+    'grep -Eqx "[0-9a-f]{64}  ${name//./\\.}" "${cdir}/job/dmg/${name}.sha256"'
+  release_job release-draft
+  # shellcheck disable=SC2034 # want_args is read by the check expression
+  want_args="$(printf '%s\n' "v${next}" "dmg/${name}" "dmg/${name}.sha256")"
+  check "release draft: uploads the dmg and its .sha256" '[[ "$rc" == 0 && "$(head -n 3 "${cdir}/runner/gh-args")" == "$want_args" ]]'
+  check "release draft: as a draft" 'grep -qx -- --draft "${cdir}/runner/gh-args"'
+  check "release draft: hands on the draft's URL" '[[ "$(output url)" == https://github.com/owner/margin/releases/tag/untagged-1 ]]'
+  rm "${cdir}/runner/gh-args"
+  release_job release-draft FAKE_RELEASE_EXISTS=1
+  check "release draft: refused when a release exists" '[[ "$rc" != 0 && "$err" == *"already exists"* && ! -e "${cdir}/runner/gh-args" ]]'
+
+  release_job_case
+  release_job release-checksum
+  check "release checksum: no dmg is refused" '[[ "$rc" != 0 && "$err" == *"expected only dmg/${name}"* ]]'
+  printf 'x' >"${cdir}/job/dmg/Margin_${base}_universal.dmg"
+  release_job release-checksum
+  check "release checksum: a dmg for another version is refused" '[[ "$rc" != 0 && ! -e "${cdir}/job/dmg/Margin_${base}_universal.dmg.sha256" ]]'
+  printf 'x' >"${cdir}/job/dmg/${name}"
+  release_job release-checksum
+  check "release checksum: a second dmg is refused" '[[ "$rc" != 0 && ! -e "${cdir}/job/dmg/${name}.sha256" ]]'
+}
+
 # Runs every test, or only the ones named as arguments, all at once: each in its own directory, each
 # reporting its counts in a file.
 tests=(test_commit_bumps_main test_commit_refuses_a_main_it_did_not_make test_current test_commit_refuses_when_main_moves
   test_commit_recomputes_the_version test_commit_checks_what_the_files_mean test_commit_checks_the_artifact_files
   test_commit_checks_the_checked_commit test_commit_checks_what_the_api_returns test_tag_refuses_a_tag_it_did_not_make
-  test_rerun_after_a_failed_tag_step test_released_tree test_gate test_release_gate)
+  test_rerun_after_a_failed_tag_step test_released_tree test_gate test_release_gate test_release_uploads_the_checksum)
 [[ $# -eq 0 ]] || tests=("$@")
 for t in "${tests[@]}"; do
   (cdir="${tmp}/${t}"; "$t"; echo "${passed} ${failed}" >"${tmp}/${t}.count") 2>"${tmp}/${t}.log" &
