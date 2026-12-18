@@ -29,6 +29,11 @@ regex = "1"
 tauri-plugin-dialog = "2"
 tauri-plugin-window-state = "=2.5.1"
 tiny_http = "0.12"
+# Release updates: one HTTPS client (rustls, the system trust store), the checksum and the bundle's Info.plist.
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+sha2 = "0.11"
+plist = "1"
+url = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # renamex_np with RENAME_EXCL: a rename that never replaces an existing destination.

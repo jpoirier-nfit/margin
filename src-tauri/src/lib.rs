@@ -6,6 +6,8 @@ mod git_auth;
 mod git_ops;
 mod hidden;
 mod notes_ops;
+mod release_sys;
+mod release_update;
 mod search_ops;
 
 use file_ops::{Conflict, OpRecord};
@@ -369,11 +371,101 @@ async fn update_status() -> Option<serde_json::Value> {
     serde_json::from_str(&raw).ok()
 }
 
+/// The local updater's script in the checkout this build was made from.
+fn agent_script() -> std::path::PathBuf {
+    let repo = option_env!("MARGIN_SRC_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR"));
+    Path::new(repo).join("../scripts/agent.sh")
+}
+
+/// Whether this build was made from a checkout that is still there, so it follows that checkout's `main`.
+fn has_local_updater() -> bool {
+    agent_script().is_file()
+}
+
+/// "local" when `script` (the local updater) exists, "release" when this build updates from GitHub releases.
+fn mode_for(script: &Path) -> &'static str {
+    if script.is_file() { "local" } else { "release" }
+}
+
+#[tauri::command]
+fn update_mode() -> &'static str {
+    mode_for(&agent_script())
+}
+
 /// Asks the updater to compare `main` with the installed build and update if they differ.
 #[tauri::command]
 async fn check_for_update() -> Result<(), String> {
-    let repo = option_env!("MARGIN_SRC_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR"));
-    start_update_check(&Path::new(repo).join("../scripts/agent.sh"))
+    start_update_check(&agent_script())
+}
+
+fn running_version() -> Result<release_update::Version, String> {
+    release_update::Version::parse(env!("CARGO_PKG_VERSION")).ok_or_else(|| "This build has no X.Y.Z version.".to_string())
+}
+
+/// This process's release installs: one at a time, none after one finished.
+static RELEASE: release_update::Session = release_update::Session::new();
+
+/// Compares the latest published GitHub release with this build, or reports an install waiting for a restart.
+#[tauri::command]
+async fn check_release() -> Result<release_update::Check, String> {
+    blocking(|| release_update::check(&RELEASE, &release_sys::Http::new(), running_version()?)).await
+}
+
+/// Downloads, verifies and installs the release `tag` the owner confirmed over the running bundle. It
+/// fetches the release again and refuses unless `tag` is still the latest published one; the download
+/// URLs come from the pinned template, never from the window. Emits `release-update` with each phase and
+/// returns the installed version.
+#[tauri::command]
+async fn install_release(app: AppHandle, tag: String) -> Result<String, String> {
+    if has_local_updater() {
+        return Err("This copy follows a local checkout: Check for update builds main instead.".into());
+    }
+    let ticket = RELEASE.begin()?;
+    blocking(move || {
+        let net = release_sys::Http::new();
+        let release = release_update::confirmed_release(&net, running_version()?, &tag)?;
+        let exe = std::env::current_exe().map_err(|e| format!("Could not find the running app: {e}."))?;
+        let paths = release_update::Paths {
+            dest: release_update::destination(&exe)?,
+            previous: state_dir().join("previous/Margin.app"),
+            work_root: cache_dir().join("release-update"),
+        };
+        let progress = |phase| {
+            let _ = app.emit("release-update", phase);
+        };
+        release_update::install(&net, &release_sys::System, &release, &paths, &progress)?;
+        record_release_install(&release.tag);
+        RELEASE.finish(&ticket, release_update::Installed { dest: paths.dest, version: release.version });
+        Ok(release.version.to_string())
+    })
+    .await
+}
+
+fn cache_dir() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    Path::new(&home).join("Library/Caches/Margin")
+}
+
+/// Records the installed tag and an `ok` status the new copy shows after it starts. Best effort: the
+/// install has already happened.
+fn record_release_install(tag: &str) {
+    let dir = state_dir();
+    let _ = std::fs::write(dir.join("installed-release"), format!("{tag}\n"));
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or_default();
+    let status = serde_json::json!({ "state": "ok", "rev": tag, "message": format!("Updated to {tag}"), "time": time });
+    let tmp = dir.join("update-status.json.tmp");
+    if std::fs::write(&tmp, status.to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join("update-status.json"));
+    }
+}
+
+/// Quits and opens the bundle a release install just replaced. Refused when no install finished.
+#[tauri::command]
+fn relaunch_after_update(app: AppHandle) -> Result<(), String> {
+    let installed = RELEASE.installed().ok_or("No update has been installed.")?;
+    release_sys::relaunch_when_gone(&installed.dest)?;
+    app.exit(0);
+    Ok(())
 }
 
 /// Runs the updater's `check-now`. A downloaded build has no checkout to update from.
@@ -529,6 +621,10 @@ pub fn run() {
             git_auth_test,
             update_status,
             check_for_update,
+            update_mode,
+            check_release,
+            install_release,
+            relaunch_after_update,
             bridge::bridge_report_state,
             bridge::bridge_status,
             bridge::bridge_connect_command,
@@ -541,7 +637,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileOpsFlags, is_app_url, is_noise, start_update_check};
+    use super::{FileOpsFlags, is_app_url, is_noise, mode_for, start_update_check};
 
     #[test]
     fn file_ops_flags_refuse_when_the_master_or_the_feature_switch_is_off() {
@@ -572,6 +668,19 @@ mod tests {
     fn update_check_explains_a_build_without_a_checkout() {
         let err = start_update_check(std::path::Path::new("/nonexistent/scripts/agent.sh")).unwrap_err();
         assert!(err.contains("cannot update itself"), "{err}");
+    }
+
+    #[test]
+    fn a_build_with_its_checkout_follows_main_and_one_without_updates_from_releases() {
+        let t = tempfile::tempdir().unwrap();
+        let script = t.path().join("scripts/agent.sh");
+        assert_eq!(mode_for(&script), "release");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::create_dir(&script).unwrap();
+        assert_eq!(mode_for(&script), "release", "a folder is not the script");
+        std::fs::remove_dir(&script).unwrap();
+        std::fs::write(&script, "").unwrap();
+        assert_eq!(mode_for(&script), "local");
     }
 
     #[test]

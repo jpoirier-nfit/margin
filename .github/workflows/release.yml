@@ -1,7 +1,8 @@
 name: release
 
 # Builds a universal macOS app for a version tag on a commit in main's first-parent history and attaches
-# the .dmg to a DRAFT GitHub Release. Publish the draft by hand when it looks right.
+# the .dmg and its .sha256 file to a DRAFT GitHub Release. Publish the draft by hand when it looks right;
+# the app's Check for update reads only published releases.
 # It runs for a pushed v* tag, and when cut-release.yml calls it with the tag it just created and that
 # tag's commit (a tag made with the workflow token does not start other workflows).
 # The build job runs project code with a read-only token; the release job can write but runs
@@ -115,6 +116,22 @@ jobs:
           name: dmg
           path: dmg
 
+      # The app installs only Margin_<version>_universal.dmg checked against this file.
+      - name: checksum
+        id: checksum
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          name="Margin_${TAG#v}_universal.dmg"
+          shopt -s nullglob
+          found=(dmg/*)
+          [[ "${#found[@]}" == 1 && "${found[0]}" == "dmg/${name}" ]] \
+            || { echo "expected only dmg/${name}, found: ${found[*]:-nothing}" >&2; exit 1; }
+          (cd dmg && sha256sum -- "$name" >"${name}.sha256")
+          cat "dmg/${name}.sha256"
+
       - name: draft release
         id: draft
         env:
@@ -126,7 +143,8 @@ jobs:
             echo "a release (draft or published) already exists for ${TAG}; delete it on GitHub first, then re-run" >&2
             exit 1
           fi
-          url="$(gh release create "$TAG" dmg/*.dmg --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          dmg="dmg/Margin_${TAG#v}_universal.dmg"
+          url="$(gh release create "$TAG" "$dmg" "${dmg}.sha256" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "margin ${TAG}" \
             --notes "Download the .dmg, open it, and drag Margin to Applications. See the README for first-launch steps.")"
           echo "url=${url}" >> "$GITHUB_OUTPUT"
