@@ -317,7 +317,6 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | Two mutants in the AI presence work survive because they sit inside a React effect; killing them needs a DOM test dependency | PR #5 |
 | The same holds for Markdown links: removing the `PendingHeading` effect in `MarkdownView.tsx` (a heading in another file), passing no `path` from `TextBody` in `ViewerPane.tsx` or from the preview in `NoteEditor.tsx`, the `dropLinkRequests` effect in `TextBody` (`ViewerPane.tsx`) and the `restoresScroll` call in `useTabScroll` survive the tests | `src/panes/MarkdownView.tsx`, `src/panes/ViewerPane.tsx`, `src/panes/NoteEditor.tsx`, `src/ViewerTabs.tsx` |
 | Preview zoom wiring inside React effects and JSX handlers has no test: the `.viewer` `onKeyDown`, the preview body's `tabIndex`, the text wheel hook staying off for images, the `ResizeObserver`, the image `onLoad`, the media listener effect, the `keepMediaZoom` effect, `useKeepReadingPosition`'s effects and the font size on a `.pdf` shown as text (rendered after its byte check). The handlers they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PreviewZoom.tsx`, `src/panes/ViewerPane.tsx` |
-| `margin_get_state` and `margin_list_notes` walk the whole root on every call (`fs_ops::recent_files`); slow on large trees | `bridge.rs` `get_state`, `list_notes`; a speed pass is on branch `perf/NO-JIRA-fast-bridge-reads` (local branch, not a PR; the evidence becomes its PR number once opened) |
 
 ### Planned work
 

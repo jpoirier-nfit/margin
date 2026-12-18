@@ -49,6 +49,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
 | `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read files and what Margin shows, and change what it displays (read-only for files) |
+| `src-tauri/src/recent_cache.rs` | the bridge's short-lived cache of each folder's newest files and notes, and of the git branch |
+| `src-tauri/src/perf_tree.rs` | test only: a large ~/dev-shaped temp tree for the bridge's timing tests (`cargo test --lib profile_reads -- --ignored --nocapture` prints a profile) |
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
 | `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/release_update.rs` | updating a downloaded build from the latest published GitHub release: version, release JSON, asset, URL, redirect, checksum and Info.plist checks, and the install with its atomic swap (unit tested against fakes and temp folders) |
@@ -263,9 +265,9 @@ action's with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, n
 
 | tool | kind | what it does |
 |---|---|---|
-| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left, `truncated`. Selection lines in the note editor refer to the editor's text, which may be unsaved; `margin_read_file` returns the disk text |
+| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left, `truncated`; the recent list and branch come from the read cache (see Read speed) with their freshness fields, and `recent: false` leaves the list out. Selection lines in the note editor refer to the editor's text, which may be unsaved; `margin_read_file` returns the disk text |
 | `margin_read_file` | read | any regular text file inside the root, `.env` included; refuses `.git/`, binary files and anything not a regular file: `open_regular` opens with `O_NONBLOCK \| O_NOFOLLOW` and checks the open handle, so a path swapped for a FIFO, device or symlink after `confine` is refused without blocking. Cuts at 200 KiB (at most 2 MiB) |
-| `margin_list_notes` | read | notes in the root or a subfolder, newest first, up to 200 |
+| `margin_list_notes` | read | notes in the root or a subfolder, newest first, up to 200, from the read cache (see Read speed) |
 | `margin_open_file`, `margin_focus_file` | display | opens the file in a tab marked `source: 'claude'` and selects it in the tree |
 | `margin_open_diff` | display | `{path, base?}`: opens the file's tab on its Diff tab. The event carries the repository holding the file (`git_ops::find_repo_root`). Without `base` the tab shows the Changes pane's comparison (`showDiff`); with `base` (letters, digits, `._/@^~-`, at most 200, not starting with `-`) `showAiDiff` in `gitStore.ts` sets `aiDiff`, and that file's Diff tab compares `base` with that repository's working tree. `aiDiff` is in memory only and the owner's saved `selections` never change for it; an unknown base shows git's error on the tab, and a media or PDF file (`hasNoTextDiff` in `fileKind.ts`, through `aiDiffFile`) shows the binary notice. The owner driving the diff view (`openDiff`, `showDiff`, `setViewMode`) drops `aiDiff`, and so does closing or hiding its tab (`dropAiDiffUnlessOpen`, run on every store change by `startBridge`). Refused outside a git repository |
 | `margin_split_file` | display | `{path, direction: right\|below}`: opens a `SplitPane` beside the preview (`openSplitPane` in `dock.ts`); a file already split is shown again; refused at `MAX_SPLIT_PANES` (3, `panes.ts`, sent to the backend as `splitCap`); a restored layout keeps the first 3 (`capSplitPanes`) |
@@ -320,6 +322,49 @@ sides: never in localStorage, `bridge.json` or a log.
 
 The frontend reports its state with `bridge_report_state` (`bridgeSnapshot` in `bridge.ts`, pushed on every store
 change and polled every second for the editor and the dock) and reacts to the `bridge-open` event.
+
+Read speed. An AI calls `margin_get_state` constantly, and walking a large root takes seconds (about 2.6 s on the
+owner's `~/dev`, as the owner measured; the tests time a synthetic 29,220-file tree), so neither `margin_get_state` nor
+`margin_list_notes` walks on the request thread. The tabs, panes, selection, `git_view` and `display_actions` come from the UI's live report and are
+never cached. `recent_cache.rs` keeps, per folder and hide rules, the newest 10 files and newest 200 notes of one
+walk (`fs_ops::walk_files`, the walk `recent_files` uses, so a fresh answer is the same list). Every limit is a field
+of `recent_cache::LIMITS`:
+
+- A listing is fresh while its walk started under 5 s ago (`ttl`); `age` counts from the walk's start, on the larger
+  of the monotonic and the wall clock, so a listing from before the Mac slept is stale after it wakes.
+- An older listing is returned at once with `stale: true` while one background walk replaces it. A folder with no
+  listing waits up to 1 s (`cold_wait`), then gets the running walk's partial result, stale and truncated.
+- A walk counts every entry it meets (files, folders, hidden and unreadable entries); a tree of up to 2,000,000
+  entries (`max_entries`) is complete, and the walk marks its result truncated when it meets one more, reaches 30 s
+  (`max_walk`) or is cancelled. A walk still running 10 s past `max_walk` (`watchdog_slack`) is abandoned by the next
+  request: its result is never stored. A walk whose thread cannot start leaves no walk recorded, and so does one that
+  panics in a build that unwinds (debug and test); release builds set `panic = "abort"`, so a panic there ends Margin.
+- At most 2 walk threads are alive at once (`max_walks`), counted until each thread exits, abandoned ones included;
+  a folder other than the open root may start one only while fewer than `max_walks - 1` are alive, so the open root
+  always has a slot. A folder whose thread is still alive starts no new walk and keeps getting its stale (or empty
+  and truncated) answer. A walk hung in the filesystem therefore holds its slot until the kernel returns, and with
+  both slots held no folder refreshes until one does. 8 folders are kept (`max_folders`). Past 8, a folder with no walk
+  running is dropped, other folders before the open root, oldest walk first; when every kept folder has a walk
+  running, the request is answered empty, stale and truncated, and its folder is not kept. Worst case this holds
+  8 x 2 x 210 stored entries plus two walks' buffers of 528, each entry at most two 1,024-byte paths: under 10 MB.
+- Walks start only for a request (no periodic walk, no file watcher); one may finish after the request that started
+  it returned. New hide rules (a new `Arc` from `hidden::set_current`) drop a folder's listing and cancel its walk;
+  another root is another key.
+- The git branch: the first ask for a repository runs git and waits up to 10 s (`git_timeout`); when git does not
+  finish, `git` is `{"repo", "branch": null, "stale": true}`. Concurrent first asks share one git run. Later asks get
+  the last answer at once, flagged `stale` once it is 5 s old, while one background check replaces it. A repository
+  starts no new check while its last one is alive, and at most 2 git threads are alive at once (`max_git_checks`);
+  past that a first ask answers the unknown, stale branch at once. Past 8 repositories the one answered longest ago
+  is dropped.
+
+`margin_get_state` adds `recent_stale`, `recent_truncated` and `recent_age_ms`, and `git.stale`; its optional
+`recent: false` leaves out `recent_changed`. `margin_list_notes` adds `stale` and `age_ms`; its `truncated` covers
+more than 200 notes or a stopped walk. A file Margin itself writes appears like any other change: on the first call
+answered from a walk that started after the write. Time the calls on a running app with (reads `bridge.json`, never prints the token):
+
+```sh
+B="$HOME/Library/Application Support/Margin/bridge.json"; P=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["port"])' "$B"); for t in margin_get_state margin_list_notes; do python3 -c 'import json,sys;print("Authorization: Bearer "+json.load(open(sys.argv[1]))["token"])' "$B" | curl -s -o /dev/null -w "$t %{http_code} %{time_total}s\n" -H @- -H 'Content-Type: application/json' -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$t\"}}" "http://127.0.0.1:$P/mcp"; done
+```
 
 AI presence. A call is recorded after auth and after the path and method checks, before the call runs: `handle`
 calls its `seen` callback with the call's name (the tool for `tools/call`, else the JSON-RPC method, else
