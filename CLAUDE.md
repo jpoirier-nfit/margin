@@ -381,7 +381,8 @@ next multiple of 8); each line's cell offsets are worked out once per load (`cel
 `MAX_CELL_CHARS` (10,000) characters: past that, and past the end of the line, a column counts one cell. `SplitPane`
 lays the overlay out once per model and measurement (`usePaneLayout`) and hands each layer its shapes. In rendered Markdown, a table or media there are no line rows, so line anchors are kept but not
 drawn (status `not_shown`, and the highlight and draw descriptions say so; a Markdown file opens rendered until the
-owner clicks Source) and a scroll to a line is estimated and says so. Notes and labels are React text, never markup.
+owner clicks Source; before the pane is measured, `expectedView` decides by file type: Markdown renders, CSV and TSV
+show a table, JSON waits) and a scroll to a line is estimated and says so. Notes and labels are React text, never markup.
 
 Background opens. The frontend reports `editingNote`: the shown file is the note in the editor, saved or not
 (`editingNote` in `store.ts`; autosave saves about a second after typing stops, so unsaved edits are not the test).

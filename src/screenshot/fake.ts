@@ -300,7 +300,7 @@ export function handler(cmd: string, payload?: unknown): unknown {
     case 'read_text': {
       const rel = String(args.path).slice(ROOT.length + 1)
       const text = FILES[rel]?.text ?? ''
-      return { content: text, truncated: false, size: text.length, binary: false, lossy: false }
+      return { content: text, truncated: false, size: text.length, binary: false, lossy: false, mtime_ms: 0 }
     }
     case 'search_names':
       return searchNames(String(args.query))

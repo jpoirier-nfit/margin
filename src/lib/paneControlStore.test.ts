@@ -138,6 +138,14 @@ describe('a bridge-pane request', () => {
     expect(reply.results?.[0].reason).toBe('the pane is not on screen')
   })
 
+  it('says a line highlight in a Markdown pane that is not measured yet is kept but not drawn', () => {
+    store.paneLoaded('/r/notes.md', '# a\n\nb', 7, false, false)
+    const reply = store.handlePaneRequest({ id: 4, path: '/r/notes.md', ops: [hl('h', 1)], stopOnError: true }, () => true)
+    expect(reply.results?.[0].status).toBe('not_shown')
+    store.paneLoaded(PATH, TEXT, TEXT.length, false, false)
+    expect(ask([hl('h', 1)]).results?.[0].status).toBe('applied')
+  })
+
   it('treats a missing stop_on_error as on', () => {
     mount()
     const reply = store.handlePaneRequest({ id: 1, path: PATH, ops: [hl('a', 99), hl('b', 1)] } as never, () => true)

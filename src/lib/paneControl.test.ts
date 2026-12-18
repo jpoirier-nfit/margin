@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AI_SCROLL_WINDOW_MS, applyOp, OWNER_SCROLL_NOTICE, applyOps, ownerScrolledBy, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, told, visibleLines,
+  AI_SCROLL_WINDOW_MS, applyOp, expectedView, OWNER_SCROLL_NOTICE, applyOps, ownerScrolledBy, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, told, visibleLines,
   type Geometry, type PaneModel, type PaneOp, type ScrollWatch,
 } from './paneControl'
 
@@ -135,6 +135,16 @@ describe('a view without line rows', () => {
     expect(clamped.reason).toMatch(/^to_line 40 is past the end of the file; clamped to 10; kept, but/)
     expect(applyOp(loadedPane(), hl('x', 99), geo({ view: 'rendered' })).result.status).toBe('refused')
     for (const g of [geo(), geo({ view: 'loading' }), null]) expect(applyOp(loadedPane(), hl('h', 2), g).result.status).toBe('applied')
+  })
+
+  it('before the pane is measured, decides by the file type: Markdown and CSV have no line rows, JSON waits', () => {
+    expect(['markdown', 'csv', 'json', 'text', 'other'].map(expectedView)).toEqual(['rendered', 'other', null, null, null])
+    for (const g of [null, geo({ view: 'loading' })]) {
+      expect(applyOp(loadedPane(), hl('h', 2), g, 'rendered').result.status).toBe('not_shown')
+      expect(applyOp(loadedPane(), arrow('a', 1, 2), g, 'other').result.status).toBe('not_shown')
+      expect(applyOps(loadedPane(), [hl('h', 2)], g, true, 'rendered').results[0].status).toBe('not_shown')
+    }
+    expect(applyOp(loadedPane(), hl('h', 2), geo(), 'rendered').result.status).toBe('applied')
   })
 })
 

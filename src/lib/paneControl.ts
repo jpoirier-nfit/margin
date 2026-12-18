@@ -108,6 +108,14 @@ export interface OpResult {
   reason: string | null
 }
 
+/** The view a file opens in when its type alone says it has no line rows: Markdown renders, CSV and TSV show a table.
+ *  JSON depends on its text (pretty-printed or not), so it waits for the pane to be measured. */
+export function expectedView(kind: string): View | null {
+  if (kind === 'markdown') return 'rendered'
+  if (kind === 'csv') return 'other'
+  return null
+}
+
 export const totalLines = (m: PaneModel): number | null => (m.loaded ? m.loaded.lengths.length : null)
 
 /** FNV-1a, 32 bits, over the UTF-8 bytes of `text`: `fnv1a32` in `pane_control.rs` hashes the same way. */
@@ -240,15 +248,16 @@ function clear<K extends 'highlights' | 'drawings'>(m: PaneModel, key: K, id: st
 const NO_LINE_ROWS = { rendered: 'rendered Markdown', other: "a view without the file's own lines (a table, formatted text, hex or media)" } as const
 
 /** A line highlight or line-anchored shape the model keeps but the pane cannot draw, because its view has no line rows:
- *  `not_shown`, with why. */
-function shownOrKept(result: OpResult, g: Geometry | null, lineAnchored: boolean): OpResult {
-  if (!lineAnchored || !g || (g.view !== 'rendered' && g.view !== 'other') || result.status === 'refused') return result
-  const why = `kept, but the pane shows ${NO_LINE_ROWS[g.view]}, so it is not drawn; line overlays draw over the file's own lines (for Markdown, once the owner clicks Source)`
+ *  `not_shown`, with why. Before the pane is measured, `expected` (from the file's type) stands in for its view. */
+function shownOrKept(result: OpResult, g: Geometry | null, lineAnchored: boolean, expected: View | null): OpResult {
+  const view = g && g.view !== 'loading' ? g.view : expected
+  if (!lineAnchored || (view !== 'rendered' && view !== 'other') || result.status === 'refused') return result
+  const why = `kept, but the pane shows ${NO_LINE_ROWS[view]}, so it is not drawn; line overlays draw over the file's own lines (for Markdown, once the owner clicks Source)`
   return { status: 'not_shown', reason: result.reason ? `${result.reason}; ${why}` : why }
 }
 
 /** Applies one operation. A scroll changes no model; its landing place comes back as `top`. */
-export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null): { model: PaneModel; result: OpResult; top?: number } {
+export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null, expected: View | null = null): { model: PaneModel; result: OpResult; top?: number } {
   switch (op.op) {
     case 'scroll': {
       const { top, result } = scrollTo(m, op.target, g)
@@ -256,7 +265,7 @@ export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null): { model: 
     }
     case 'highlight': {
       const [model, result] = addHighlight(m, op)
-      return { model, result: shownOrKept(result, g, true) }
+      return { model, result: shownOrKept(result, g, true, expected) }
     }
     case 'clear_highlights': {
       const [model, result] = clear(m, 'highlights', op.id, 'highlight')
@@ -264,7 +273,7 @@ export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null): { model: 
     }
     case 'draw': {
       const [model, result] = addDrawing(m, op)
-      return { model, result: shownOrKept(result, g, op.anchor === 'lines') }
+      return { model, result: shownOrKept(result, g, op.anchor === 'lines', expected) }
     }
     case 'clear_drawings': {
       const [model, result] = clear(m, 'drawings', op.id, 'drawing')
@@ -276,8 +285,9 @@ export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null): { model: 
 }
 
 /** Applies `ops` in order. With `stopOnError` the first refused one skips the rest. The last scroll that applied
- *  decides where the pane lands (`scroll`). */
-export function applyOps(m: PaneModel, ops: readonly PaneOp[], g: Geometry | null, stopOnError: boolean) {
+ *  decides where the pane lands (`scroll`). `expected` is the view the file's type opens in, used until the pane is
+ *  measured (`expectedView`). */
+export function applyOps(m: PaneModel, ops: readonly PaneOp[], g: Geometry | null, stopOnError: boolean, expected: View | null = null) {
   let model = m
   let scroll: { top: number; smooth: boolean } | null = null
   const results: OpResult[] = []
@@ -287,7 +297,7 @@ export function applyOps(m: PaneModel, ops: readonly PaneOp[], g: Geometry | nul
       results.push({ status: 'skipped', reason: 'an earlier operation was refused and stop_on_error is on' })
       continue
     }
-    const r = applyOp(model, op, g)
+    const r = applyOp(model, op, g, expected)
     model = r.model
     results.push(r.result)
     if (r.top !== undefined && op.op === 'scroll') scroll = { top: r.top, smooth: op.smooth }

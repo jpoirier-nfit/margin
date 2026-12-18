@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
-import { applyOps, emptyPane, loadedOf, ownerScroll, paneReport, reload, told, type Geometry, type OpResult, type PaneModel, type PaneOp, type PaneReport } from './paneControl'
+import { kindOf } from './fileKind'
+import { applyOps, emptyPane, expectedView, loadedOf, ownerScroll, paneReport, reload, told, type Geometry, type OpResult, type PaneModel, type PaneOp, type PaneReport } from './paneControl'
 
 /** A mounted split pane, as `usePaneControl` registers it: measure it, scroll it. */
 export interface PaneHandle {
@@ -117,7 +118,7 @@ export function handlePaneRequest(req: PaneRequest, isAiPane: (path: string) => 
 function run(req: PaneRequest): { reply: PaneReply; from: number; upTo: number } {
   const handle = handles.get(req.path)
   const geo = handle?.geometry() ?? null
-  const { model, results, scroll } = applyOps(models.get(req.path) ?? emptyPane(), req.ops, geo, req.stopOnError !== false)
+  const { model, results, scroll } = applyOps(models.get(req.path) ?? emptyPane(), req.ops, geo, req.stopOnError !== false, expectedView(kindOf(req.path)))
   if (scroll && handle) handle.scrollTo(scroll.top, scroll.smooth)
   set(req.path, model)
   const from = carried.get(req.path) ?? 0
