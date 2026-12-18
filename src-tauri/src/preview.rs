@@ -352,6 +352,22 @@ mod tests {
     }
 
     #[test]
+    fn a_pdf_request_waits_while_two_reads_are_in_flight() {
+        let t = tempfile::tempdir().unwrap();
+        let pdf = t.path().join("doc.pdf");
+        fs::write(&pdf, b"%PDF-1.7").unwrap();
+        let ok = allowed(&[&pdf]);
+        let held = [PDF_GATE.take(), PDF_GATE.take()];
+        let (tx, rx) = std::sync::mpsc::channel();
+        let uri = url_path(&pdf);
+        let reader = std::thread::spawn(move || tx.send(pdf_response_from(&uri, &ok).status()).unwrap());
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "a third read waits");
+        drop(held);
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), StatusCode::OK);
+        reader.join().unwrap();
+    }
+
+    #[test]
     fn allow_pdf_returns_the_canonical_path() {
         let t = tempfile::tempdir().unwrap();
         let dir = fs::canonicalize(t.path()).unwrap();
