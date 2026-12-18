@@ -12,7 +12,7 @@ use std::{
     io::Read,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -28,6 +28,8 @@ pub const ACTIVE_SECS: u64 = 60;
 /// The UI calls the AI connected while its last authenticated call is under this many seconds old.
 pub const CONNECTED_SECS: u64 = 300;
 const MAX_LABEL_CHARS: usize = 64;
+/// A burst of calls inside the active window sends at most one `bridge-activity` event per this long.
+const EMIT_EVERY: Duration = Duration::from_millis(250);
 
 /// What the UI last reported. The frontend pushes a fresh snapshot whenever it changes.
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -111,7 +113,8 @@ fn origin_is_local(origin: &str) -> bool {
 
 /// The last authenticated bridge call, for the UI's connection indicator. It holds a call's name
 /// and time only, never a header, argument or token. The thresholds ride along so the UI reads
-/// them from this one place.
+/// them from this one place. `age_ms` comes from a monotonic clock, so a change of the wall clock
+/// does not move it; `last_at_ms` is the wall time, for display.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Activity {
@@ -119,6 +122,8 @@ pub struct Activity {
     pub last_call: Option<String>,
     /// Milliseconds since the Unix epoch.
     pub last_at_ms: Option<u64>,
+    /// Milliseconds between the last call and the moment this record was taken.
+    pub age_ms: Option<u64>,
     /// Authenticated calls since Margin started.
     pub calls: u64,
     pub active_secs: u64,
@@ -127,16 +132,75 @@ pub struct Activity {
 
 impl Default for Activity {
     fn default() -> Self {
-        Activity { last_call: None, last_at_ms: None, calls: 0, active_secs: ACTIVE_SECS, connected_secs: CONNECTED_SECS }
+        Activity {
+            last_call: None,
+            last_at_ms: None,
+            age_ms: None,
+            calls: 0,
+            active_secs: ACTIVE_SECS,
+            connected_secs: CONNECTED_SECS,
+        }
     }
 }
 
 impl Activity {
+    /// Counts a call. The name keeps ASCII letters, digits and `_./-` only (anything else becomes
+    /// `?`) and at most 64 characters.
     pub fn record(&mut self, label: &str, now_ms: u64) {
         self.calls += 1;
-        self.last_call = Some(label.chars().take(MAX_LABEL_CHARS).collect());
+        self.last_call = Some(clean_label(label));
         self.last_at_ms = Some(now_ms);
     }
+}
+
+fn clean_label(label: &str) -> String {
+    label
+        .chars()
+        .take(MAX_LABEL_CHARS)
+        .map(|c| if c.is_ascii_alphanumeric() || "_./-".contains(c) { c } else { '?' })
+        .collect()
+}
+
+/// The activity record with the monotonic times it is aged and throttled by.
+#[derive(Default)]
+pub struct ActivityLog {
+    activity: Activity,
+    last_call: Option<Instant>,
+    last_emit: Option<Instant>,
+}
+
+impl ActivityLog {
+    /// Records a call and returns the record to emit. A call made while the AI is already active,
+    /// under `EMIT_EVERY` after the last event, returns `None`; the record still counts it, and
+    /// `bridge_activity` returns the full count.
+    pub fn record(&mut self, label: &str, now_ms: u64, now: Instant) -> Option<Activity> {
+        let was_active = self.last_call.is_some_and(|t| now.duration_since(t) < Duration::from_secs(ACTIVE_SECS));
+        self.activity.record(label, now_ms);
+        self.last_call = Some(now);
+        if was_active && self.last_emit.is_some_and(|t| now.duration_since(t) < EMIT_EVERY) {
+            return None;
+        }
+        self.last_emit = Some(now);
+        Some(self.snapshot(now))
+    }
+
+    /// The record as of `now`, with the age of the last call.
+    pub fn snapshot(&self, now: Instant) -> Activity {
+        let age_ms = self.last_call.map(|t| u64::try_from(now.duration_since(t).as_millis()).unwrap_or(u64::MAX));
+        Activity { age_ms, ..self.activity.clone() }
+    }
+}
+
+/// The `seen` callback the server runs: records each call in `log`, then hands the record to `emit`
+/// when `ActivityLog::record` says one is due.
+pub fn recorder(log: Arc<Mutex<ActivityLog>>, emit: impl Fn(Activity) + Send + Sync + 'static) -> Arc<dyn Fn(&str) + Send + Sync> {
+    Arc::new(move |label| {
+        let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        let due = log.lock().ok().and_then(|mut l| l.record(label, now_ms, Instant::now()));
+        if let Some(activity) = due {
+            emit(activity);
+        }
+    })
 }
 
 /// The name an authenticated request is recorded under.
@@ -147,7 +211,7 @@ fn call_label(req: &Request) -> String {
         Some(method) => method,
         None => "request",
     };
-    label.chars().take(MAX_LABEL_CHARS).collect()
+    label.to_string()
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -155,8 +219,9 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 }
 
 /// Handles one HTTP request without touching a socket. `open` is called with a validated
-/// absolute path when a tool asks the UI to show a file. `seen` is called with the call's name once
-/// the Host, Origin and token checks pass, before the call runs; a rejected request never reaches it.
+/// absolute path when a tool asks the UI to show a file. `seen` is called with the call's name for a
+/// `POST /mcp` that passed the Host, Origin and token checks, before the call runs; a rejected request,
+/// another path or another method never reaches it.
 pub fn handle(
     req: &Request,
     cfg: &Config,
@@ -177,13 +242,13 @@ pub fn handle(
     if !constant_time_eq(presented.as_bytes(), cfg.token.as_bytes()) {
         return Response::status(401);
     }
-    seen(&call_label(req));
     if req.path != "/mcp" {
         return Response::status(404);
     }
     if req.method != "POST" {
         return Response { allow: Some("POST"), ..Response::status(405) };
     }
+    seen(&call_label(req));
     let msg: Value = match serde_json::from_slice(req.body) {
         Ok(v) => v,
         Err(_) => return Response::json(400, rpc_error(Value::Null, -32700, "Parse error")),
@@ -543,7 +608,7 @@ pub fn serve(
 #[derive(Default)]
 pub struct BridgeState {
     ui: Arc<Mutex<UiState>>,
-    activity: Arc<Mutex<Activity>>,
+    activity: Arc<Mutex<ActivityLog>>,
     config: Mutex<Option<Config>>,
     status: Mutex<Status>,
 }
@@ -576,15 +641,8 @@ pub fn init(app: &AppHandle) {
                 let _ = handle.emit("bridge-open", json!({"path": p}));
             });
             let handle = app.clone();
-            let seen: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |label| {
-                let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-                let snapshot = activity.lock().map(|mut a| {
-                    a.record(label, now_ms);
-                    a.clone()
-                });
-                if let Ok(snapshot) = snapshot {
-                    let _ = handle.emit("bridge-activity", snapshot);
-                }
+            let seen = recorder(activity, move |a| {
+                let _ = handle.emit("bridge-activity", a);
             });
             std::thread::spawn(move || serve(server, cfg, ui, open, seen));
         }
@@ -605,10 +663,11 @@ pub fn bridge_status(state: State<BridgeState>) -> Result<Status, String> {
     state.status.lock().map(|s| s.clone()).map_err(|e| e.to_string())
 }
 
-/// The last authenticated bridge call; the `bridge-activity` event carries the same after every one.
+/// The last authenticated bridge call, aged to now; the `bridge-activity` event carries the same,
+/// at most every `EMIT_EVERY` while the AI stays active.
 #[tauri::command]
 pub fn bridge_activity(state: State<BridgeState>) -> Result<Activity, String> {
-    state.activity.lock().map(|a| a.clone()).map_err(|e| e.to_string())
+    state.activity.lock().map(|l| l.snapshot(Instant::now())).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1143,6 +1202,7 @@ mod tests {
             (json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string(), "ping"),
             (json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "margin_get_state"}}).to_string(), "margin_get_state"),
             (json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "margin_nope"}}).to_string(), "margin_nope"),
+            (json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {}}).to_string(), "tools/call"),
             (json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(), "notifications/initialized"),
             ("{".to_string(), "request"),
         ];
@@ -1150,9 +1210,77 @@ mod tests {
             let (_, seen) = seen_by(&h, body.as_bytes(), &ui);
             assert_eq!(seen, [want], "{body}");
         }
-        let long = format!("margin_{}", "x".repeat(200));
-        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": long}}).to_string();
-        assert_eq!(seen_by(&h, body.as_bytes(), &ui).1[0].chars().count(), MAX_LABEL_CHARS);
+    }
+
+    #[test]
+    fn another_path_or_method_is_not_recorded_even_with_the_token() {
+        let ui = Mutex::new(UiState::default());
+        let h = headers(&[]);
+        let seen = Mutex::new(0usize);
+        let record = |_: &str| *seen.lock().unwrap() += 1;
+        let ping = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}).to_string();
+        let get = handle(&Request { method: "GET", path: "/mcp", headers: &h, body: b"" }, &cfg(), &ui, &|_| {}, &record);
+        let other = handle(&Request { method: "POST", path: "/other", headers: &h, body: ping.as_bytes() }, &cfg(), &ui, &|_| {}, &record);
+        assert_eq!((get.status, other.status, *seen.lock().unwrap()), (405, 404, 0));
+    }
+
+    #[test]
+    fn recorded_names_keep_only_plain_characters_and_64_of_them() {
+        let mut a = Activity::default();
+        for (raw, want) in [
+            ("margin_read_file", "margin_read_file"),
+            ("tools/call", "tools/call"),
+            ("a.b-c_d/e", "a.b-c_d/e"),
+            ("evil\nname", "evil?name"),
+            ("bell\u{7}\u{0}x", "bell??x"),
+            ("rtl\u{202e}gnp.exe", "rtl?gnp.exe"),
+            ("caf\u{e9} <b>", "caf???b?"),
+        ] {
+            a.record(raw, 1);
+            assert_eq!(a.last_call.as_deref(), Some(want), "{raw:?}");
+        }
+        a.record(&format!("margin_{}", "x".repeat(200)), 1);
+        assert_eq!(a.last_call.unwrap().chars().count(), MAX_LABEL_CHARS);
+    }
+
+    #[test]
+    fn the_log_ages_calls_on_the_monotonic_clock_and_throttles_events_only_while_active() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut log = ActivityLog::default();
+        assert_eq!(log.snapshot(t0).age_ms, None);
+        let first = log.record("ping", 1_000, t0).expect("the first call is a transition to active");
+        assert_eq!((first.calls, first.age_ms), (1, Some(0)));
+        assert!(log.record("margin_get_state", 1_100, ms(100)).is_none(), "inside 250 ms of the last event");
+        assert!(log.record("margin_get_state", 1_249, ms(249)).is_none());
+        let due = log.record("margin_read_file", 1_250, ms(250)).expect("250 ms after the last event");
+        assert_eq!((due.calls, due.last_call.as_deref()), (4, Some("margin_read_file")));
+        assert!(log.record("ping", 1_300, ms(300)).is_none());
+        let now = log.snapshot(ms(1_300));
+        assert_eq!((now.calls, now.age_ms, now.last_at_ms), (5, Some(1_000), Some(1_300)), "the command returns the full count");
+        // Back after the active window lapsed: a transition, sent at once even right after an event.
+        let mut log = ActivityLog::default();
+        log.record("ping", 0, t0);
+        log.last_emit = Some(ms(60_000));
+        assert!(log.record("ping", 60_100, ms(60_100)).is_some());
+    }
+
+    #[test]
+    fn the_recorder_counts_first_and_emits_the_counted_record_when_due() {
+        let log = Arc::new(Mutex::new(ActivityLog::default()));
+        let sent = Arc::new(Mutex::new(Vec::<Activity>::new()));
+        let seen = recorder(log.clone(), {
+            let sent = sent.clone();
+            move |a| sent.lock().unwrap().push(a)
+        });
+        seen("margin_open_file");
+        seen("margin_focus_file");
+        let sent = sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "the second call lands inside the throttle window");
+        assert_eq!((sent[0].calls, sent[0].last_call.as_deref()), (1, Some("margin_open_file")));
+        assert!(sent[0].last_at_ms.is_some_and(|t| t > 0));
+        let now = log.lock().unwrap().snapshot(Instant::now());
+        assert_eq!((now.calls, now.last_call.as_deref()), (2, Some("margin_focus_file")));
     }
 
     #[test]
@@ -1172,7 +1300,7 @@ mod tests {
         let v = serde_json::to_value(Activity::default()).unwrap();
         assert_eq!(
             v,
-            json!({"lastCall": null, "lastAtMs": null, "calls": 0, "activeSecs": 60, "connectedSecs": 300})
+            json!({"lastCall": null, "lastAtMs": null, "ageMs": null, "calls": 0, "activeSecs": 60, "connectedSecs": 300})
         );
     }
 
