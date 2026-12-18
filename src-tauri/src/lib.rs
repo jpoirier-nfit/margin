@@ -44,6 +44,15 @@ async fn canonicalize_path(path: String) -> Result<String, String> {
     fs_ops::canonicalize(&path)
 }
 
+/// The home folder, canonical; empty when `HOME` is unset or does not resolve.
+#[tauri::command]
+async fn home_dir() -> String {
+    std::env::var_os("HOME")
+        .and_then(|h| std::fs::canonicalize(h).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 async fn stat_path(path: String) -> Result<Entry, String> {
     fs_ops::stat(&path)
@@ -588,6 +597,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             canonicalize_path,
+            home_dir,
             stat_path,
             list_dir,
             recent_files,

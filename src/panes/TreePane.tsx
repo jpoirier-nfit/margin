@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { addFilesPane } from '../lib/dock'
 import { api, type Entry } from '../lib/api'
+import { useHomeDir } from '../lib/home'
 import { visibleRows } from '../FileOpsUI'
 import {
   getFileOps, pasteInto, perform, redo, selectionOf, setClipboard, setSelection, showToast, startRename, stopRename, transfer, undo,
@@ -17,7 +18,8 @@ import { TREE_PANE } from '../lib/panes'
 import { useSettings } from '../lib/settingsStore'
 import type { FileOpsSettings } from '../lib/settings'
 import {
-  activatePane, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, useApp,
+  activatePane, expand, goUp, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setPaneRoot, setRoot,
+  useApp,
 } from '../lib/store'
 import { clipboardForTree, menuItems, treeKey, type MenuId, type MenuTarget } from '../lib/treeMenu'
 import {
@@ -25,6 +27,7 @@ import {
   type DropOver, type TreeSelection,
 } from '../lib/treeSelection'
 import type { PaneView } from '../lib/treePanes'
+import { Breadcrumb } from './Breadcrumb'
 
 interface MenuState {
   x: number
@@ -264,6 +267,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
   const [dropDir, setDropDir] = useState<string | null>(null)
   const [dropHint, setDropHint] = useState<string | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const home = useHomeDir()
   const ops = flags.master
   const sel = selectionOf(fo, paneId)
 
@@ -467,6 +471,17 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     }
   }
 
+  // After going up or to a breadcrumb folder, keys go to the tree, whose rows are the new root's.
+  const focusTree = () => document.querySelector<HTMLElement>(`[data-tree-pane="${CSS.escape(paneId)}"]`)?.focus()
+  const goTo = (path: string) => {
+    focusTree()
+    void setPaneRoot(paneId, path)
+  }
+  const up = () => {
+    focusTree()
+    void goUp(paneId)
+  }
+
   const entries = menu
     ? menuItems({ flags, root, targets: menu.targets, clipboard: fo.clipboard, undo: fo.undoLabel, redo: fo.redoLabel })
     : []
@@ -476,6 +491,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
       className={`tree-wrap${crowded && app.activePane === paneId ? ' active-pane' : ''}`}
       onMouseDownCapture={() => activatePane(paneId)}
     >
+      <Breadcrumb root={root} home={home} onGo={goTo} onUp={up} />
       <div className="tree-head">
         <button onClick={() => startCreating(selectedDir, 'note')} title={`New note in ${selectedDir}`}>
           New note
