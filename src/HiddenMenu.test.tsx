@@ -24,11 +24,11 @@ beforeEach(() => {
 })
 
 describe('TreeHiddenSwitch', () => {
-  it('reports the checkbox state it is changed to', () => {
+  it.each([[false, true], [true, false]])('switched from %s reports %s', (on, checked) => {
     const onChange = vi.fn()
-    const input = elements(TreeHiddenSwitch({ on: false, onChange })).find((e) => e.type === 'input')!
-    ;(input.props.onChange as (e: unknown) => void)({ target: { checked: true } })
-    expect(onChange).toHaveBeenCalledWith(true)
+    const input = elements(TreeHiddenSwitch({ on, onChange })).find((e) => e.type === 'input')!
+    ;(input.props.onChange as (e: unknown) => void)({ target: { checked } })
+    expect(onChange).toHaveBeenCalledWith(checked)
   })
 
   it('is unchecked and says hidden files are left out when off, checked and dimmed when on', () => {
