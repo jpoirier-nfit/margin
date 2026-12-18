@@ -19,8 +19,8 @@ import {
 } from './treePanes'
 import { nextTreePaneId, TREE_PANE } from './panes'
 import {
-  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, isClaudeTab, isHiddenTab, isUnder, moveTab, openTab, promoteTab, restoreTabs,
-  toSaved, unmarkTab, type SavedTabs, type Tabs,
+  claimTab, closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, isClaudeTab, isHiddenTab, isUnder, moveTab, openTab, openTabInBackground,
+  promoteTab, restoreTabs, toSaved, unmarkTab, type OpenResult, type SavedTabs, type Tabs,
 } from './tabs'
 import { aiActive } from './presence'
 
@@ -318,24 +318,62 @@ export async function resumeRoot() {
   }
 }
 
-/**
- * Shows a file in the viewer and records the visit. A single click opens it in the preview tab; `permanent`
- * (double click, bridge, pin) keeps it open. A file that already has a tab only activates it.
- */
-export function openFile(path: string, permanent = false, source?: 'claude') {
-  if (!state.root) return set({ selected: path })
-  const { tabs, refused, closedClaudeTab, closedHiddenTab } = openTab(state.tabs, path, permanent, protection(), source)
-  if (refused) return set({ tabNotice: 'Too many open tabs: close one to open another.' })
+const REFUSED_NOTICE = 'Too many open tabs: close one to open another.'
+
+/** The tab notice for a tab the cap closed to make room, if any. */
+function roomNotice({ closedClaudeTab, closedHiddenTab }: OpenResult): string | null {
   const name = (p: string) => p.slice(p.lastIndexOf('/') + 1)
-  const tabNotice = closedClaudeTab
-    ? `Closed the tab Claude opened longest ago ("${name(closedClaudeTab)}") to make room; nothing was lost.`
-    : closedHiddenTab
-      ? `Closed the hidden AI tab "${name(closedHiddenTab)}" to make room; nothing was lost.`
-      : null
-  set({ tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
+  if (closedClaudeTab) return `Closed the tab Claude opened longest ago ("${name(closedClaudeTab)}") to make room; nothing was lost.`
+  if (closedHiddenTab) return `Closed the hidden AI tab "${name(closedHiddenTab)}" to make room; nothing was lost.`
+  return null
 }
 
+/**
+ * Shows a file in the viewer and records the visit. A single click opens it in the preview tab; `permanent`
+ * (double click, bridge, pin) keeps it open. A file that already has a tab only activates it. `background` (a bridge
+ * open while the owner types in an unsaved note) adds the tab and leaves the shown file, the tree and history alone.
+ */
+export function openFile(path: string, permanent = false, source?: 'claude', background = false) {
+  if (!state.root) return background ? undefined : set({ selected: path })
+  const opened = background ? openTabInBackground(state.tabs, path, protection(), source) : openTab(state.tabs, path, permanent, protection(), source)
+  if (opened.refused)
+    return set({ tabNotice: source === 'claude' ? `The AI asked to open "${path.slice(path.lastIndexOf('/') + 1)}", but your tabs fill every place and Margin never closes them for the AI.` : REFUSED_NOTICE })
+  const tabNotice = roomNotice(opened)
+  if (background) return set({ tabs: opened.tabs, tabNotice })
+  set({ tabs: opened.tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
+}
+
+/** Whether the owner has a note open in the editor: the shown file is the note being edited, saved or not (autosave
+ *  saves a second after typing stops). Bridge display actions then open in the background. */
+export const editingNote = (app: Pick<AppState, 'editPath' | 'selected'>) => app.editPath !== null && app.editPath === app.selected
+
+/** Whether a tab counts as the AI's: Claude opened it and the owner has not pinned the file. */
+export const isAiTab = (app: Pick<AppState, 'pinned'>, tab: { path: string; source?: 'claude' }) =>
+  tab.source === 'claude' && !app.pinned.includes(tab.path)
+
+/**
+ * Closes a tab the AI opened (shown or hidden), for the bridge's `margin_close_my_tab`. A tab the owner opened or
+ * pinned is never closed, nor a note with unsaved edits or the note in the editor.
+ */
+export function closeAiTab(path: string): 'closed' | 'not-ai' | 'unsaved' | 'editing' | 'none' {
+  const tab = state.tabs.tabs.find((t) => t.path === path)
+  if (!tab) return 'none'
+  if (!isAiTab(state, tab)) return 'not-ai'
+  if (state.dirtyNotes.includes(path) || unsavedNotes().includes(path)) return 'unsaved'
+  if (path === state.editPath) return 'editing'
+  setTabs(closeTab(state.tabs, path))
+  return 'closed'
+}
+
+export const setTabNotice = (tabNotice: string | null) => set({ tabNotice })
+
 export const select = (selected: string | null) => (selected ? openFile(selected) : set({ selected }))
+
+/** Makes a tab the owner's: a double click on it. */
+export const claimFileTab = (path: string) => {
+  const tabs = claimTab(state.tabs, path)
+  if (tabs !== state.tabs) set({ tabs })
+}
 
 /** Makes an open tab permanent. */
 export const keepTab = (path: string) => {

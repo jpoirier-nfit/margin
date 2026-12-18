@@ -1,7 +1,8 @@
 import { DockviewDefaultTab, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps } from 'dockview-react'
 import { useEffect, useState } from 'react'
 import { dockGroup, floatPane } from './lib/dock'
-import { isCloseablePane, isTreePane } from './lib/panes'
+import { AiMark } from './AiPresence'
+import { isCloseablePane, isSplitPane, isTreePane } from './lib/panes'
 import { paneView, useApp } from './lib/store'
 import { treePaneTitle } from './lib/treePanes'
 
@@ -53,5 +54,12 @@ export function PaneTab(props: IDockviewPanelHeaderProps) {
     if (api.isMaximized()) api.exitMaximized()
     else api.maximize()
   }
-  return <DockviewDefaultTab {...props} onDoubleClick={onDoubleClick} title={root || undefined} hideClose={!isCloseablePane(api.id)} />
+  const tab = <DockviewDefaultTab {...props} onDoubleClick={onDoubleClick} title={root || undefined} hideClose={!isCloseablePane(api.id)} />
+  if (!isSplitPane(api.id)) return tab
+  return (
+    <span className="pane-tab-ai" title={`Opened by the AI\n${String(props.params?.path ?? '')}`}>
+      <AiMark />
+      {tab}
+    </span>
+  )
 }

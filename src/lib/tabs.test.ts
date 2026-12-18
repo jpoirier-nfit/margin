@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, MAX_TABS, moveTab, openTab, promoteTab, restoreTabs, toSaved,
-  unmarkTab, visibleTabs,
+  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, MAX_TABS, moveTab, openTab, openTabInBackground, promoteTab, restoreTabs,
+  toSaved, unmarkTab, visibleTabs,
   type Protected, type Tabs,
 } from './tabs'
 
@@ -160,6 +160,14 @@ describe('the cap and Claude', () => {
     const r = openTab(t, f('new'), true, { pinned: [f(0)], dirty: [f(1)] }, 'claude')
     expect(r.closedClaudeTab).toBe(f(2))
   })
+
+  it('the tab in front is never the Claude tab replaced, even when it was shown least recently', () => {
+    const tabs = Array.from({ length: MAX_TABS }, (_, i) => ({ path: f(i), permanent: true, source: 'claude' as const }))
+    const t: Tabs = { tabs, active: f(0), recent: tabs.map((x) => x.path) }
+    const r = openTab(t, f('new'), true, none, 'claude')
+    expect(r.closedClaudeTab).toBe(f(1))
+    expect(paths(r.tabs)).toContain(f(0))
+  })
 })
 
 describe('promoteTab and moveTab', () => {
@@ -252,6 +260,15 @@ describe('hiding a Claude tab', () => {
     expect(paths(r.tabs)).toContain(f(0))
   })
 
+  it('at the cap a hidden tab with unsaved edits stays and another tab closes', () => {
+    let t = openAll(Array.from({ length: MAX_TABS - 1 }, (_, i) => f(i)), true)
+    t = hideTab(openTab(t, f('ai'), true, none, 'claude').tabs, f('ai'))
+    const r = openTab(t, f('new'), true, { pinned: [], dirty: [f('ai')] })
+    expect(r.closedHiddenTab).toBeUndefined()
+    expect(paths(r.tabs)).toContain(f('ai'))
+    expect(paths(r.tabs)).not.toContain(f(0))
+  })
+
   it('refuses a tab the owner opened', () => {
     const t = openAll([f(1)], true)
     expect(hideTab(t, f(1))).toBe(t)
@@ -272,5 +289,34 @@ describe('hiding a Claude tab', () => {
     const t = restoreTabs({ tabs: [{ path: f(1), permanent: true }, ai(f(2), true)], active: f(2) }, R)
     expect(t.active).toBeNull()
     expect(t.tabs[1]).toEqual(ai(f(2), true))
+  })
+})
+
+describe('openTabInBackground', () => {
+  const keep = { pinned: [], dirty: [] }
+  const base = (): Tabs => ({ tabs: [{ path: '/r/note.md', permanent: true }], active: '/r/note.md', recent: ['/r/note.md'] })
+
+  it('adds a permanent Claude tab and leaves the active tab in front, last in recent', () => {
+    const { tabs, refused } = openTabInBackground(base(), '/r/a.ts', keep, 'claude')
+    expect(refused).toBe(false)
+    expect(tabs.active).toBe('/r/note.md')
+    expect(tabs.tabs[1]).toEqual({ path: '/r/a.ts', permanent: true, source: 'claude' })
+    expect(tabs.recent).toEqual(['/r/a.ts', '/r/note.md'])
+  })
+
+  it('leaves an open tab alone and only shows a hidden one again', () => {
+    const t = openTabInBackground(base(), '/r/a.ts', keep, 'claude').tabs
+    expect(openTabInBackground(t, '/r/a.ts', keep, 'claude').tabs).toBe(t)
+    const hidden = { ...t, tabs: t.tabs.map((x) => (x.path === '/r/a.ts' ? { ...x, hidden: true as const } : x)), recent: ['/r/note.md'] }
+    const back = openTabInBackground(hidden, '/r/a.ts', keep, 'claude').tabs
+    expect(back.tabs[1].hidden).toBeUndefined()
+    expect(back.active).toBe('/r/note.md')
+  })
+
+  it('is refused at the cap like a front open', () => {
+    let t = base()
+    for (let i = 0; i < MAX_TABS - 1; i++) t = openTab(t, `/r/${i}`, true, keep).tabs
+    const all = { pinned: t.tabs.map((x) => x.path), dirty: [] }
+    expect(openTabInBackground(t, '/r/new', all, 'claude').refused).toBe(true)
   })
 })

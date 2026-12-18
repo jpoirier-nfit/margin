@@ -3,7 +3,7 @@ import { api, type ChangedFile } from '../lib/api'
 import { refLabel } from '../lib/compare'
 import { parseUnifiedDiff, toSideBySide, type DiffLine, type Hunk } from '../lib/diff'
 import {
-  reviewedFor, selectionFor, setSideBySide, setViewMode, useGit,
+  aiDiffFile, reviewedFor, selectionFor, setSideBySide, setViewMode, useGit, type AiDiff,
 } from '../lib/gitStore'
 import { isTextEntry } from '../lib/keys'
 import { useApp } from '../lib/store'
@@ -50,17 +50,18 @@ function HunkView({ hunk, split, hunkRef }: { hunk: Hunk; split: boolean; hunkRe
   )
 }
 
-export function DiffView({ path, file, rev }: { path: string; file: ChangedFile; rev: number }) {
+/** `ai` is a diff the AI asked for with its own base: it compares that base with the repository's working tree. */
+export function DiffView({ path, file, rev, ai }: { path: string; file: ChangedFile; rev: number; ai?: AiDiff | null }) {
   const app = useApp()
   const g = useGit()
-  const root = app.repo
+  const root = ai ? ai.repo : app.repo
   const [text, setText] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [current, setCurrent] = useState(-1)
   const refs = useRef<(HTMLDivElement | null)[]>([])
   const changes = g.changes
-  const baseSha = changes?.base_sha
-  const compareSha = changes?.compare_sha ?? null
+  const baseSha = ai ? ai.base : changes?.base_sha
+  const compareSha = ai ? null : (changes?.compare_sha ?? null)
 
   useEffect(() => {
     if (!root || !baseSha) return
@@ -99,8 +100,8 @@ export function DiffView({ path, file, rev }: { path: string; file: ChangedFile;
 
   const sel = selectionFor(g, root)
   const reviewedSha = reviewedFor(g, root)
-  const baseLabel = sel ? refLabel(sel.base, reviewedSha) : 'base'
-  const compareLabel = sel ? refLabel(sel.compare, reviewedSha) : 'compare'
+  const baseLabel = ai ? `${ai.base} (asked for by the AI)` : sel ? refLabel(sel.base, reviewedSha) : 'base'
+  const compareLabel = ai ? 'your working tree' : sel ? refLabel(sel.compare, reviewedSha) : 'compare'
 
   let body: ReactNode
   if (err) body = <div className="error-text">{err}</div>
@@ -120,7 +121,7 @@ export function DiffView({ path, file, rev }: { path: string; file: ChangedFile;
         <span className="diff-labels ellipsis">
           {baseLabel} {'\u2192'} {compareLabel}
         </span>
-        {!file.binary && (
+        {!file.binary && !ai && (
           <span className="counts">
             <span className="plus">+{file.added ?? 0}</span> <span className="minus">{'\u2212'}{file.deleted ?? 0}</span>
           </span>
@@ -143,8 +144,10 @@ export function GitTabs({ path, rev, children }: { path: string; rev: number; ch
   const app = useApp()
   const g = useGit()
   const root = app.repo
-  const file =
-    root && g.changes && g.loadedRepo === root
+  const ai = g.aiDiff?.path === path ? g.aiDiff : null
+  const file = ai
+    ? aiDiffFile(ai)
+    : root && g.changes && g.loadedRepo === root
       ? g.changes.files.find((f) => `${root}/${f.path}` === path)
       : undefined
   if (!file) return <>{children}</>
@@ -155,7 +158,7 @@ export function GitTabs({ path, rev, children }: { path: string; rev: number; ch
         <button className={diff ? '' : 'on'} onClick={() => setViewMode('file')}>File</button>
         <button className={diff ? 'on' : ''} onClick={() => setViewMode('diff')}>Diff</button>
       </div>
-      <div className="git-tab-body">{diff ? <DiffView path={path} file={file} rev={rev} /> : children}</div>
+      <div className="git-tab-body">{diff ? <DiffView path={path} file={file} rev={rev} ai={ai} /> : children}</div>
     </div>
   )
 }
