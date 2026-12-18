@@ -53,6 +53,40 @@ test_version_compare() {
   expect_fail "invalid right side" release_version_gt 1.0.0 x
 }
 
+test_next_version() {
+  local current kind want rc
+  while read -r current kind want; do
+    equal "${current} ${kind}" "$(release_next_version "$current" "$kind")" "$want"
+  done <<'EOF'
+0.2.0 patch 0.2.1
+0.2.0 minor 0.3.0
+0.2.0 major 1.0.0
+0.9.9 minor 0.10.0
+0.9.9 patch 0.9.10
+0.9.9 major 1.0.0
+1.2.3 minor 1.3.0
+1.2.3 major 2.0.0
+9.9.9 major 10.0.0
+0.0.0 patch 0.0.1
+1.0.999999998 patch 1.0.999999999
+1.999999998.5 minor 1.999999999.0
+999999998.7.7 major 999999999.0.0
+EOF
+  for current in 1.0.999999999:patch 1.999999999.0:minor 999999999.0.0:major; do
+    rc=0; release_next_version "${current%:*}" "${current#*:}" >/dev/null || rc=$?
+    equal "${current%:*} ${current#*:} needs a tenth digit" "$rc" 2
+  done
+  for current in '' v0.2.0 0.2 01.2.0 '0.2.0 ' 1.0.0-rc.1 '0.2.0; id'; do
+    rc=0; release_next_version "$current" patch >/dev/null || rc=$?
+    equal "invalid current '${current}'" "$rc" 2
+  done
+  for kind in '' current Patch 'patch ' build 'minor; id'; do
+    rc=0; release_next_version 0.2.0 "$kind" >/dev/null || rc=$?
+    equal "invalid kind '${kind}'" "$rc" 2
+  done
+  equal "a refused bump prints nothing" "$(release_next_version 0.2.0 current || true)" ''
+}
+
 test_highest_tag() {
   equal "highest of a tag list" "$(printf '%s\n' v0.1.0 v0.9.0 v0.10.0 vjunk v01.0.0 v2.0.0-rc 3.0.0 | release_highest_tag)" 0.10.0
   equal "highest of ls-remote output" \
@@ -218,6 +252,7 @@ test_bump_version() {
 test_valid_versions
 test_invalid_versions
 test_version_compare
+test_next_version
 test_highest_tag
 test_tag_exists
 test_files_agree_and_disagree
