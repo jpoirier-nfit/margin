@@ -8,7 +8,7 @@ vi.mock('../lib/api', () => ({
 vi.mock('@tauri-apps/plugin-opener', () => ({ revealItemInDir: () => undefined }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 
-const { Body } = await import('./ViewerPane')
+const { Body, pdfFrameSrc } = await import('./ViewerPane')
 
 describe('the preview and the asset protocol', () => {
   it.each(['/r/a.png', '/r/b.mp4', '/r/c.mp3'])('names no asset URL for %s before the backend allows it', (path) => {
@@ -19,5 +19,6 @@ describe('the preview and the asset protocol', () => {
 
   it('never frames a PDF through the asset protocol', () => {
     expect(renderToStaticMarkup(<Body path="/r/d.pdf" rev={0} />)).not.toContain('asset:')
+    expect(pdfFrameSrc('/r/d.pdf', 3)).toBe('margin-pdf://localhost//r/d.pdf?v=3')
   })
 })

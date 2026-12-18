@@ -157,11 +157,14 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   )
 }
 
+/** The PDF frame's address: `margin-pdf:`, never the asset protocol (see `preview.rs`). */
+export const pdfFrameSrc = (path: string, rev: number) => `${api.pdfUrl(path)}?v=${rev}`
+
 /** Frames the file only once its first bytes say it is a PDF; anything else shows as text. The frame's scheme checks
  *  the bytes again as it serves them. */
 function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean }) {
   const [real, setReal] = useState<boolean | null>(null)
-  const src = `${api.pdfUrl(path)}?v=${rev}`
+  const src = pdfFrameSrc(path, rev)
   useEffect(() => {
     let live = true
     setReal(null)

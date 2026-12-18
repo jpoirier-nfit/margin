@@ -56,6 +56,11 @@ pub fn media_file(path: &str, state: &Path) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
+/// Adds `path` to the asset scope through `allow_file` when it is a media file (`media_file`); nothing otherwise.
+pub fn allow_media(path: &str, state: &Path, allow_file: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    allow_file(&media_file(path, state)?)
+}
+
 /// Lets the PDF frame show `path`.
 pub fn allow_pdf(path: &str, state: &Path) -> Result<(), String> {
     let canon = previewable(path, state)?;
@@ -104,8 +109,12 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// The URL path `convertFileSrc` makes: `encodeURIComponent`, which keeps `.` and the name's extension.
+    const URI_COMPONENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-').remove(b'_').remove(b'.').remove(b'!').remove(b'~').remove(b'*').remove(b'\'').remove(b'(').remove(b')');
+
     fn url_path(p: &Path) -> String {
-        format!("/{}", percent_encoding::utf8_percent_encode(p.to_str().unwrap(), percent_encoding::NON_ALPHANUMERIC))
+        format!("/{}", percent_encoding::utf8_percent_encode(p.to_str().unwrap(), URI_COMPONENT))
     }
 
     fn allowed(paths: &[&Path]) -> HashSet<PathBuf> {
@@ -202,6 +211,10 @@ mod tests {
             assert!(media_file(&p, &state).unwrap_err().contains("not an image, video or audio file"), "{name}");
         }
         assert!(media_file(&put("pdf.png", b"%PDF-1.7"), &state).is_err());
+        let mut scoped = Vec::new();
+        assert!(allow_media(&put("leak.png", b"var KEY = 1;"), &state, |p| Ok(scoped.push(p.to_path_buf()))).is_err());
+        allow_media(&png, &state, |p| Ok(scoped.push(p.to_path_buf()))).unwrap();
+        assert_eq!(scoped, vec![fs::canonicalize(&png).unwrap()]);
     }
 
     #[test]

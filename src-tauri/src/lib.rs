@@ -106,8 +106,9 @@ async fn read_hex(path: String, max_bytes: u64) -> Result<String, String> {
 /// Lets the asset protocol serve `path` to the preview's image, video or audio element (see `preview.rs`).
 #[tauri::command]
 async fn allow_media(app: AppHandle, path: String) -> Result<(), String> {
-    let canon = preview::media_file(&path, &state_dir())?;
-    app.asset_protocol_scope().allow_file(&canon).map_err(|e| format!("{path}: {e}"))
+    preview::allow_media(&path, &state_dir(), |canon| {
+        app.asset_protocol_scope().allow_file(canon).map_err(|e| format!("{path}: {e}"))
+    })
 }
 
 /// Lets the preview's PDF frame show `path` (see `preview.rs`).
