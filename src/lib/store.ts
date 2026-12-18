@@ -72,6 +72,8 @@ export interface AppState {
   panes: PaneViews
   /** A line the viewer should scroll to and flash once; set by search, not persisted. */
   jumpTo: { path: string; line: number } | null
+  /** A heading the Markdown preview of `path` should scroll to once; set by a link, not persisted. */
+  anchorTo: { path: string; fragment: string } | null
   /** A request to focus the toolbar search box, optionally switching mode or filling the query; not persisted. */
   searchIntent: { mode?: SearchMode; query?: string; nonce: number } | null
 }
@@ -118,6 +120,7 @@ let state: AppState = {
   activePane: TREE_PANE,
   panes: {},
   jumpTo: null,
+  anchorTo: null,
   searchIntent: null,
   ...initial,
 }
@@ -460,6 +463,7 @@ export function setEditPath(editPath: string | null) {
 }
 export const setCreating = (creating: AppState['creating']) => set({ creating })
 export const setJumpTo = (jumpTo: AppState['jumpTo']) => set({ jumpTo })
+export const setAnchorTo = (anchorTo: AppState['anchorTo']) => set({ anchorTo })
 
 export const clearSearchIntent = () => set({ searchIntent: null })
 export const requestSearch = (intent: { mode?: SearchMode; query?: string } = {}) =>
@@ -541,6 +545,15 @@ export function showFolder(path: string) {
     selected: path,
     tabs: { ...state.tabs, active: null },
   })
+}
+
+/** Shows a folder in the active files pane: opens the folders down to it and to it, and puts the cursor on it. The
+ *  shown file and the tabs stay. */
+export function revealFolder(path: string) {
+  const root = state.root
+  if (!root || (path !== root && !isUnder(root, path))) return
+  const folders = path === root ? [] : [...foldersBetween(root, path), path]
+  set({ expanded: withFolders(state.expanded, folders), cursor: path })
 }
 
 /** Points the selection, tabs, pins, open folders and the note being edited at where a move or rename

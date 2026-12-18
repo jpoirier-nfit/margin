@@ -84,7 +84,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
   const [hex, setHex] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [raw, setRaw] = useState(false)
-  const { jumpTo } = useApp()
+  const { jumpTo, root } = useApp()
   useEffect(() => {
     if (jumpTo?.path === path) setRaw(true)
   }, [jumpTo, path])
@@ -128,9 +128,7 @@ function TextBody({ path, kind, rev }: { path: string; kind: ReturnType<typeof k
         {raw ? (
           <Code text={file.content} path={path} />
         ) : (
-          <div className="markdown">
-            <MarkdownView text={file.content} />
-          </div>
+          <MarkdownView text={file.content} path={path} root={root} />
         )}
       </>
     )
