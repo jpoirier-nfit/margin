@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { addFilesPane } from '../lib/dock'
 import { api, type Entry } from '../lib/api'
+import { goUpOnKey, showsUpRow } from '../lib/crumbs'
 import { useHomeDir } from '../lib/home'
 import { visibleRows } from '../FileOpsUI'
 import {
@@ -28,6 +29,7 @@ import {
 } from '../lib/treeSelection'
 import type { PaneView } from '../lib/treePanes'
 import { Breadcrumb } from './Breadcrumb'
+import { UpRow } from './UpRow'
 
 interface MenuState {
   x: number
@@ -490,6 +492,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     <div
       className={`tree-wrap${crowded && app.activePane === paneId ? ' active-pane' : ''}`}
       onMouseDownCapture={() => activatePane(paneId)}
+      onKeyDown={(e) => goUpOnKey(e, up)}
     >
       <Breadcrumb root={root} home={home} onGo={goTo} onUp={up} />
       <div className="tree-head">
@@ -534,6 +537,7 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
           clearDrop()
         }}
       >
+        {showsUpRow(root) && <UpRow onUp={up} />}
         {app.creating?.parent === root && <NewRow parent={root} depth={0} pane={paneId} flags={flags} />}
         {top.map((e) => (
           <Node key={e.path} entry={e} depth={0} view={view} ctx={ctx} />

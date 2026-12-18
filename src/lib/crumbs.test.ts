@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
-  canonicalRoot, crumbItems, focusStep, isGoUpKey, parentDir, pathCrumbs, showsUpRow, upRowGoes, type CrumbItem,
+  canonicalRoot, crumbItems, focusStep, goUpOnKey, isGoUpKey, parentDir, pathCrumbs, showsUpRow, upRowGoes, type CrumbItem,
 } from './crumbs'
 
 const HOME = '/Users/alex'
@@ -153,5 +153,43 @@ describe('canonicalRoot', () => {
     ['a/b', null],
   ])('%s is %s', (path, want) => {
     expect(canonicalRoot(path)).toBe(want)
+  })
+})
+
+describe('goUpOnKey', () => {
+  class FakeElement {
+    tagName = 'DIV'
+    isContentEditable = false
+  }
+  vi.stubGlobal('HTMLElement', FakeElement)
+  const el = (over: Partial<FakeElement> = {}) => Object.assign(new FakeElement(), over)
+  const press = (target: unknown, over: Record<string, unknown> = {}) => ({
+    key: 'ArrowUp', metaKey: true, shiftKey: false, altKey: false, ctrlKey: false, target: target as EventTarget,
+    preventDefault: vi.fn(), ...over,
+  })
+
+  it.each([
+    ['the tree', el(), true],
+    ['a row button', el({ tagName: 'BUTTON' }), true],
+    ['the rename or new-name field', el({ tagName: 'INPUT' }), false],
+    ['the note editor', el({ tagName: 'TEXTAREA' }), false],
+    ['a select', el({ tagName: 'SELECT' }), false],
+    ['an editable element', el({ isContentEditable: true }), false],
+  ])('Cmd-Up with focus on %s goes up: %s', (_name, target, want) => {
+    const goUp = vi.fn()
+    const e = press(target)
+    expect(goUpOnKey(e, goUp)).toBe(want)
+    expect(goUp).toHaveBeenCalledTimes(want ? 1 : 0)
+    expect(e.preventDefault).toHaveBeenCalledTimes(want ? 1 : 0)
+  })
+
+  it('other keys pass through untouched', () => {
+    const goUp = vi.fn()
+    for (const over of [{ key: 'ArrowDown' }, { metaKey: false }, { key: '[' }, { shiftKey: true }]) {
+      const e = press(el(), over)
+      expect(goUpOnKey(e, goUp)).toBe(false)
+      expect(e.preventDefault).not.toHaveBeenCalled()
+    }
+    expect(goUp).not.toHaveBeenCalled()
   })
 })

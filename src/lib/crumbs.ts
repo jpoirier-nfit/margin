@@ -1,3 +1,4 @@
+import { isTextEntry } from './keys'
 import type { Keyish } from './treeMenu'
 
 /** One folder of a files pane's root path: what the breadcrumb shows and the folder it roots the pane at. */
@@ -83,4 +84,12 @@ export function focusStep(index: number, key: string, count: number, axis: 'row'
   if (key === 'Home') return 0
   if (key === 'End') return count - 1
   return null
+}
+
+/** A key press in a files pane: Cmd-Up outside a text field goes up a level and keeps WebKit from scrolling. */
+export function goUpOnKey(e: Keyish & { target: EventTarget | null; preventDefault(): void }, goUp: () => void): boolean {
+  if (!isGoUpKey(e, isTextEntry(e.target))) return false
+  e.preventDefault()
+  goUp()
+  return true
 }
