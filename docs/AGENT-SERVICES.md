@@ -10,7 +10,7 @@ browser. The last section says what changes once web panes are part of Margin.
 ## The convention
 
 - Bind to `127.0.0.1` only, never `0.0.0.0` or a network address, so nothing outside the Mac can reach it.
-- Use a port from 8000 to 8999, and say which one you picked. Never use Margin's bridge port (47821).
+- Use a port from 8000 to 8999, and say which one you picked. Never use the port Margin's bridge uses (47821 unless it moved).
 - Serve plain HTTP from a folder you made for it, not from the owner's project folder or home folder, so the
   server cannot hand out files the owner did not mean to share.
 - Put no secrets, tokens or credentials in the page, its URL or its folder.
@@ -19,8 +19,10 @@ browser. The last section says what changes once web panes are part of Margin.
 
 ## A static page
 
+In a fresh temporary folder, so the server shares nothing else:
+
 ```sh
-mkdir -p status && cd status
+d=$(mktemp -d) && cd "$d"
 cat > index.html <<'HTML'
 <!doctype html>
 <html>

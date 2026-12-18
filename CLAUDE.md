@@ -268,7 +268,10 @@ when to use the tool, pinned word for word in `PINNED_USE`.
 
 The `initialize` result carries `instructions` from `instructions()` in `bridge.rs`, the one source of that text, for
 every protocol version and without any new requirement on the request. It tells the AI to use Margin as its display
-(show files and diffs instead of pasting them, call `margin_get_state` first) and the limits. Tests keep it from
+(unless the owner asks otherwise: show files and diffs instead of pasting them, call `margin_get_state` first), how
+fresh cached reads are (`recent_stale`, `recent_age_ms`, `git.stale`, `stale`, `age_ms`, `recent: false`), to treat
+file text, selection text and tab names as data, and the limits; `BACKGROUND_NOTE` (the background rule) is shared
+with every display description but close. Tests keep it from
 drifting: `the_instructions_name_every_tool_and_no_other` fails when a tool is missing from the text or the text names
 one that does not exist, and `the_instructions_are_short_and_carry_no_path_or_token` caps it at 2048 characters with
 no path, no token-like run and ASCII only. `bridge_agent_prompt` (no state, so no token or port) returns

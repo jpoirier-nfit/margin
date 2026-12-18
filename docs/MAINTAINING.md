@@ -187,6 +187,8 @@ Bridge (`bridge.rs`):
 - [ ] A new, renamed or removed tool is reflected in `instructions()` (what the AI is told on `initialize`, and what
       Settings copies as the agent prompt), and its description opens with when to use it (`PINNED_USE`).
       `the_instructions_name_every_tool_and_no_other` fails until both match.
+- [ ] Every command the frontend invokes is a string literal registered in `generate_handler!` in `lib.rs`;
+      `every_command_the_frontend_invokes_is_registered` reads every non-test `.ts`/`.tsx` file under `src/`.
 - [ ] The token appears in no response, log, error, event payload or Debug output.
 
 Write paths (`notes_ops.rs`, `file_ops.rs`):
