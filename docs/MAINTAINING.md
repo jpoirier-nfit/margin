@@ -2,7 +2,8 @@
 
 A guide for whoever maintains this repository, human or agent. It points into the code and into
 [CLAUDE.md](../CLAUDE.md), which holds the detailed rules; read both before a change. Role prompts for a team
-of agents are in [AGENT-PROMPTS.md](AGENT-PROMPTS.md). Plan and phase status are in [PLAN.md](PLAN.md).
+of agents are in [AGENT-PROMPTS.md](AGENT-PROMPTS.md). Plan and phase status are in [PLAN.md](PLAN.md). The convention
+for a local page an AI agent serves for the owner is in [AGENT-SERVICES.md](AGENT-SERVICES.md).
 
 Status as of 2026-12-18 (version 0.2.1 on `main`).
 
@@ -18,11 +19,12 @@ it in writing.
 | invariant | where it is enforced | where it is tested |
 |---|---|---|
 | Read-only by default: only `notes_ops.rs` (notes) and `file_ops.rs` (tree operations the owner starts) write user files. `git_ops::fetch` updates remote-tracking refs only. `release_update.rs` writes only the app bundle, its staging folders, the state dir and a download folder under the user's Caches dir, never a reviewed tree. | `src-tauri/src/notes_ops.rs`, `src-tauri/src/file_ops.rs`, `file_ops::OPEN_ROOTS` (`register_root`) | unit tests in both modules |
-| The Claude bridge has no write capability. It never reaches `file_ops`, takes only `is_note_path` from `notes_ops`, and its tool list is pinned. | `bridge.rs` `tool_definitions`, `call_tool` | `tools_list_has_five_read_only_tools_with_schemas`, `a_session_of_every_call_changes_nothing_but_the_activity_record_and_the_show_file_events` |
+| The Claude bridge has no write capability. It never reaches `file_ops`, takes only `is_note_path` from `notes_ops`, and its tool list is pinned. | `bridge.rs` `tool_definitions`, `call_tool` | `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks`, `a_session_of_every_call_changes_nothing_but_the_activity_record_and_the_show_file_events` |
 | The bridge token is never printed, logged or sent to the UI. | `bridge::Config` (Debug hides it), `bridge.json` written 0600 by `write_config` | `config_debug_output_hides_the_token`, `no_payload_the_ui_gets_carries_the_token`, `config_file_is_0600_even_over_a_leftover_temp_file_or_symlink` |
 | Every git process runs through `git_ops::Git`, which applies `repo_guard` so a repository's own config cannot run a program. | `git_ops.rs` (`impl Git`, `repo_guard`) | `no_repository_config_vector_runs_a_program`, `repo_guard_*` |
 | The release updater downloads only from `jpoirier-nfit/margin`, follows redirects only to GitHub hosts, sends no credentials, and verifies the `.sha256` before mounting. | `release_update::REPO`, `API_URL`, `check_url`, `check_redirect`, `parse_checksum` | `release_update.rs` tests (fakes and temp folders) |
 | Network use is limited to fetch (and sign-in test), the bridge on 127.0.0.1, and the updater. | see CLAUDE.md "Network" | per module |
+| A Markdown link opens a file only through `openFile`, after the path is inside the open folder as written and once canonical; only `http:` and `https:` to a host other than `localhost`/`*.localhost` leave the app, through `openUrl`, and only they render an `href`. | `followLink.ts` `openLinkedFile`, `mdLinks.ts` `resolveLink` | `followLink.test.ts`, `mdLinks.test.ts`, `MarkdownView.test.tsx` |
 | No personal data, secrets, tokens, real paths or internal company names in this public repo, including test fixtures and screenshot data (`src/screenshot/fake.ts` is fictional by design). | review | review (section 4 checklist) |
 
 ## 2. Map of the code
@@ -37,7 +39,7 @@ it in writing.
 | `git_auth.rs` | sign-in routes for a fetch that needs a login, approved hosts, the scoped credential helper |
 | `fetch_error.rs` | classifies a failed fetch and redacts credentials from URLs |
 | `search_ops.rs` | fuzzy name search and content search |
-| `hidden.rs` | the hide-system-files matcher (display only) |
+| `hidden.rs` | the hide-system-files matcher (display only); the files tree reads its `hidden` flag through `src/lib/treeFilter.ts` |
 | `notes_ops.rs` | write path 1: create folder, create note, save note |
 | `file_ops.rs` | write path 2: move, copy, duplicate, rename, new folder/file, Trash, put back, `OpenRoots` |
 | `bridge.rs` | the local MCP server: auth, tools, `bridge.json`, the activity record |
@@ -53,12 +55,14 @@ it in writing.
 | app shell and toolbar | `App.tsx`, `main.tsx`, `ToolbarExtras.tsx`, `SettingsMenu.tsx`, `UpdateBar.tsx`, `ConnectClaude.tsx`, `AiPresence.tsx` |
 | Files views: root box, options menu, "+" menu, Cmd-T and Cmd-O | `ViewMenus.tsx`, `lib/viewMenus.ts`, `lib/menuNav.ts`, tab titles in `lib/treePanes.ts` (`treePaneTitles`) |
 | panes (one dockview panel each) | `panes/TreePane.tsx`, `ViewerPane.tsx`, `RecentPane.tsx`, `ChangesPane.tsx`, `GitPane.tsx`, `DiffView.tsx`, `NoteEditor.tsx`, `MarkdownView.tsx` |
+| Markdown links and headings | `lib/mdLinks.ts` (pure resolver), `lib/headings.ts` (slugs, heading ids, scroll), `lib/followLink.ts` (root checks, then `openFile`) |
 | layout | `lib/dock.ts`, `lib/dockLayout.ts`, `lib/panes.ts`, `lib/treePanes.ts`, `PaneActions.tsx` |
 | state | `lib/store.ts` (app store), `lib/gitStore.ts`, `lib/fileOpsStore.ts`, `lib/settingsStore.ts`, `lib/hiddenStore.ts`; `lib/persisted.ts` validates every saved key |
 | tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `PinBar.tsx` |
 | bridge and AI presence | `lib/bridge.ts`, `lib/presence.ts`, `AiPresence.tsx` |
 | AI pane control | `lib/paneControl.ts` (pure reducer: apply, caps, clamping, reload drops, report), `lib/paneControlStore.ts` (models in memory, `handlePaneRequest`, reports), `panes/PaneOverlay.tsx` (measuring hook, layout, SVG), wired in `panes/SplitPane.tsx` and `lib/bridge.ts` |
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |
+| hidden files | `lib/hidden.ts`, `lib/hiddenStore.ts`, `HiddenMenu.tsx`, `lib/treeFilter.ts` (what the files tree draws) |
 | Tauri command wrappers | `lib/api.ts` (every command, typed) |
 | screenshots | `src/screenshot/` (fake project), `scripts/screenshot.sh` |
 
@@ -66,8 +70,8 @@ it in writing.
 
 | change | read, in order |
 |---|---|
-| add or change a bridge tool | section 1 table; `bridge.rs` `handle`, `tool_definitions`, `call_tool`, `confine`; the pin test `tools_list_has_five_read_only_tools_with_schemas`; `lib/bridge.ts` if the UI reacts. A tool that writes is out of scope without the owner. |
-| change a pane tool | CLAUDE.md "AI pane control"; `pane_control.rs` (`plan`, `parse_*`, `owned_pane`, `call`, `read`, `tool_definitions`) and its tests; `lib/paneControl.ts` (`applyOps`, `reload`, `paneReport`) and its tests; the pin in `bridge.rs` (`PINNED_TOOLS`, `PANE_DRIVE_TOOLS`). An operation's fields are named the same in the Rust `PaneOp` (camelCase on the event) and the TS `PaneOp`; a report's in `PaneModel` and `paneReport` |
+| add or change a bridge tool | section 1 table; `bridge.rs` `handle`, `tool_definitions`, `call_tool`, `confine`; the pin test `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks` (`PINNED_TOOLS`, `PINNED_USE`); `instructions()`, which must name the tool; `lib/bridge.ts` if the UI reacts. A tool that writes is out of scope without the owner. |
+| change a pane tool | CLAUDE.md "AI pane control"; `pane_control.rs` (`plan`, `parse_*`, `owned_pane`, `call`, `read`, `tool_definitions`) and its tests; `lib/paneControl.ts` (`applyOps`, `reload`, `paneReport`) and its tests; the pin in `bridge.rs` (`PINNED_TOOLS`, `PINNED_USE`, `PANE_DRIVE_TOOLS`) and the pane paragraph of `instructions()`. An operation's fields are named the same in the Rust `PaneOp` (camelCase on the event) and the TS `PaneOp`; a report's in `PaneModel` and `paneReport` |
 | add a pane | `lib/panes.ts` (ids, layout repair), `lib/dock.ts` (View menu), an existing pane such as `panes/RecentPane.tsx`; panes share state through stores, never directly |
 | add a filesystem or git query | CLAUDE.md "Rules": `fs_ops.rs` or `git_ops.rs` (through `Git`) with a test, a thin `async` command in `lib.rs`, a wrapper in `lib/api.ts` |
 | add a persisted setting | CLAUDE.md "Persisted state"; `lib/persisted.ts` and its tests; a reshape needs a new key version |
@@ -183,6 +187,11 @@ Bridge (`bridge.rs`):
       escapes refused.
 - [ ] No tool writes. Any change to `tool_definitions` updates the pin test deliberately, and the
       every-call test still shows nothing but the activity record and show-file events moved.
+- [ ] A new, renamed or removed tool is reflected in `instructions()` (what the AI is told on `initialize`, and what
+      Settings copies as the agent prompt), and its description opens with when to use it (`PINNED_USE`).
+      `the_instructions_name_every_tool_and_no_other` fails until both match.
+- [ ] Every command the frontend invokes is a string literal registered in `generate_handler!` in `lib.rs`;
+      `every_command_the_frontend_invokes_is_registered` reads every non-test `.ts`/`.tsx` file under `src/`.
 - [ ] The token appears in no response, log, error, event payload or Debug output.
 - [ ] A pane tool drives only a split pane the AI opened (`owned_pane`, and `isAiPane` in the UI), never writes, and
       counts against the pane budget, not the display one; every new argument has a refusal test.
@@ -287,13 +296,6 @@ The unverified rows are owner tasks on a real install. Report each result in an 
 - Docs describe the present: no "used to", "now", "new" or history narration. Rationale goes in the commit
   message or PR.
 - No emoji in docs or logs.
-- The connect-time instructions (`initialize_result`) do not name the pane tools yet. When the single
-  `instructions()` source and its `PINNED_USE` pin land (branch `feat/NO-JIRA-ai-instructions`), its test that the
-  instructions name every tool fails until both mention the five pane tools. Add this line under "Show, do not paste":
-  "- the lines you mean, in a split pane you opened: margin_pane_scroll, margin_pane_highlight and margin_pane_draw
-  (margin_pane_batch runs several in one call), then margin_pane_read to see what it shows; at most
-  {PANE_ACTIONS_PER_MINUTE} pane actions a minute, apart from the display actions", and give each pane tool a
-  `PINNED_USE` row with the when-to-use sentence its description opens with after `DISPLAY_NOTE` or "Read-only.".
 
 ## 7. Testing standards
 
@@ -324,16 +326,17 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | In a linked worktree or submodule, HEAD and refs live outside the watched root, so a branch move there triggers no refresh (reasoned) | `src-tauri/src/lib.rs` `is_noise`, `watch_root`; `git_ops::fingerprint` reads the right dirs but only when polled |
 | `.git/index` changes are filtered as noise, so a staging-only change does not refresh the git panes | `src-tauri/src/lib.rs` `is_noise` and its test asserting `/.git/index` is noise |
 | An intermittent cargo test failure is unexplained. The test helper `free_port` picks ports below the ephemeral range to avoid the most likely race; whether that is the cause is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
-| Two mutants in the AI presence work survive because they sit inside a React effect; killing them needs a DOM test dependency | PR #5 |
+| Mutants that sit inside a React effect survive, because server-rendered tests never run effects; killing them needs a DOM test dependency. Two are in the AI presence work; one is the files tree's child rows: a folder's children load in an effect, so no test draws them, and drawing them without `TreeRows` (no hidden-file filter) passes | PR #5; `src/panes/TreePane.tsx` `Node` |
+| The same holds for Markdown links: removing the `PendingHeading` effect in `MarkdownView.tsx` (a heading in another file), passing no `path` from `TextBody` in `ViewerPane.tsx` or from the preview in `NoteEditor.tsx`, the `dropLinkRequests` effect in `TextBody` (`ViewerPane.tsx`) and the `restoresScroll` call in `useTabScroll` survive the tests | `src/panes/MarkdownView.tsx`, `src/panes/ViewerPane.tsx`, `src/panes/NoteEditor.tsx`, `src/ViewerTabs.tsx` |
 | AI pane overlay wiring inside React effects has no test: `usePaneControl`'s observers, its frame-or-100-ms measuring, the scroll listener that tells an owner scroll from the AI's, and `onText` reaching `paneLoaded`. The store functions they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PaneOverlay.tsx`, `src/panes/SplitPane.tsx` |
 | Preview zoom wiring inside React effects and JSX handlers has no test: the `.viewer` `onKeyDown`, the preview body's `tabIndex`, the text wheel hook staying off for images, the `ResizeObserver`, the image `onLoad`, the media listener effect, the `keepMediaZoom` effect, `useKeepReadingPosition`'s effects and the font size on a `.pdf` shown as text (rendered after its byte check). The handlers they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PreviewZoom.tsx`, `src/panes/ViewerPane.tsx` |
-| `margin_get_state` and `margin_list_notes` walk the whole root on every call (`fs_ops::recent_files`); slow on large trees | `bridge.rs` `get_state`, `list_notes`; a speed pass is on branch `perf/NO-JIRA-fast-bridge-reads` (local branch, not a PR; the evidence becomes its PR number once opened) |
 
 ### Planned work
 
 | item | evidence |
 |---|---|
 | AI eyes and hands: the bridge reads tabs, panes, the Changes comparison and the owner's selection, and gets display-only actions (open a diff, split a file beside the preview, close a tab the AI opened), rate limited, no write path. Changes the pinned tool list deliberately | branch `feat/NO-JIRA-ai-eyes-hands` (local branch, not a PR; the evidence becomes its PR number once opened) |
+| Local services in Margin: once web panes (branch `feat/NO-JIRA-web-panes`, local branch, not a PR) merge, add to the For AI agents section in Settings, under the agent prompt, this help text: "An agent can also build a small page for you, served on 127.0.0.1 (for example `python3 -m http.server 8080 --bind 127.0.0.1` in a folder it made). Add its address once under Web panes to open it beside your files." and append to `agent_prompt()` in `bridge.rs`: "To show the owner a page, serve it on 127.0.0.1 on a port from 8000 to 8999 from a folder you made for it, tell them the address, and ask them to add it under Settings, Web panes. You have no tool that opens a web pane." Update `docs/AGENT-SERVICES.md` "When Margin has web panes" and the prompt test with it | `docs/AGENT-SERVICES.md` |
 | Review marks, the phase after eyes and hands | owner-only: ask the owner for scope |
 | Files pane header, rest of the design: Follow AI, a branch chip per view, views in Cmd-K and saved workspaces | owner-only: the owner holds the design proposal; ask for it |
 | Multi-root, per-file edit timeline, review notes pad | `docs/PLAN.md` P6 row |
@@ -343,7 +346,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 ### Not verified in a live window
 
 Real drag and drop, native menus, Cmd-W/Cmd-Q handling, the quit guard's prompt, real 1Password and `gh`
-prompts, a real Trash round trip (PR #1); the AI presence layout, live event and Option-click (PR #5); the AI pane overlay in a live window: a real
+prompts, a real Trash round trip (PR #1); the AI presence layout, live event and Option-click (PR #5); Markdown link clicks, the line jump and the heading scroll; the AI pane overlay in a live window: a real
 `bridge-pane` round trip and its 2 s wait, smooth scrolling and the owner-scroll window, the overlay through a preview
 font size change, a pane resize and a file rewritten on disk (branch `feat/NO-JIRA-ai-pane-control`; the `panectl`
 scene renders the overlay in headless Chrome only).

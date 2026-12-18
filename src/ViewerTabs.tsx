@@ -2,7 +2,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { baseName } from './lib/pins'
-import { isClaudeTab, visibleTabs } from './lib/tabs'
+import { isClaudeTab, restoresScroll, visibleTabs } from './lib/tabs'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
 import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
@@ -44,7 +44,7 @@ export function useTabScroll(path: string | null) {
   useLayoutEffect(() => {
     const body = ref.current
     const target = path ? (scrolls.get(path) ?? 0) : 0
-    if (!body || !target || getApp().jumpTo?.path === path) return
+    if (!body || !target || !restoresScroll(getApp(), path)) return
     settling.current = true
     let frames = 0
     let id = requestAnimationFrame(function step() {

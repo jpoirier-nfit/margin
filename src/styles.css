@@ -83,6 +83,7 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown code { font-family: ui-monospace, Menlo, monospace; font-size: var(--preview-font, 12px); }
 .markdown table { border-collapse: collapse; } .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
 .markdown a { color: var(--accent); }
+.markdown a.md-link { cursor: pointer; text-decoration: underline; }
 .markdown .remote-image { color: var(--dim); font-size: 12px; border-style: dashed; }
 .csv { border-collapse: collapse; margin: 8px; font-size: var(--preview-font, 12px); }
 .csv th, .csv td { border: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
@@ -343,6 +344,7 @@ label { color: var(--dim); white-space: nowrap; }
 .hidden-note { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0; }
 .recent-foot .hidden-note { margin-left: 8px; }
 .hidden-note:hover { text-decoration: underline; }
+.tree-hidden-note { display: block; padding: 4px 8px; }
 .tree-row.hidden-file .name, .tree-row.hidden-file .caret, .recent-row.hidden-file, .change-row.hidden-file { opacity: 0.45; }
 
 /* Markdown reading layout: prose keeps a readable measure and is centered; code blocks, tables and images

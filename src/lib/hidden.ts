@@ -21,6 +21,8 @@ export interface HiddenSettings {
   categories: Record<string, boolean>
   /** One glob per line. */
   custom: string
+  /** "Show hidden files in the tree": draw them dimmed instead of leaving them out. Display only. */
+  showInTree: boolean
 }
 
 export interface HiddenSpec {
@@ -35,6 +37,7 @@ export function defaultHidden(): HiddenSettings {
   return {
     categories: Object.fromEntries(HIDDEN_CATEGORIES.map((c) => [c.id, c.defaultOn])),
     custom: '',
+    showInTree: false,
   }
 }
 
@@ -49,7 +52,7 @@ export function parseHidden(raw: string | null): HiddenSettings {
     return base
   }
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return base
-  const { categories, custom } = v as { categories?: unknown; custom?: unknown }
+  const { categories, custom, showInTree } = v as { categories?: unknown; custom?: unknown; showInTree?: unknown }
   if (typeof categories === 'object' && categories !== null && !Array.isArray(categories)) {
     for (const id of Object.keys(base.categories)) {
       const on = (categories as Record<string, unknown>)[id]
@@ -57,6 +60,7 @@ export function parseHidden(raw: string | null): HiddenSettings {
     }
   }
   if (typeof custom === 'string') base.custom = custom.slice(0, MAX_CUSTOM_CHARS)
+  if (typeof showInTree === 'boolean') base.showInTree = showInTree
   return base
 }
 
@@ -67,6 +71,8 @@ export const withCustom = (s: HiddenSettings, custom: string): HiddenSettings =>
   ...s,
   custom: custom.slice(0, MAX_CUSTOM_CHARS),
 })
+
+export const withShowInTree = (s: HiddenSettings, showInTree: boolean): HiddenSettings => ({ ...s, showInTree })
 
 /** What the backend needs: enabled category ids and the non-blank custom lines. */
 export function toSpec(s: HiddenSettings): HiddenSpec {

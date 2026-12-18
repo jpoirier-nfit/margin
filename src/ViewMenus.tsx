@@ -6,6 +6,7 @@ import { choose, closedNav, itemAt, itemsOf, menuKey, openNav, openSub, removeAt
 import { setRoot, useApp } from './lib/store'
 import { homeForm } from './lib/treePanes'
 import { handleViewKey, keyContextOf, optionsMenu, stripMenu } from './lib/viewMenus'
+import { useHidden } from './lib/hiddenStore'
 import { useSettings } from './lib/settingsStore'
 
 const navKey = (path: number[]) => path.join('.')
@@ -266,6 +267,7 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
 /** The toolbar's root box, in `~` form, and the "..." options menu beside it. Enter re-roots the active view. */
 export function RootBar({ onShowHidden }: { onShowHidden: () => void }) {
   const app = useApp()
+  const { showInTree } = useHidden()
   const shown = homeForm(app.root ?? '', app.home)
   const [input, setInput] = useState(shown)
   useEffect(() => setInput(shown), [shown])
@@ -289,7 +291,7 @@ export function RootBar({ onShowHidden }: { onShowHidden: () => void }) {
         label={'\u2026'}
         ariaLabel="Files options"
         title="Browse, recent roots and filters"
-        entries={optionsMenu(app, openViews().map((v) => v.root), onShowHidden)}
+        entries={optionsMenu(app, openViews().map((v) => v.root), onShowHidden, showInTree)}
       />
     </form>
   )

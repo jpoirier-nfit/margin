@@ -59,7 +59,7 @@ const fs = vi.hoisted(() => {
     if (cmd.startsWith('file_ops_') && !(a.flags as { master: boolean }).master) throw new Error('File operations are off in Settings.')
     switch (cmd) {
       case 'list_dir':
-        return [...nodes.keys()].filter((p) => p.slice(0, p.lastIndexOf('/')) === a.path).map((p) => ({ name: name(p), path: p, is_dir: nodes.get(p) === 'dir' }))
+        return [...nodes.keys()].filter((p) => p.slice(0, p.lastIndexOf('/')) === a.path).map((p) => ({ name: name(p), path: p, is_dir: nodes.get(p) === 'dir', hidden: name(p) === '.DS_Store' }))
       case 'file_ops_move': return transfer('move', a)
       case 'file_ops_copy': return transfer('copy', a)
       case 'file_ops_trash':
@@ -326,5 +326,52 @@ describe('conflicts and paste', () => {
     await ops.pasteInto('/r', '/r/docs', 'tree')
     expect(fs.nodes.has('/r/docs/b.md')).toBe(true)
     expect(ops.getFileOps().clipboard).toEqual({ mode: 'copy', paths: ['/r/b.md'] })
+  })
+})
+
+describe('what the owner made this session, which the tree keeps on screen', () => {
+  it('records created, pasted and moved results, newest last, and not what went to the Trash', async () => {
+    expect(ops.getFileOps().made).toEqual([])
+    await ops.perform('/r', { op: 'createFile', parent: '/r', name: '.DS_Store', anyType: true })
+    ops.setClipboard('copy', ['/r/b.md'])
+    await ops.pasteInto('/r', '/r/docs', 'tree')
+    await ops.perform('/r', { op: 'move', sources: ['/r/a.md'], destDir: '/r/docs', conflict: 'keep_both' })
+    expect(ops.getFileOps().made).toEqual(['/r/.DS_Store', '/r/docs/b.md', '/r/docs/a.md'])
+    await ops.perform('/r', { op: 'trash', paths: ['/r/docs/old.md'] })
+    expect(ops.getFileOps().made).toEqual(['/r/.DS_Store', '/r/docs/b.md', '/r/docs/a.md'])
+  })
+
+  it('keeps one copy of a path, moved to the end, and only the newest MAX_MADE', () => {
+    ops.noteMade(['/r/x', '/r/y'])
+    ops.noteMade(['/r/x'])
+    expect(ops.getFileOps().made).toEqual(['/r/y', '/r/x'])
+    ops.noteMade(Array.from({ length: ops.MAX_MADE + 5 }, (_, i) => `/r/n${i}`))
+    const made = ops.getFileOps().made
+    expect(made).toHaveLength(ops.MAX_MADE)
+    expect(made[0]).toBe('/r/n5')
+    expect(made[made.length - 1]).toBe(`/r/n${ops.MAX_MADE + 4}`)
+  })
+
+  it('Trash after Cmd-A over the drawn rows leaves a hidden file alone', async () => {
+    fs.reset({ '/r/.DS_Store': 'file', '/r/a.md': 'file' })
+    const { treeRows } = await import('./treeFilter')
+    const { selectAll } = await import('./treeSelection')
+    const listing = [{ path: '/r/.DS_Store', hidden: true }, { path: '/r/a.md', hidden: false }]
+    const sel = selectAll(treeRows(listing, { showHidden: false, keep: [], git: {}, dirtyDirs: new Set() }).map((x) => x.path))
+    await ops.perform('/r', { op: 'trash', paths: sel.paths })
+    expect(fs.list()).toEqual(['/T/1-a.md', '/r/.DS_Store'])
+  })
+})
+
+describe('the conflict question', () => {
+  it.each([
+    ['.DS_Store', true],
+    ['a.md', false],
+  ])('says whether the existing %s is flagged hidden', async (n, hidden) => {
+    fs.reset({ [`/r/${n}`]: 'file', '/r/docs': 'dir', [`/r/docs/${n}`]: 'file' })
+    const running = ops.transfer('/r', 'copy', [`/r/${n}`], '/r/docs', null)
+    await vi.waitFor(() => expect(ops.getFileOps().conflict).toMatchObject({ source: `/r/${n}`, existingHidden: hidden }))
+    ops.getFileOps().conflict!.answer({ answer: 'cancel', all: false })
+    await running
   })
 })

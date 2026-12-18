@@ -7,6 +7,9 @@ mod git_ops;
 mod hidden;
 mod notes_ops;
 mod pane_control;
+#[cfg(test)]
+mod perf_tree;
+mod recent_cache;
 mod release_sys;
 mod release_update;
 mod search_ops;
@@ -638,6 +641,7 @@ pub fn run() {
             bridge::bridge_status,
             bridge::bridge_activity,
             bridge::bridge_connect_command,
+            bridge::bridge_agent_prompt,
             pane_control::bridge_pane_reply,
             pane_control::bridge_report_panes,
             search_names,

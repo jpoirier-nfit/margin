@@ -81,7 +81,8 @@ fn compile(line: &str) -> Option<Rule> {
         Some(b) => (b, true),
         None => (line, false),
     };
-    if body.is_empty() || body.contains('/') || body.chars().all(|c| c == '*') {
+    // A body of only `*` and `?` matches every name of its length or longer, so it would hide nearly everything.
+    if body.is_empty() || body.contains('/') || body.chars().all(|c| c == '*' || c == '?') {
         return None;
     }
     let body = body.to_lowercase();
@@ -302,6 +303,15 @@ mod tests {
         shows(&m, &["anything", "a/b", "x"]);
         assert!(m.is_hidden_rel("keep.me", false), "lines are trimmed");
         assert!(custom(&["", "*", "/"]).is_empty());
+    }
+
+    #[test]
+    fn lines_of_only_wildcards_are_ignored() {
+        let m = custom(&["?", "?*", "*?", "??", "*?*", "?/", "*?/"]);
+        assert!(m.is_empty());
+        shows(&m, &["a", "ab", "notes.md", ".DS_Store"]);
+        assert!(!m.is_hidden_rel("src", true));
+        hides(&custom(&["?.md"]), &["a.md"]);
     }
 
     #[test]

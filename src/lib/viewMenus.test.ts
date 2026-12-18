@@ -329,18 +329,32 @@ describe('dropping a tree folder on the tab strip', () => {
 
 describe('the toolbar options menu', () => {
   const shown: string[] = []
-  const menu = () => v.optionsMenu(s.getApp(), d.openViews().map((x) => x.root), () => shown.push('hidden'))
+  let h: typeof import('./hiddenStore')
+  const menu = () => v.optionsMenu(s.getApp(), d.openViews().map((x) => x.root), () => shown.push('hidden'), h.getHidden().showInTree)
   const byId = (id: string) => menu().find((e) => e.kind === 'item' && e.id === id) as import('./menuNav').MenuItem
   const run = (id: string) => byId(id).onSelect!({ alt: false })
 
-  beforeEach(() => {
+  beforeEach(async () => {
     shown.length = 0
+    h = await import('./hiddenStore')
   })
 
   it('holds Browse..., Recent roots, the filters and the footer, in that order', () => {
     expect(menu().map((e) => (e.kind === 'item' ? e.label : e.kind === 'sep' ? '-' : e.text))).toEqual([
-      'Browse...', 'Recent roots', '-', 'Filters', 'Respect .gitignore', 'Hide system files...', '-', 'Filters apply to all views',
+      'Browse...', 'Recent roots', '-', 'Filters', 'Respect .gitignore', 'Hide system files...', 'Show hidden files in the tree', '-',
+      'Filters apply to all views',
     ])
+  })
+
+  it('Show hidden files in the tree is off by default, flips the global setting, keeps the others and keeps the menu open', () => {
+    h.setHidden({ ...h.getHidden(), custom: '*.orig' })
+    expect(byId('hiddenInTree')).toMatchObject({ checked: false, keepOpen: true })
+    expect(byId('hiddenInTree').title).toContain('left out of the tree; a folder holding only hidden files looks empty')
+    run('hiddenInTree')
+    expect(h.getHidden()).toMatchObject({ showInTree: true, custom: '*.orig' })
+    expect(byId('hiddenInTree')).toMatchObject({ checked: true, title: 'Hidden files show in the tree, dimmed' })
+    run('hiddenInTree')
+    expect(h.getHidden().showInTree).toBe(false)
   })
 
   it('Respect .gitignore shows the setting, flips it in the store and keeps the menu open', () => {

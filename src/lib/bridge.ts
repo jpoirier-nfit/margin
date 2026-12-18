@@ -121,8 +121,9 @@ export interface DisplayRequest {
 
 /**
  * Carries out a display action. The backend checked the path and the rules already; this checks again that the path
- * is under the open folder (and a diff's under its repository), opens in the background while the owner has a note
- * open in the editor, never closes the owner's tabs to make room, and closes only what the AI opened.
+ * is under the open folder (and a diff's under its repository), opens in the background while the note in the editor
+ * is the file the owner is looking at (`editingNote`), never closes the owner's tabs to make room, and closes only what
+ * the AI opened.
  */
 export function handleDisplay(req: DisplayRequest) {
   const app = getApp()
@@ -199,6 +200,10 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
 }
 
 export const bridgeConnectCommand = () => invoke<string>('bridge_connect_command')
+/** The prompt for an AI agent: how to connect, then the bridge's MCP instructions. It never holds the token. */
+export const bridgeAgentPrompt = () => invoke<string>('bridge_agent_prompt')
+/** Copies the agent prompt (Settings, For AI agents). */
+export const copyAgentPrompt = async () => copyText(await bridgeAgentPrompt())
 export const bridgeStatus = () => invoke<BridgeStatus | null>('bridge_status')
 /** Reads the activity record (the full call count) into the presence store. */
 export const refreshActivity = () => invoke<Activity | null>('bridge_activity').then(noteActivity, () => {})
