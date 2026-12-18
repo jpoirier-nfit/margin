@@ -189,16 +189,23 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
     const el = body.current
     if (!path || !el) return
     let frame = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
     let aiScrollUntil = 0
     const ro = new ResizeObserver(() => later())
     const now = () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
       frame = 0
+      timer = undefined
       ro.observe(el.querySelector('.code') ?? el)
       setMeasured(measure(el))
       paneViewChanged(path)
     }
+    // The next frame, or 100 ms on, whichever comes first: a window the system throttles may not paint frames.
     const later = () => {
-      if (!frame) frame = requestAnimationFrame(now)
+      if (frame || timer) return
+      frame = requestAnimationFrame(now)
+      timer = setTimeout(now, 100)
     }
     ro.observe(el)
     const mo = new MutationObserver(later)
@@ -219,6 +226,7 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
     later()
     return () => {
       cancelAnimationFrame(frame)
+      clearTimeout(timer)
       ro.disconnect()
       mo.disconnect()
       el.removeEventListener('scroll', onScroll)
