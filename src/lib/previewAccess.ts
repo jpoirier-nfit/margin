@@ -40,10 +40,12 @@ export async function checkPdf(path: string, rev: number, isPdf: (dump: string) 
   }
 }
 
-/** The document the PDF preview frames: a script-free wrapper whose policy lets its one frame load `margin-pdf:` and
- *  nothing else, so a link clicked in the PDF goes nowhere. The PDF frame itself has no sandbox attribute (WebKit shows
- *  nothing in a sandboxed PDF frame); this policy is what stops its links. */
+/** The document the PDF preview frames: a script-free wrapper whose policy comes first and lets its one frame load
+ *  `margin-pdf://localhost` addresses only. The PDF frame itself has no sandbox attribute (WebKit shows nothing in a
+ *  sandboxed PDF frame); this policy is what stops a link in the PDF loading a web page there. Links inside the
+ *  document still work, a link to another shown PDF loads that PDF, and an `about:` link can blank the frame, in which
+ *  nothing can run. */
 export const pdfWrapper = (src: string) =>
-  `<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src margin-pdf:; script-src 'none'">` +
+  `<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src margin-pdf://localhost; script-src 'none'">` +
   `<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style>` +
   `<iframe src="${src.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`

@@ -40,9 +40,9 @@ describe('checkPdf', () => {
 })
 
 describe('pdfWrapper', () => {
-  it('frames the PDF in a document whose policy loads margin-pdf: frames only and runs no script', () => {
+  it('frames the PDF in a document whose policy, first, loads margin-pdf://localhost frames only and runs no script', () => {
     const doc = pdfWrapper('margin-pdf://localhost/%2Fr%2Fd.pdf?v=1')
-    expect(doc).toContain(`<meta http-equiv="Content-Security-Policy" content="frame-src margin-pdf:; script-src 'none'">`)
+    expect(doc.startsWith(`<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src margin-pdf://localhost; script-src 'none'">`)).toBe(true)
     expect(doc).toContain('<iframe src="margin-pdf://localhost/%2Fr%2Fd.pdf?v=1"></iframe>')
     expect(doc).not.toContain('<script')
   })

@@ -109,7 +109,7 @@ describe('a previewed PDF', () => {
     await settle()
     const html = show('/r/d.pdf', 2)
     expect(html).toMatch(/^<iframe class="pdf" srcDoc="[^"]*" title="\/r\/d.pdf"><\/iframe>$/)
-    expect(html).toContain('frame-src margin-pdf:')
+    expect(html).toContain('frame-src margin-pdf://localhost;')
     expect(html).toContain('margin-pdf://localhost/%2Freal%2Fd.pdf?v=2')
   })
 
