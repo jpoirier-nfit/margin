@@ -229,6 +229,27 @@ describe('hiding a Claude tab', () => {
     expect(h.tabs).toContainEqual(ai(f(3), true))
     expect(visibleTabs(h).map((x) => x.path)).toEqual([f(1), f(2)])
     expect(h.active).toBe(f(1))
+    expect(h.recent).not.toContain(f(3))
+  })
+
+  it('a closed active tab hands over to a visible tab, never a hidden one', () => {
+    let t = openAll([f(1)], true)
+    t = openTab(t, f(2), true, none, 'claude').tabs
+    t = openTab(t, f(3), true, none).tabs
+    t = openTab(t, f(2), false, none).tabs
+    t = hideTab(t, f(2))
+    t = openTab(t, f(3), false, none).tabs
+    expect(closeTab(t, f(3)).active).toBe(f(1))
+    expect(dropTabs({ tabs: [ai(f(1), true), { path: f(2), permanent: true }], active: f(2), recent: [f(1), f(2)] }, new Set([f(2)])).active).toBeNull()
+  })
+
+  it('at the cap a hidden tab is closed first', () => {
+    let t = openAll(Array.from({ length: MAX_TABS - 1 }, (_, i) => f(i)), true)
+    t = hideTab(openTab(t, f('ai'), true, none, 'claude').tabs, f('ai'))
+    const r = openTab(t, f('new'), true, none)
+    expect(r.closedHiddenTab).toBe(f('ai'))
+    expect(paths(r.tabs)).not.toContain(f('ai'))
+    expect(paths(r.tabs)).toContain(f(0))
   })
 
   it('refuses a tab the owner opened', () => {

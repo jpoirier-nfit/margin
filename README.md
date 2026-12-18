@@ -111,10 +111,11 @@ and paste again.
 - **The origin icon.** A file Claude opened in Margin gets a small spark on its tab, labelled "Opened by the AI".
   Files you open yourself never get it. Pin the file and the spark goes: the tab is yours from then on.
 - **Why the x hides an AI tab while the AI is active.** So you do not pull a file out from under Claude mid-task:
-  while the AI is active, closing a tab it opened (the x, Cmd-W or Close) hides it into a chip in the *Hidden by the
-  AI* strip under the toolbar. Click the chip to get the tab back as you left it. Once the AI has gone a minute
-  without a call, closing works as usual and each chip gets its own x. Hidden tabs are kept when Margin quits and
-  come back as chips. Your own tabs always close.
+  while the AI is active, closing a tab it opened (the x, Cmd-W or Close) hides it into a chip in the *Hidden AI
+  tabs* strip under the toolbar. Click the chip to get the tab back. To close it anyway, click the chip's x, or
+  Option-click the tab's x. Once the AI has gone a minute without a call, closing works as usual. Hidden tabs are
+  kept when Margin quits and come back as chips; when the tab limit is reached, a hidden tab makes room first. Your
+  own tabs always close.
 
 ---
 

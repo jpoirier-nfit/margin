@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { bridgeStatus } from './lib/bridge'
+import { bridgeStatus, refreshActivity } from './lib/bridge'
 import { baseName } from './lib/pins'
-import { agoText, PRESENCE_LABEL, usePresence } from './lib/presence'
+import { agoText, PRESENCE_LABEL, usePresence, type Activity } from './lib/presence'
 import { closeFileTab, restoreTab, useApp } from './lib/store'
-import { isHiddenTab } from './lib/tabs'
+import { isHiddenTab, type Tab } from './lib/tabs'
 
 /** A plain eight-point spark, drawn here, marking a tab the AI opened through the bridge. */
 export function AiMark() {
@@ -27,13 +27,13 @@ export function AiPresence() {
   useEffect(() => {
     if (!open) return
     bridgeStatus().then((s) => setPort(s?.port ?? null), () => setPort(null))
+    void refreshActivity()
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
   const ago = ageSecs === null ? null : `last command ${agoText(ageSecs)}`
-  const at = activity?.lastAtMs ? new Date(activity.lastAtMs).toLocaleTimeString() : null
   return (
     <span className="shortcuts-wrap">
       <button
@@ -49,41 +49,51 @@ export function AiPresence() {
       {open && (
         <>
           <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
-          <div className="shortcuts ai-pop" role="dialog" aria-label="Claude bridge activity">
-            <dl>
-              <dt>Bridge</dt>
-              <dd>{port === null ? 'not running' : `127.0.0.1:${port}`}</dd>
-              <dt>Last command</dt>
-              <dd>{activity?.lastCall ?? 'none yet'}</dd>
-              <dt>Last time</dt>
-              <dd>{at && ageSecs !== null ? `${at} (${agoText(ageSecs)})` : 'none yet'}</dd>
-              <dt>Calls this session</dt>
-              <dd>{activity?.calls ?? 0}</dd>
-            </dl>
-            <p className="dim">
-              Counts calls Claude makes to Margin's bridge, nothing else: it cannot know whether the AI is thinking.
-              Active means a call in the last {activity?.activeSecs ?? 60} seconds, connected in the last{' '}
-              {Math.round((activity?.connectedSecs ?? 300) / 60)} minutes. While the AI is active, closing a tab it opened
-              hides it below the toolbar instead.
-            </p>
-          </div>
+          <PresencePopover activity={activity} port={port} ageSecs={ageSecs} />
         </>
       )}
     </span>
   )
 }
 
-/** Tabs the AI opened and the owner closed while it was active. A chip shows its tab again; once the AI is no
- *  longer active, its x closes it. Shown only while there is one. */
+/** The indicator's popover: where the bridge listens (never its token), the last call, its time and the count. */
+export function PresencePopover({ activity, port, ageSecs }: { activity: Activity | null; port: number | null; ageSecs: number | null }) {
+  const at = activity?.lastAtMs ? new Date(activity.lastAtMs).toLocaleTimeString() : null
+  return (
+    <div className="shortcuts ai-pop" role="dialog" aria-label="Claude bridge activity">
+      <dl>
+        <dt>Bridge</dt>
+        <dd>{port === null ? 'not running' : `127.0.0.1:${port}`}</dd>
+        <dt>Last command</dt>
+        <dd>{activity?.lastCall ?? 'none yet'}</dd>
+        <dt>Last time</dt>
+        <dd>{at && ageSecs !== null ? `${at} (${agoText(ageSecs)})` : 'none yet'}</dd>
+        <dt>Calls this session</dt>
+        <dd>{activity?.calls ?? 0}</dd>
+      </dl>
+      <p className="dim">
+        Counts calls Claude makes to Margin's bridge, nothing else: it cannot know whether the AI is thinking.
+        Active means a call in the last {activity?.activeSecs ?? 60} seconds, connected in the last{' '}
+        {Math.round((activity?.connectedSecs ?? 300) / 60)} minutes. While the AI is active, closing a tab it opened
+        hides it below the toolbar instead; Option-click the tab's x, or the chip's x, to close it anyway.
+      </p>
+    </div>
+  )
+}
+
+/** Tabs the AI opened and the owner closed while it was active. Shown only while there is one. */
 export function AiHiddenStrip() {
   const { tabs } = useApp()
-  const { kind } = usePresence()
-  const hidden = tabs.tabs.filter(isHiddenTab)
+  return <HiddenChips hidden={tabs.tabs.filter(isHiddenTab)} />
+}
+
+/** One chip per hidden tab: a click shows the tab again, its x closes it even while the AI is active. */
+export function HiddenChips({ hidden }: { hidden: Tab[] }) {
   if (hidden.length === 0) return null
   return (
-    <div className="ai-hidden" role="region" aria-label="Hidden by the AI">
+    <div className="ai-hidden" role="region" aria-label="Hidden AI tabs">
       <span className="dim" title="Tabs the AI opened that you closed while it was active. Click one to show it again.">
-        Hidden by the AI
+        Hidden AI tabs
       </span>
       {hidden.map((t) => (
         <span key={t.path} className="ai-chip">
@@ -91,11 +101,14 @@ export function AiHiddenStrip() {
             <AiMark />
             {baseName(t.path)}
           </button>
-          {kind !== 'active' && (
-            <button className="ai-chip-x" title="Close" aria-label={`Close ${baseName(t.path)}`} onClick={() => void closeFileTab(t.path)}>
-              x
-            </button>
-          )}
+          <button
+            className="ai-chip-x"
+            title="Close anyway"
+            aria-label={`Close ${baseName(t.path)} anyway`}
+            onClick={() => void closeFileTab(t.path, true)}
+          >
+            x
+          </button>
         </span>
       ))}
     </div>

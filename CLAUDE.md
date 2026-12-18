@@ -21,7 +21,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/lib/syncFailure.ts`, `panes/SyncFailureView.tsx` | a failed fetch as the UI shows it: kinds, backoff per kind, the calm message with Copy buttons |
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
 | `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`, and pinning it clears the mark), its pure list logic and cap of 20, Cmd-W |
-| `src/AiPresence.tsx`, `src/lib/presence.ts` | the toolbar's AI indicator and its popover, the "Hidden by the AI" chip strip, the AI tab mark; the activity store, the state rules and `aiActive` (unit tested with a fake clock) |
+| `src/AiPresence.tsx`, `src/lib/presence.ts` | the toolbar's AI indicator and its popover, the "Hidden AI tabs" chip strip, the AI tab mark; the activity store, the state rules and `aiActive` (unit tested with a fake clock) |
 | `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; the other stores are `gitStore.ts`, `theme.ts`, `hiddenStore.ts`, `settingsStore.ts`, `gitAuth.ts` and `fileOpsStore.ts` (in memory only) |
 | `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
@@ -241,22 +241,30 @@ Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `
 refuses `.git/`. The frontend reports its state with
 `bridge_report_state` and reacts to the `bridge-open` event.
 
-AI presence. `handle` calls its `seen` callback with the call's name (the tool for `tools/call`, else the
-JSON-RPC method, else `request`) once the Host, Origin and token checks pass and before the call runs. A request
-those checks reject never reaches it, so a page probing the port cannot light the indicator or protect a tab.
-`bridge::Activity` keeps the last name, its time in epoch milliseconds and the session's call count, never a header,
-argument or token; it is emitted as `bridge-activity` after every authenticated call and served by
-`bridge_activity`. It also carries the two windows, `ACTIVE_SECS` (60) and `CONNECTED_SECS` (300) in `bridge.rs`,
-the only place they are set: `presenceOf` in `presence.ts` reads them from the record. The UI states are `active`
-(last call under 60 s ago), `connected` (under 300 s), `idle` (older) and `none` (no call this session); the UI ticks
-the age on its own clock and never polls. The indicator shows bridge calls only and cannot know whether the AI is
-thinking.
+AI presence. A call is recorded after auth and after the path and method checks, before the call runs: `handle`
+calls its `seen` callback with the call's name (the tool for `tools/call`, else the JSON-RPC method, else
+`request`) only for a `POST /mcp` that passed the Host, Origin and token checks. A rejected request, another path
+or another method never reaches it, so a page probing the port cannot light the indicator or protect a tab. The name
+keeps ASCII letters, digits and `_./-` (anything else becomes `?`), at most 64 characters.
+`bridge::ActivityLog` holds `bridge::Activity`: the last name, its wall time in epoch milliseconds, the session's
+call count and `ageMs`, the age of the last call on a monotonic clock (`Instant`), never a header, argument or token.
+`recorder` (the server's `seen`) counts the call first, then emits `bridge-activity`: at once when the call starts an
+active window, otherwise at most every 250 ms (`EMIT_EVERY`), so an event can lag the count. `bridge_activity`
+returns the full record aged to now; the popover reads it when it opens. The record carries the two windows,
+`ACTIVE_SECS` (60) and `CONNECTED_SECS` (300) in `bridge.rs`, the only place they are set: `presenceOf` in
+`presence.ts` reads them from the record. The frontend turns `ageMs` into a time on `performance.now()`, so a change
+of the wall clock moves no state. The UI states are `active` (last call under 60 s ago), `connected` (under 300 s),
+`idle` (older) and `none` (no call this session); the UI ticks the age on its own clock and never polls. The
+indicator shows bridge calls only and cannot know whether the AI is thinking.
 
 While `aiActive()`, `closeFileTab` hides a Claude tab instead of closing it (the x, Cmd-W, middle click and Close
-all go through it): the tab stays in the list with `hidden: true`, out of the strip, and `AiHiddenStrip` shows it as
-a chip below the toolbar. Opening the file by any path shows it again. Once the AI is not active the chip gets an x
-that closes it. A hidden tab is saved with the tabs and comes back as a chip, never as the active tab; hidden tabs
-belong to their root, so another root's chips appear when that root is opened. Only bridge opens set
+all go through it): the tab stays in the list with `hidden: true`, out of the strip and out of `recent`, and
+`AiHiddenStrip` shows it as a chip below the toolbar. A hidden tab is never the next active tab, and a note in one
+stops being the note in the editor. Opening the file by any path shows it again. `closeFileTab(path, true)` closes
+anyway, with the usual save and unsaved-note question: the chip's x (always shown, "Close anyway") and Option-click
+on a tab's x use it, so a busy AI never makes a tab impossible to close. At the 20-tab cap a hidden tab is closed
+first, with a notice. A hidden tab is saved with the tabs and comes back as a chip, never as the active tab; hidden
+tabs belong to their root, so another root's chips appear when that root is opened. Only bridge opens set
 `source: 'claude'`; pinning the file clears it (and any hiding), after which the tab closes like any other.
 
 ## Screenshots

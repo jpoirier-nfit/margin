@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { baseName } from './lib/pins'
 import { isClaudeTab, visibleTabs } from './lib/tabs'
-import { aiActive, useActivity } from './lib/presence'
+import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
 import { closeAllTabs, closeFileTab, closeOtherTabs, getApp, keepTab, openFile, reorderTab, useApp } from './lib/store'
 
@@ -57,6 +57,12 @@ export function useTabScroll(path: string | null) {
   }
 }
 
+/** A click on a tab's x. Option-click closes a tab the AI opened even while the AI is active. */
+export function closeFromTabX(path: string, e: { altKey: boolean; stopPropagation: () => void }) {
+  e.stopPropagation()
+  return closeFileTab(path, e.altKey)
+}
+
 interface Menu {
   x: number
   y: number
@@ -66,7 +72,7 @@ interface Menu {
 /** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. Hidden tabs are chips in `AiHiddenStrip`. */
 export function ViewerTabs() {
   const { tabs, pinned, dirtyNotes, tabNotice, editPath } = useApp()
-  useActivity()
+  const { kind } = usePresence()
   const shown = visibleTabs(tabs)
   const [menu, setMenu] = useState<Menu | null>(null)
   const strip = useRef<HTMLDivElement>(null)
@@ -151,11 +157,8 @@ export function ViewerTabs() {
               {dirty && <span className="doc-dot" title="Unsaved changes" />}
               <button
                 className="doc-close"
-                title={isClaudeTab(t) && aiActive() ? 'Hide while the AI is active' : 'Close'}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  closeFileTab(t.path)
-                }}
+                title={isClaudeTab(t) && kind === 'active' ? 'Hide while the AI is active (Option-click closes it)' : 'Close'}
+                onClick={(e) => closeFromTabX(t.path, e)}
               >
                 x
               </button>

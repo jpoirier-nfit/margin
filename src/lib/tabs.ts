@@ -20,7 +20,8 @@ export interface Tabs {
   tabs: Tab[]
   /** The tab whose file the viewer shows; null when none is open. */
   active: string | null
-  /** Paths from least to most recently shown. Per session; decides which tab the cap closes. */
+  /** Visible tabs' paths from least to most recently shown. Per session; decides which tab the cap closes and which
+   *  tab takes over from a closed active one. A hidden tab is not in it. */
   recent: string[]
 }
 
@@ -45,6 +46,8 @@ export interface OpenResult {
   refused: boolean
   /** A tab Claude opened was closed to make room for another one Claude asked for. */
   closedClaudeTab?: string
+  /** A hidden tab was closed to make room. */
+  closedHiddenTab?: string
 }
 
 /** Whether `p` is a file under `root`; the disk root `/` holds every other absolute path. */
@@ -75,13 +78,16 @@ export function openTab(t: Tabs, path: string, permanent: boolean, keep: Protect
   let tabs = [...t.tabs, fresh]
   let recent = touch(t.recent, path)
   if (tabs.length > MAX_TABS) {
-    const victim = evictable(t, keep)
+    // A hidden tab goes first, so hidden tabs never hold the cap shut.
+    const hidden = t.tabs.find((x) => isHiddenTab(x) && !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path))?.path ?? null
+    const victim = hidden ?? evictable(t, keep)
     // A file Claude asks for replaces the oldest tab Claude opened rather than failing out of sight.
     const claudeVictim = victim === null && source === 'claude' ? oldestClaudeTab(t, keep) : null
     if (victim === null && claudeVictim === null) return { tabs: t, refused: true }
     const gone = victim ?? claudeVictim
     tabs = tabs.filter((x) => x.path !== gone)
     recent = recent.filter((p) => p !== gone)
+    if (hidden) return { tabs: { tabs, active: path, recent }, refused: false, closedHiddenTab: hidden }
     if (claudeVictim) return { tabs: { tabs, active: path, recent }, refused: false, closedClaudeTab: claudeVictim }
   }
   return { tabs: { tabs, active: path, recent }, refused: false }
@@ -106,25 +112,29 @@ export const promoteTab = (t: Tabs, path: string): Tabs =>
     ? { ...t, tabs: t.tabs.map((x) => (x.path === path ? { ...x, permanent: true } : x)) }
     : t
 
-/** Drops the tabs in `gone` (closed, or files that no longer exist). When the active tab goes, the most recently shown remaining tab takes over. */
+/** Drops the tabs in `gone` (closed, or files that no longer exist). When the active tab goes, the most recently shown
+ *  remaining visible tab takes over; a hidden tab never does. */
 export function dropTabs(t: Tabs, gone: ReadonlySet<string>): Tabs {
   if (!t.tabs.some((x) => gone.has(x.path))) return t
   const tabs = t.tabs.filter((x) => !gone.has(x.path))
-  const recent = t.recent.filter((p) => !gone.has(p) && tabs.some((x) => x.path === p))
-  const active = t.active !== null && !gone.has(t.active) ? t.active : (recent[recent.length - 1] ?? tabs[0]?.path ?? null)
+  const visible = tabs.filter((x) => !isHiddenTab(x)).map((x) => x.path)
+  const recent = t.recent.filter((p) => !gone.has(p) && visible.includes(p))
+  const active = t.active !== null && !gone.has(t.active) ? t.active : (recent[recent.length - 1] ?? visible[0] ?? null)
   return { tabs, active, recent }
 }
 
 export const closeTab = (t: Tabs, path: string): Tabs => dropTabs(t, new Set([path]))
 
-/** Hides a Claude tab instead of closing it. When it was active, the most recently shown visible tab takes over. */
+/** Hides a Claude tab instead of closing it and takes it out of `recent`. When it was active, the most recently shown
+ *  visible tab takes over. */
 export function hideTab(t: Tabs, path: string): Tabs {
   if (!t.tabs.some((x) => x.path === path && isClaudeTab(x) && !isHiddenTab(x))) return t
   const tabs = t.tabs.map((x): Tab => (x.path === path ? { ...x, hidden: true } : x))
-  if (t.active !== path) return { ...t, tabs }
+  const recent = t.recent.filter((p) => p !== path)
+  if (t.active !== path) return { ...t, tabs, recent }
   const open = tabs.filter((x) => !isHiddenTab(x)).map((x) => x.path)
-  const active = [...t.recent].reverse().find((p) => open.includes(p)) ?? open[0] ?? null
-  return { ...t, tabs, active }
+  const active = [...recent].reverse().find((p) => open.includes(p)) ?? open[0] ?? null
+  return { tabs, active, recent }
 }
 
 /** Takes the Claude mark (and any hiding) off a tab: the owner pinned the file and made it theirs. */
@@ -161,6 +171,6 @@ export function restoreTabs(saved: SavedTabs | undefined, root: string | null): 
   if (!saved || !root) return emptyTabs
   const tabs = saved.tabs.filter((x) => isUnder(root, x.path)).slice(0, MAX_TABS)
   const active = saved.active !== null && tabs.some((x) => x.path === saved.active && !isHiddenTab(x)) ? saved.active : null
-  const recent = tabs.map((x) => x.path).filter((p) => p !== active)
+  const recent = tabs.filter((x) => !isHiddenTab(x)).map((x) => x.path).filter((p) => p !== active)
   return { tabs, active, recent: active ? [...recent, active] : recent }
 }

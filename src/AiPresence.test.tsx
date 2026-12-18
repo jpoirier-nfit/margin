@@ -1,58 +1,59 @@
+import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Activity } from './lib/presence'
-import type { Tab } from './lib/tabs'
 
-const world = vi.hoisted(() => ({
-  tabs: [] as Tab[],
-  active: null as string | null,
-  activity: null as Activity | null,
+vi.mock('./lib/api', () => ({
+  api: {
+    stat: async () => ({ size: 1 }),
+    canonicalize: async (p: string) => p,
+    listDir: async () => [],
+    watchRoot: async () => undefined,
+    gitStatus: async () => ({}),
+    gitRepoRoot: async () => null,
+    gitReposUnder: async () => ({ repos: [], truncated: false }),
+    gitCancelRepoScan: async () => undefined,
+  },
 }))
+vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
 
-vi.mock('./lib/store', () => {
-  const app = () => ({
-    tabs: { tabs: world.tabs, active: world.active, recent: [] },
-    pinned: [],
-    dirtyNotes: [],
-    tabNotice: null,
-    editPath: null,
-  })
-  const noop = () => undefined
-  return {
-    useApp: app, getApp: app, closeAllTabs: noop, closeFileTab: noop, closeOtherTabs: noop, keepTab: noop, openFile: noop,
-    reorderTab: noop, restoreTab: noop,
-  }
-})
-vi.mock('./lib/presence', async (importOriginal) => {
-  const real = await importOriginal<typeof import('./lib/presence')>()
-  return {
-    ...real,
-    useActivity: () => world.activity,
-    usePresence: () => ({ ...real.presenceOf(world.activity, Date.now()), activity: world.activity }),
-    aiActive: () => real.presenceOf(world.activity, Date.now()).kind === 'active',
-  }
-})
+type Store = typeof import('./lib/store')
+let s: Store
+let p: typeof import('./lib/presence')
+let ui: typeof import('./AiPresence')
+let tabsUi: typeof import('./ViewerTabs')
+let perf = 0
 
-const { AiHiddenStrip, AiPresence } = await import('./AiPresence')
-const { ViewerTabs } = await import('./ViewerTabs')
-
-const T0 = Date.UTC(2026, 11, 18, 12, 0, 0)
 const AI = '/a/ai-plan.md'
 const USER = '/a/user-notes.md'
-const callAt = (ms: number) => {
-  world.activity = { lastCall: 'margin_open_file', lastAtMs: ms, calls: 3, activeSecs: 60, connectedSecs: 300 }
+
+function lastCall(secsAgo: number, calls = 3) {
+  p.noteActivity({ lastCall: 'margin_open_file', lastAtMs: 1, ageMs: secsAgo * 1000, calls, activeSecs: 60, connectedSecs: 300 })
 }
 
-beforeEach(() => {
-  vi.useFakeTimers()
-  vi.setSystemTime(T0)
-  world.tabs = [{ path: USER, permanent: true }, { path: AI, permanent: true, source: 'claude', hidden: true }]
-  world.active = USER
-  world.activity = null
-})
-afterEach(() => vi.useRealTimers())
+/** Every element in a tree returned by a hook-free component, without rendering it. */
+function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
+  if (Array.isArray(node)) return node.flatMap(elements)
+  if (!isValidElement<Record<string, unknown>>(node)) return []
+  return [node, ...elements(node.props.children as ReactNode)]
+}
+const button = (node: ReactNode, cls: string) =>
+  elements(node).find((e) => e.type === 'button' && e.props.className === cls) as ReactElement<{ onClick: () => unknown }>
 
-describe('the toolbar indicator', () => {
+beforeEach(async () => {
+  perf = 9_000_000
+  vi.spyOn(performance, 'now').mockImplementation(() => perf)
+  vi.resetModules()
+  s = await import('./lib/store')
+  p = await import('./lib/presence')
+  ui = await import('./AiPresence')
+  tabsUi = await import('./ViewerTabs')
+  await s.setRoot('/a')
+  s.openFile(USER, true)
+  s.openFile(AI, true, 'claude')
+})
+afterEach(() => vi.restoreAllMocks())
+
+describe('the toolbar indicator, on the real store and clock', () => {
   it.each([
     [null, 'AI not connected', null],
     [0, 'AI active', 'last command 0s ago'],
@@ -60,43 +61,94 @@ describe('the toolbar indicator', () => {
     [60, 'AI connected', 'last command 1m ago'],
     [300, 'AI idle', 'last command 5m ago'],
   ] as const)('%s s after the last call reads %s', (secs, label, ago) => {
-    if (secs !== null) callAt(T0 - secs * 1000)
-    const html = renderToStaticMarkup(<AiPresence />)
+    if (secs !== null) lastCall(secs)
+    const html = renderToStaticMarkup(<ui.AiPresence />)
     expect(html).toContain(label)
     if (ago) expect(html).toContain(ago)
     else expect(html).not.toContain('last command')
   })
-})
 
-describe('hidden AI tabs', () => {
-  it('are left out of the tab strip and shown as chips', () => {
-    callAt(T0)
-    const strip = renderToStaticMarkup(<ViewerTabs />)
-    expect(strip).toContain(`data-path="${USER}"`)
-    expect(strip).not.toContain(`data-path="${AI}"`)
-    const chips = renderToStaticMarkup(<AiHiddenStrip />)
-    expect(chips).toContain('aria-label="Hidden by the AI"')
-    expect(chips).toContain('ai-plan.md')
-  })
-
-  it('get a close x on their chip only once the AI is no longer active', () => {
-    callAt(T0)
-    expect(renderToStaticMarkup(<AiHiddenStrip />)).not.toContain('Close ai-plan.md')
-    vi.setSystemTime(T0 + 60_000)
-    expect(renderToStaticMarkup(<AiHiddenStrip />)).toContain('Close ai-plan.md')
-  })
-
-  it('the strip is not drawn when nothing is hidden', () => {
-    world.tabs = [{ path: USER, permanent: true }]
-    expect(renderToStaticMarkup(<AiHiddenStrip />)).toBe('')
+  it('reads the age on the clock at render time', () => {
+    lastCall(0)
+    perf += 61_000
+    expect(renderToStaticMarkup(<ui.AiPresence />)).toContain('AI connected')
   })
 })
 
-describe('the AI tab mark', () => {
-  it('is an inline SVG labelled for assistive tech, only on tabs the AI opened', () => {
-    world.tabs = [{ path: USER, permanent: true }, { path: AI, permanent: true, source: 'claude' }]
-    const html = renderToStaticMarkup(<ViewerTabs />)
+describe('the popover', () => {
+  it('shows the address, the last command and the session count, never a token', () => {
+    lastCall(5, 42)
+    const html = renderToStaticMarkup(<ui.PresencePopover activity={p.getActivity()} port={47999} ageSecs={5} />)
+    expect(html).toContain('127.0.0.1:47999')
+    expect(html).toContain('margin_open_file')
+    expect(html).toMatch(/<dt>Calls this session<\/dt><dd>42<\/dd>/)
+    expect(html).not.toMatch(/token|Bearer/i)
+  })
+})
+
+describe('the tab strip', () => {
+  it('leaves hidden tabs out', async () => {
+    lastCall(0)
+    await s.closeFileTab(AI)
+    const html = renderToStaticMarkup(<tabsUi.ViewerTabs />)
+    expect(html).toContain(`data-path="${USER}"`)
+    expect(html).not.toContain(`data-path="${AI}"`)
+  })
+
+  it("an AI tab's x says it hides while the AI is active and closes once it is not", () => {
+    lastCall(0)
+    expect(renderToStaticMarkup(<tabsUi.ViewerTabs />)).toContain('title="Hide while the AI is active (Option-click closes it)"')
+    perf += 60_000
+    const idle = renderToStaticMarkup(<tabsUi.ViewerTabs />)
+    expect(idle).not.toContain('Hide while')
+    expect(idle.match(/class="doc-close" title="Close"/g)).toHaveLength(2)
+  })
+
+  it("Option-click on an AI tab's x closes it while the AI is active; a plain click hides it", async () => {
+    lastCall(0)
+    const stop = vi.fn()
+    await tabsUi.closeFromTabX(AI, { altKey: false, stopPropagation: stop })
+    expect(s.getApp().tabs.tabs.find((t) => t.path === AI)?.hidden).toBe(true)
+    s.restoreTab(AI)
+    await tabsUi.closeFromTabX(AI, { altKey: true, stopPropagation: stop })
+    expect(s.getApp().tabs.tabs.find((t) => t.path === AI)).toBeUndefined()
+    expect(stop).toHaveBeenCalledTimes(2)
+  })
+
+  it('marks only the AI tab with a labelled inline SVG', () => {
+    const html = renderToStaticMarkup(<tabsUi.ViewerTabs />)
     expect(html.match(/<svg[^>]*aria-label="Opened by the AI"/g)).toHaveLength(1)
-    expect(html).not.toContain('Opened by Claude')
+  })
+})
+
+describe('the hidden AI tabs strip', () => {
+  beforeEach(async () => {
+    lastCall(0)
+    await s.closeFileTab(AI)
+  })
+
+  it('shows a chip for each hidden tab, with an always-present close anyway', () => {
+    const html = renderToStaticMarkup(<ui.AiHiddenStrip />)
+    expect(html).toContain('aria-label="Hidden AI tabs"')
+    expect(html).toContain('ai-plan.md')
+    expect(html).toContain('aria-label="Close ai-plan.md anyway"')
+  })
+
+  it("a chip's click shows the tab again", () => {
+    const chips = ui.HiddenChips({ hidden: s.getApp().tabs.tabs.filter((t) => t.hidden) })
+    button(chips, 'ai-chip-show').props.onClick()
+    expect(s.getApp().tabs.tabs.find((t) => t.path === AI)?.hidden).toBeUndefined()
+    expect(s.getApp().tabs.active).toBe(AI)
+  })
+
+  it("a chip's x closes the tab even while the AI is active", async () => {
+    const chips = ui.HiddenChips({ hidden: s.getApp().tabs.tabs.filter((t) => t.hidden) })
+    await button(chips, 'ai-chip-x').props.onClick()
+    expect(s.getApp().tabs.tabs.find((t) => t.path === AI)).toBeUndefined()
+  })
+
+  it('is not drawn when nothing is hidden', () => {
+    s.restoreTab(AI)
+    expect(renderToStaticMarkup(<ui.AiHiddenStrip />)).toBe('')
   })
 })

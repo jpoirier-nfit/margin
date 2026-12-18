@@ -66,7 +66,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   schedule()
   const off = listen<{ path: string }>('bridge-open', (e) => openFromBridge(e.payload.path))
   const offActivity = listen<Activity>('bridge-activity', (e) => noteActivity(e.payload))
-  void invoke<Activity | null>('bridge_activity').then(noteActivity, () => {})
+  void refreshActivity()
   return () => {
     clearTimeout(timer)
     clearInterval(poll)
@@ -78,6 +78,8 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
 
 export const bridgeConnectCommand = () => invoke<string>('bridge_connect_command')
 export const bridgeStatus = () => invoke<BridgeStatus | null>('bridge_status')
+/** Reads the activity record (the full call count) into the presence store. */
+export const refreshActivity = () => invoke<Activity | null>('bridge_activity').then(noteActivity, () => {})
 
 /** Copies `text` without showing it. Falls back to a hidden textarea when the async API is refused. */
 export async function copyText(text: string): Promise<void> {

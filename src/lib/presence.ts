@@ -2,16 +2,25 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 /**
  * What `bridge_activity` and the `bridge-activity` event carry: the last authenticated bridge call. The
- * backend records a call only after its Host, Origin and token checks pass, and owns the two windows.
+ * backend records a call only after its Host, Origin, token, path and method checks pass, and owns the two
+ * windows. `ageMs` is measured on the backend's monotonic clock; `lastAtMs` is the wall time, for display.
  */
 export interface Activity {
   lastCall: string | null
   /** Milliseconds since the Unix epoch. */
   lastAtMs: number | null
+  /** Milliseconds between the last call and the moment the backend took this record. */
+  ageMs: number | null
   /** Authenticated calls since Margin started. */
   calls: number
   activeSecs: number
   connectedSecs: number
+}
+
+/** A record as received: `callAt` is the last call on the `performance.now()` clock, which a change of the
+ *  wall clock does not move. */
+export interface Seen extends Activity {
+  callAt: number | null
 }
 
 /** `active` is a call inside the active window, `connected` one inside the connected window, `idle` older. */
@@ -30,10 +39,17 @@ export const PRESENCE_LABEL: Record<PresenceKind, string> = {
   idle: 'AI idle',
 }
 
-export function presenceOf(a: Activity | null, nowMs: number): Presence {
-  if (!a || a.calls === 0 || a.lastAtMs === null) return { kind: 'none', ageSecs: null }
-  const ageMs = Math.max(0, nowMs - a.lastAtMs)
-  const kind = ageMs < a.activeSecs * 1000 ? 'active' : ageMs < a.connectedSecs * 1000 ? 'connected' : 'idle'
+/** The monotonic clock every age is read from. */
+export const clock = () => performance.now()
+
+export function received(a: Activity, now: number): Seen {
+  return { ...a, callAt: a.ageMs === null ? null : now - a.ageMs }
+}
+
+export function presenceOf(s: Seen | null, now: number): Presence {
+  if (!s || s.calls === 0 || s.callAt === null) return { kind: 'none', ageSecs: null }
+  const ageMs = Math.max(0, now - s.callAt)
+  const kind = ageMs < s.activeSecs * 1000 ? 'active' : ageMs < s.connectedSecs * 1000 ? 'connected' : 'idle'
   return { kind, ageSecs: Math.floor(ageMs / 1000) }
 }
 
@@ -44,41 +60,45 @@ export function agoText(secs: number): string {
   return `${Math.floor(secs / 3600)}h ago`
 }
 
-let activity: Activity | null = null
+let activity: Seen | null = null
 const listeners = new Set<() => void>()
 
 /** Takes a record from the backend; an older one (fewer calls) arriving late is ignored. */
 export function noteActivity(a: Activity | null) {
   if (!a || (activity && a.calls < activity.calls)) return
-  activity = a
+  activity = received(a, clock())
   listeners.forEach((l) => l())
 }
 
 export const getActivity = () => activity
 
-/** Whether the AI made a bridge call inside the active window: closing a tab it opened hides it instead. */
-export const aiActive = (nowMs = Date.now()) => presenceOf(activity, nowMs).kind === 'active'
+export function onActivity(l: () => void): () => void {
+  listeners.add(l)
+  return () => {
+    listeners.delete(l)
+  }
+}
 
-export function useActivity(): Activity | null {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l)
-      return () => listeners.delete(l)
-    },
-    () => activity,
-  )
+/** Whether the AI made a bridge call inside the active window: closing a tab it opened hides it instead. */
+export const aiActive = (now = clock()) => presenceOf(activity, now).kind === 'active'
+
+export function useActivity(): Seen | null {
+  return useSyncExternalStore(onActivity, getActivity, getActivity)
+}
+
+/** Calls `tick` with the clock every second while `on`; returns the cleanup. */
+export function tickEverySecond(on: boolean, tick: (now: number) => void): (() => void) | undefined {
+  if (!on) return
+  tick(clock())
+  const id = setInterval(() => tick(clock()), 1000)
+  return () => clearInterval(id)
 }
 
 /** The presence now, re-read every second once there has been a call. The clock is local; nothing is polled. */
-export function usePresence(): Presence & { activity: Activity | null } {
+export function usePresence(): Presence & { activity: Seen | null } {
   const a = useActivity()
-  const [now, setNow] = useState(() => Date.now())
+  const [now, setNow] = useState(clock)
   const ticking = a !== null && a.calls > 0
-  useEffect(() => {
-    if (!ticking) return
-    setNow(Date.now())
-    const id = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [ticking, a])
+  useEffect(() => tickEverySecond(ticking, setNow), [ticking, a])
   return { ...presenceOf(a, now), activity: a }
 }

@@ -12,6 +12,13 @@ vi.mock('./api', () => ({
     gitCancelRepoScan: async () => undefined,
   },
 }))
+const notes = vi.hoisted(() => ({ unsaved: [] as string[], unsavable: [] as string[], answer: false, asked: 0 }))
+vi.mock('./noteSaver', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./noteSaver')>()),
+  unsavedNotes: () => notes.unsaved,
+  flushNotes: async (paths: string[]) => paths.filter((p) => notes.unsavable.includes(p)),
+}))
+vi.mock('./unsavedPrompt', () => ({ confirmUnsaved: async () => (notes.asked++, notes.answer) }))
 const storage = new Map<string, string>()
 vi.stubGlobal('localStorage', {
   getItem: (k: string) => storage.get(k) ?? null,
@@ -22,8 +29,8 @@ type Store = typeof import('./store')
 let s: Store
 let b: typeof import('./bridge')
 let p: typeof import('./presence')
+let perf = 0
 
-const T0 = Date.UTC(2026, 11, 18, 12, 0, 0)
 const AI = '/a/ai.md'
 const USER = '/a/user.md'
 
@@ -36,19 +43,20 @@ async function load() {
 
 /** The AI made its last bridge call `secsAgo` seconds before now. */
 function lastCall(secsAgo: number) {
-  p.noteActivity({ lastCall: 'margin_open_file', lastAtMs: T0 - secsAgo * 1000, calls: 1, activeSecs: 60, connectedSecs: 300 })
+  p.noteActivity({ lastCall: 'margin_open_file', lastAtMs: 1, ageMs: secsAgo * 1000, calls: 1, activeSecs: 60, connectedSecs: 300 })
 }
 
 const tab = (path: string) => s.getApp().tabs.tabs.find((t) => t.path === path)
 
 beforeEach(async () => {
-  vi.useFakeTimers()
-  vi.setSystemTime(T0)
+  perf = 5_000_000
+  vi.spyOn(performance, 'now').mockImplementation(() => perf)
   storage.clear()
+  Object.assign(notes, { unsaved: [], unsavable: [], answer: false, asked: 0 })
   await load()
   await s.setRoot('/a')
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => vi.restoreAllMocks())
 
 describe('the AI-opened mark', () => {
   it('is set by the bridge open and focus path only', () => {
@@ -122,12 +130,12 @@ describe('closing a tab the AI opened', () => {
     expect(s.getApp().tabs.active).toBe(AI)
   })
 
-  it('a hidden tab closes from its chip once the AI is idle, and not while it is active', async () => {
+  it('a plain close of a hidden tab does nothing while the AI is active, and closes it once idle', async () => {
     lastCall(0)
     await s.closeFileTab(AI)
     await s.closeFileTab(AI)
     expect(tab(AI)?.hidden).toBe(true)
-    vi.setSystemTime(T0 + 61_000)
+    perf += 61_000
     await s.closeFileTab(AI)
     expect(tab(AI)).toBeUndefined()
   })
@@ -137,6 +145,14 @@ describe('closing a tab the AI opened', () => {
     await s.closeFileTab(AI)
     s.closeAllTabs()
     expect(tab(AI)?.hidden).toBe(true)
+  })
+
+  it('a hidden note stops being the note in the editor', async () => {
+    s.openFile(AI)
+    s.setEditPath(AI)
+    lastCall(0)
+    await s.closeFileTab(AI)
+    expect(s.getApp().editPath).toBeNull()
   })
 
   it('a hidden tab is saved hidden and comes back as a chip after a restart, not as the active tab', async () => {
@@ -150,5 +166,69 @@ describe('closing a tab the AI opened', () => {
     expect(s.getApp().tabs.active).toBe(USER)
     s.restoreTab(AI)
     expect(tab(AI)?.hidden).toBeUndefined()
+  })
+})
+
+describe('closing anyway', () => {
+  beforeEach(() => {
+    s.openFile(USER, true)
+    b.openFromBridge(AI)
+    lastCall(0)
+  })
+
+  it('closes a visible or hidden AI tab while the AI is active', async () => {
+    await s.closeFileTab(AI, true)
+    expect(tab(AI)).toBeUndefined()
+    b.openFromBridge(AI)
+    await s.closeFileTab(AI)
+    await s.closeFileTab(AI, true)
+    expect(tab(AI)).toBeUndefined()
+  })
+
+  it('still asks before closing a note whose edits cannot be saved, and keeps it when refused', async () => {
+    notes.unsaved = [AI]
+    notes.unsavable = [AI]
+    await s.closeFileTab(AI, true)
+    expect(notes.asked).toBe(1)
+    expect(tab(AI)?.hidden).toBeUndefined()
+    notes.answer = true
+    await s.closeFileTab(AI, true)
+    expect(notes.asked).toBe(2)
+    expect(tab(AI)).toBeUndefined()
+  })
+
+  it('saves a dirty note it can save without asking', async () => {
+    notes.unsaved = [AI]
+    await s.closeFileTab(AI, true)
+    expect(notes.asked).toBe(0)
+    expect(tab(AI)).toBeUndefined()
+  })
+})
+
+describe('the tab cap and hidden tabs', () => {
+  it('twenty hidden AI tabs never stop the owner opening a file', async () => {
+    const ai = Array.from({ length: 20 }, (_, i) => `/a/ai${i}.md`)
+    ai.forEach((path) => b.openFromBridge(path))
+    lastCall(0)
+    for (const path of ai) await s.closeFileTab(path)
+    expect(s.getApp().tabs.tabs.every((t) => t.hidden)).toBe(true)
+    s.openFile(USER, true)
+    expect(s.getApp().tabs.active).toBe(USER)
+    expect(s.getApp().tabNotice).toContain('hidden AI tab')
+    expect(s.getApp().tabs.tabs).toHaveLength(20)
+  })
+})
+
+describe('the next active tab', () => {
+  it('is never a hidden tab when the active one closes', async () => {
+    s.openFile('/a/user1.md', true)
+    b.openFromBridge('/a/ai2.md')
+    s.openFile('/a/user3.md', true)
+    s.openFile('/a/ai2.md')
+    lastCall(0)
+    await s.closeFileTab('/a/ai2.md')
+    s.openFile('/a/user3.md')
+    await s.closeFileTab('/a/user3.md')
+    expect(s.getApp().tabs.active).toBe('/a/user1.md')
   })
 })
