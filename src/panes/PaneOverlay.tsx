@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
-import { PALETTE, TAB_SIZE, type Colour, type Geometry, type LinePoint, type PaneModel, type PanePoint, type Point, type View } from '../lib/paneControl'
+import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
+import { PALETTE, TAB_SIZE, type Colour, type Geometry, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type View } from '../lib/paneControl'
 import { getPane, paneOwnerScrolled, paneViewChanged, registerPane, subscribePanes } from '../lib/paneControlStore'
 
 /** Where the source view's text sits in the scrolled content, in CSS pixels, plus the pane's size. */
@@ -29,14 +29,44 @@ export type Item =
 /** A palette name to its colour. Anything else, which the backend never sends, draws grey. */
 export const colourOf = (c: Colour | string): string => (Object.prototype.hasOwnProperty.call(PALETTE, c) ? PALETTE[c as Colour] : PALETTE.grey)
 
-/** Character cells from the start of `text` to column `col` (characters, 0 at the start; a fraction goes part way into
- *  a cell); a tab advances to the next multiple of `TAB_SIZE`, and columns past the end count one cell each. */
-export function cellAt(text: string, col: number): number {
-  const chars = [...text]
-  const whole = Math.floor(col)
+/** Characters into a line that column math expands tabs for; past it each character counts one cell, so a very long
+ *  line (a minified file) costs at most this much to measure. */
+export const MAX_CELL_CHARS = 10_000
+
+/** Cells before each of the first `MAX_CELL_CHARS` characters of `text`, and after the last of them: a tab advances to
+ *  the next multiple of `TAB_SIZE`, anything else one cell. */
+export function cellOffsets(text: string): Uint32Array {
+  const out = new Uint32Array(Math.min(text.length, MAX_CELL_CHARS) + 1)
+  let i = 0
   let cells = 0
-  for (let i = 0; i < whole; i++) cells = chars[i] === '\t' ? (Math.floor(cells / TAB_SIZE) + 1) * TAB_SIZE : cells + 1
-  return cells + (col - whole)
+  for (const ch of text) {
+    if (i >= MAX_CELL_CHARS) break
+    out[i++] = cells
+    cells = ch === '\t' ? (Math.floor(cells / TAB_SIZE) + 1) * TAB_SIZE : cells + 1
+  }
+  out[i] = cells
+  return out.subarray(0, i + 1)
+}
+
+/** Character cells from the start of a line to column `col` (characters, 0 at the start; a fraction goes part way into
+ *  a cell), from the line's `cellOffsets`; columns past the end, or past `MAX_CELL_CHARS`, count one cell each. */
+export function cellAt(offsets: Uint32Array, col: number): number {
+  const whole = Math.floor(col)
+  const last = offsets.length - 1
+  return whole <= last ? offsets[whole] + (col - whole) : offsets[last] + (col - last)
+}
+
+const NO_CELLS = new Uint32Array(1)
+/** Each loaded text's line offsets, worked out once per load and per line, the first time a shape needs them. */
+const offsetCache = new WeakMap<Loaded, Map<number, Uint32Array>>()
+function offsetsOf(loaded: Loaded | null, line: number): Uint32Array {
+  const text = loaded?.lines[line - 1]
+  if (!loaded || text === undefined) return NO_CELLS
+  let lines = offsetCache.get(loaded)
+  if (!lines) offsetCache.set(loaded, (lines = new Map()))
+  let offsets = lines.get(line)
+  if (!offsets) lines.set(line, (offsets = cellOffsets(text)))
+  return offsets
 }
 
 const isLine = (p: Point): p is LinePoint => 'line' in p
@@ -64,9 +94,8 @@ export function layout(model: PaneModel, m: Measured | null): { lines: Item[]; p
   const pane: Item[] = []
   if (!m) return { lines, pane }
   const g = m.metrics
-  const text = (line: number) => model.loaded?.lines[line - 1] ?? ''
   const rowTop = (line: number) => (g ? g.lineTop + (line - 1) * g.lineHeight : 0)
-  const xAt = (line: number, col: number) => (g ? g.textLeft + cellAt(text(line), col) * g.charWidth : 0)
+  const xAt = (line: number, col: number) => (g ? g.textLeft + cellAt(offsetsOf(model.loaded, line), col) * g.charWidth : 0)
   const noteSize = g ? Math.max(9, g.lineHeight * 0.6) : 11
   const label = (key: string, x: number, y: number, t: string, colour: string, size: number, into: Item[]) => {
     const w = [...t].length * size * 0.62 + 8
@@ -236,9 +265,7 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
   return { model, measured }
 }
 
-/** The overlay of a split pane: line-anchored shapes inside the scrolled body, pane-anchored ones over it. */
-export function PaneOverlay({ model, measured, layer }: { model: PaneModel | null; measured: Measured | null; layer: 'lines' | 'pane' }) {
-  if (!model) return null
-  const items = layout(model, measured)
-  return <OverlaySvg items={layer === 'lines' ? items.lines : items.pane} layer={layer} />
+/** The shapes of a split pane's overlay, laid out once per model and measurement for both layers. */
+export function usePaneLayout(model: PaneModel | null, measured: Measured | null) {
+  return useMemo(() => (model ? layout(model, measured) : { lines: [], pane: [] }), [model, measured])
 }

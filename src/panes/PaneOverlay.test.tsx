@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
 
 import { applyOp, emptyPane, loadedOf, PALETTE, reload, type PaneModel, type PaneOp } from '../lib/paneControl'
-import { cellAt, colourOf, layout, PaneOverlay, type Measured } from './PaneOverlay'
+import { cellAt, cellOffsets, colourOf, layout, MAX_CELL_CHARS, OverlaySvg, type Measured } from './PaneOverlay'
 
 const TEXT = 'fn main() {\n\tlet x = 1;\n}\n'
 /** Line 1 at y 8, 18 px rows, text from x 40, 7 px cells, a 400 x 200 pane. */
@@ -22,14 +22,44 @@ const hl = (id: string, line: number, more: object = {}): PaneOp => ({ op: 'high
 const draw = (id: string, shape: 'arrow' | 'box' | 'underline' | 'polyline' | 'label', points: object[], more: object = {}): PaneOp =>
   ({ op: 'draw', id, shape, anchor: 'lines', points, colour: 'red', width: 2, text: null, ...more }) as PaneOp
 
+const at = (text: string, col: number) => cellAt(cellOffsets(text), col)
+const svg = (model: PaneModel, layer: 'lines' | 'pane', m: Measured = SOURCE) => renderToStaticMarkup(<OverlaySvg items={layout(model, m)[layer]} layer={layer} />)
+
 describe('cellAt', () => {
   it('counts characters as cells, a tab to the next multiple of 8, and past the end one cell each', () => {
-    expect(cellAt('abc', 2)).toBe(2)
-    expect(cellAt('\tx', 1)).toBe(8)
-    expect(cellAt('ab\tx', 3)).toBe(8)
-    expect(cellAt('ab', 5)).toBe(5)
-    expect(cellAt('abc', 1.5)).toBe(1.5)
-    expect(cellAt('é😀x', 2)).toBe(2)
+    expect(at('abc', 2)).toBe(2)
+    expect(at('\tx', 1)).toBe(8)
+    expect(at('ab\tx', 3)).toBe(8)
+    expect(at('ab', 5)).toBe(5)
+    expect(at('a\t', 5)).toBe(11)
+    expect(at('abc', 1.5)).toBe(1.5)
+    expect(at('é😀x', 2)).toBe(2)
+    expect(at('', 3)).toBe(3)
+  })
+
+  it('expands tabs only in the first MAX_CELL_CHARS characters of a line, then counts one cell each', () => {
+    const long = '\t'.repeat(MAX_CELL_CHARS + 10)
+    expect(cellOffsets(long)).toHaveLength(MAX_CELL_CHARS + 1)
+    expect(at(long, MAX_CELL_CHARS)).toBe(MAX_CELL_CHARS * 8)
+    expect(at(long, MAX_CELL_CHARS + 5)).toBe(MAX_CELL_CHARS * 8 + 5)
+  })
+
+  it('lays out 2,000 points on a 2 MB line and a column far past a short line without walking the text each time', () => {
+    const line = 'x\t'.repeat(1_000_000)
+    const text = `${line}\nshort`
+    const points = Array.from({ length: 2000 }, (_, i) => ({ line: 1, col: (i * 50) % 100_000 }))
+    const loaded = (m: PaneModel, op: PaneOp) => applyOp(m, op, null).model
+    const start0 = reload(emptyPane(), loadedOf(text, text.length, false, false))
+    const model = loaded(start0, draw('p', 'polyline', points))
+    const far = loaded(start0, draw('far', 'arrow', [{ line: 2, col: 100_000 }, { line: 2, col: 99_999 }]))
+    expect(model.drawings).toHaveLength(1)
+    const start = performance.now()
+    for (let i = 0; i < 20; i++) {
+      layout({ ...model }, SOURCE)
+      layout({ ...far }, SOURCE)
+    }
+    expect(performance.now() - start).toBeLessThan(1500)
+    expect(layout(far, SOURCE).lines[0]).toMatchObject({ kind: 'path', key: 'd:far', d: expect.stringMatching(new RegExp(`^M${40 + 100_000 * 7} `)) })
   })
 })
 
@@ -88,17 +118,17 @@ describe('layout', () => {
     expect(colourOf('purple')).toBe(PALETTE.purple)
     for (const bad of ['#ff0000', 'url(javascript:alert(1))', 'toString', '__proto__', 'constructor']) expect(colourOf(bad)).toBe(PALETTE.grey)
     const forged: PaneModel = { ...pane(), highlights: [{ id: 'f', line: 1, toLine: 1, startCol: null, endCol: null, colour: 'url(x)' as never, note: null }] }
-    const html = renderToStaticMarkup(<PaneOverlay model={forged} measured={SOURCE} layer="lines" />)
+    const html = svg(forged, 'lines')
     expect(html).not.toContain('url(x)')
     expect(html).toContain(PALETTE.grey)
   })
 })
 
-describe('PaneOverlay', () => {
+describe('OverlaySvg', () => {
   it('renders notes and labels as text, never as markup', () => {
     const evil = '<img src=x onerror=alert(1)><script>alert(2)</script>'
     const model = pane(hl('h', 1, { note: evil }), { op: 'draw', id: 'l', shape: 'label', anchor: 'lines', points: [{ line: 2, col: 0 }], colour: 'red', width: 2, text: '<b>bold</b>' })
-    const html = renderToStaticMarkup(<PaneOverlay model={model} measured={SOURCE} layer="lines" />)
+    const html = svg(model, 'lines')
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;&lt;script&gt;')
     expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;')
     expect(html).not.toContain('<script')
@@ -106,17 +136,16 @@ describe('PaneOverlay', () => {
     expect(html).not.toContain('<img')
   })
 
-  it('draws each layer in its own svg that ignores the pointer, and nothing without a model or shapes', () => {
+  it('draws each layer in its own svg that ignores the pointer, and nothing without shapes', () => {
     const model = pane(hl('h', 1), { op: 'draw', id: 'p', shape: 'polyline', anchor: 'pane', points: [{ x: 0, y: 0 }, { x: 1, y: 1 }], colour: 'blue', width: 3, text: null })
-    const lines = renderToStaticMarkup(<PaneOverlay model={model} measured={SOURCE} layer="lines" />)
-    const fixed = renderToStaticMarkup(<PaneOverlay model={model} measured={SOURCE} layer="pane" />)
+    const lines = svg(model, 'lines')
+    const fixed = svg(model, 'pane')
     expect(lines).toContain('class="pane-overlay pane-overlay-lines"')
     expect(lines).toContain('aria-hidden="true"')
     expect(lines).toContain('<rect')
     expect(lines).not.toContain('<path')
     expect(fixed).toContain('class="pane-overlay pane-overlay-pane"')
     expect(fixed).toContain('d="M0 0L400 200"')
-    expect(renderToStaticMarkup(<PaneOverlay model={null} measured={SOURCE} layer="lines" />)).toBe('')
-    expect(renderToStaticMarkup(<PaneOverlay model={pane()} measured={SOURCE} layer="lines" />)).toBe('')
+    expect(svg(pane(), 'lines')).toBe('')
   })
 })

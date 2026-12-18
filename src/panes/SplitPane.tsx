@@ -8,7 +8,7 @@ import { useApp } from '../lib/store'
 import { isUnder } from '../lib/tabs'
 import { kindOf } from '../lib/fileKind'
 import { zoomTargetOf } from '../lib/zoom'
-import { PaneOverlay, usePaneControl } from './PaneOverlay'
+import { OverlaySvg, usePaneControl, usePaneLayout } from './PaneOverlay'
 import { TextZoom, useKeepReadingPosition } from './PreviewZoom'
 import { Body } from './ViewerPane'
 
@@ -16,7 +16,7 @@ const MEDIA = ['image', 'video', 'audio']
 
 /** A file the AI split beside the preview, read-only. The owner closes it with the pane's x. Its text takes the
  *  preview font size; it has no zoom controls of its own and its images and video do not zoom. The AI can scroll it,
- *  highlight it and draw over it through the bridge's pane tools (`PaneOverlay`); none of that is saved. */
+ *  highlight it and draw over it through the bridge's pane tools (`PaneOverlay.tsx`); none of that is saved. */
 export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
   const app = useApp()
   const path = typeof params.path === 'string' ? params.path : null
@@ -24,6 +24,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
   const body = useRef<HTMLDivElement>(null)
   useKeepReadingPosition(body)
   const { model, measured } = usePaneControl(path, body)
+  const items = usePaneLayout(model, measured)
   const onText = useCallback((f: TextFile) => path && paneLoaded(path, f.content, f.size, f.truncated, f.binary), [path])
 
   useEffect(() => {
@@ -66,9 +67,9 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
           ) : (
             <Body key={path} path={path} rev={rev} onText={onText} />
           )}
-          <PaneOverlay model={model} measured={measured} layer="lines" />
+          <OverlaySvg items={items.lines} layer="lines" />
         </div>
-        <PaneOverlay model={model} measured={measured} layer="pane" />
+        <OverlaySvg items={items.pane} layer="pane" />
       </div>
     </div>
   )

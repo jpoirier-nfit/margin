@@ -357,7 +357,9 @@ notice, and `visible` follows it. `PaneOverlay` measures the code view (`.src[da
 never wrapped, so line N is one row at `lineTop + (N - 1) * lineHeight`) on the next frame or 100 ms later after a
 resize, a reload, a font size change or a scroll, and draws SVG with `pointer-events: none`: line-anchored shapes
 inside the scrolled body, pane-anchored ones over it. A column is a character, drawn in monospace cells (a tab to the
-next multiple of 8). In rendered Markdown, a table or media there are no line rows, so line anchors are kept but not
+next multiple of 8); each line's cell offsets are worked out once per load (`cellOffsets`), and only for its first
+`MAX_CELL_CHARS` (10,000) characters: past that, and past the end of the line, a column counts one cell. `SplitPane`
+lays the overlay out once per model and measurement (`usePaneLayout`) and hands each layer its shapes. In rendered Markdown, a table or media there are no line rows, so line anchors are kept but not
 drawn and a scroll to a line is estimated and says so. Notes and labels are React text, never markup.
 
 Background opens. The frontend reports `editingNote`: the shown file is the note in the editor, saved or not
