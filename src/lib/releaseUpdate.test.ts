@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest'
+import {
+  IDLE,
+  errorText,
+  isBusy,
+  releaseLabel,
+  restart,
+  runCheck,
+  runInstall,
+  withPhase,
+  type ReleaseCheck,
+  type ReleaseDeps,
+  type ReleaseState,
+} from './releaseUpdate'
+
+const newer: ReleaseCheck = {
+  current: '0.2.0',
+  latest: '0.3.0',
+  newer: true,
+  tag: 'v0.3.0',
+  notesUrl: 'https://github.com/jpoirier-nfit/margin/releases/tag/v0.3.0',
+}
+
+const last = (states: ReleaseState[]) => states[states.length - 1]
+
+function recorder() {
+  const states: ReleaseState[] = []
+  return { states, set: (s: ReleaseState) => void states.push(s) }
+}
+
+function deps(over: Partial<ReleaseDeps> = {}) {
+  const calls: string[] = []
+  const d: ReleaseDeps = {
+    check: async () => newer,
+    install: async () => {
+      calls.push('install')
+      return '0.3.0'
+    },
+    readyToQuit: async () => {
+      calls.push('readyToQuit')
+      return true
+    },
+    relaunch: async () => void calls.push('relaunch'),
+    ...over,
+  }
+  return { d, calls }
+}
+
+describe('runCheck', () => {
+  it('shows checking, then an update with its version', async () => {
+    const r = recorder()
+    await runCheck(deps().d, r.set)
+    expect(r.states).toEqual([{ kind: 'checking' }, { kind: 'available', check: newer }])
+    expect(releaseLabel(r.states[1])).toBe('Update available: 0.3.0')
+  })
+  it('says up to date when the release is not newer', async () => {
+    const r = recorder()
+    await runCheck(deps({ check: async () => ({ ...newer, latest: '0.2.0', newer: false }) }).d, r.set)
+    expect(last(r.states)).toEqual({ kind: 'upToDate', current: '0.2.0' })
+    expect(releaseLabel(last(r.states))).toBe('Up to date (0.2.0)')
+  })
+  it('shows the backend message plainly when the check fails', async () => {
+    const r = recorder()
+    await runCheck(deps({ check: () => Promise.reject('No release of Margin has been published yet.') }).d, r.set)
+    expect(last(r.states)).toEqual({ kind: 'failed', message: 'No release of Margin has been published yet.' })
+    expect(releaseLabel(last(r.states))).toBe('Update failed: No release of Margin has been published yet.')
+  })
+})
+
+describe('runInstall', () => {
+  it('downloads, installs and restarts once notes are saved', async () => {
+    const r = recorder()
+    const { d, calls } = deps()
+    await runInstall(d, newer, r.set)
+    expect(r.states).toEqual([
+      { kind: 'working', phase: 'downloading', version: '0.3.0' },
+      { kind: 'installed', version: '0.3.0' },
+    ])
+    expect(calls).toEqual(['install', 'readyToQuit', 'relaunch'])
+  })
+  it('stays on the installed state when the owner keeps unsaved notes open', async () => {
+    const r = recorder()
+    const { d, calls } = deps({ readyToQuit: async () => false })
+    await runInstall(d, newer, r.set)
+    expect(last(r.states)).toEqual({ kind: 'installed', version: '0.3.0' })
+    expect(releaseLabel(last(r.states))).toBe('Installed 0.3.0. Restart Margin to use it.')
+    expect(calls).toEqual(['install'])
+  })
+  it('reports a failed install and never restarts', async () => {
+    const r = recorder()
+    const { d, calls } = deps({ install: () => Promise.reject(new Error('The download does not match its checksum.')) })
+    await runInstall(d, newer, r.set)
+    expect(last(r.states)).toEqual({ kind: 'failed', message: 'The download does not match its checksum.' })
+    expect(calls).toEqual([])
+  })
+  it('reports a failed restart', async () => {
+    const r = recorder()
+    await runInstall(deps({ relaunch: () => Promise.reject('Could not restart Margin.') }).d, newer, r.set)
+    expect(last(r.states)).toEqual({ kind: 'failed', message: 'Could not restart Margin.' })
+  })
+  it('restart asks again about notes before quitting', async () => {
+    const r = recorder()
+    const { d, calls } = deps()
+    await restart(d, r.set)
+    expect(calls).toEqual(['readyToQuit', 'relaunch'])
+    expect(r.states).toEqual([])
+  })
+})
+
+describe('progress', () => {
+  const working: ReleaseState = { kind: 'working', phase: 'downloading', version: '0.3.0' }
+  it('moves a running install through verifying and installing', () => {
+    expect(releaseLabel(working)).toBe('Downloading 0.3.0…')
+    expect(releaseLabel(withPhase(working, 'verifying'))).toBe('Verifying 0.3.0…')
+    expect(releaseLabel(withPhase(working, 'installing'))).toBe('Installing 0.3.0…')
+  })
+  it('ignores events outside an install and phases it does not know', () => {
+    expect(withPhase(IDLE, 'installing')).toBe(IDLE)
+    const failed: ReleaseState = { kind: 'failed', message: 'x' }
+    expect(withPhase(failed, 'verifying')).toBe(failed)
+    expect(withPhase(working, 'done')).toBe(working)
+    expect(withPhase(working, 'toString')).toBe(working)
+    expect(withPhase(working, 3)).toBe(working)
+  })
+  it('a check or an install in flight is busy', () => {
+    expect(isBusy({ kind: 'checking' })).toBe(true)
+    expect(isBusy(working)).toBe(true)
+    expect(isBusy(IDLE)).toBe(false)
+    expect(isBusy({ kind: 'available', check: newer })).toBe(false)
+    expect(isBusy({ kind: 'installed', version: '0.3.0' })).toBe(false)
+    expect(releaseLabel(IDLE)).toBeNull()
+    expect(releaseLabel({ kind: 'checking' })).toBe('Checking for update…')
+  })
+  it('turns any rejection into text', () => {
+    expect(errorText(new Error('a'))).toBe('a')
+    expect(errorText('b')).toBe('b')
+    expect(errorText(42)).toBe('42')
+  })
+})
