@@ -110,8 +110,14 @@ describe('the toolbar', () => {
       expect(app).toContain(call)
   })
 
+  it('the root bar builds the options menu from the stored "Show hidden files in the tree" setting', async () => {
+    const src = (await import('./ViewMenus.tsx?raw')).default
+    expect(src).toContain('const { showInTree } = useHidden()')
+    expect(src).toContain('optionsMenu(app, openViews().map((v) => v.root), onShowHidden, showInTree)')
+  })
+
   it('the options menu is a labelled menu with a checkbox item, a Filters heading and the footer', () => {
-    const entries = views.optionsMenu(s.getApp(), ['/Users/demo/dev'], () => undefined)
+    const entries = views.optionsMenu(s.getApp(), ['/Users/demo/dev'], () => undefined, false)
     const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={nav.openSub(nav.openNav(entries), entries, 1)} label="Files options" />)
     expect(html).toContain('role="menu" aria-label="Files options"')
     expect(html).toMatch(/role="menuitemcheckbox" aria-checked="true"[^>]*>.*?Respect \.gitignore/)
@@ -124,7 +130,7 @@ describe('the toolbar', () => {
 
 describe('menu accessibility', () => {
   it('holds only items, separators and hidden decoration inside role=menu, and the notes describe the menu', () => {
-    const entries = views.optionsMenu(s.getApp(), [], () => undefined)
+    const entries = views.optionsMenu(s.getApp(), [], () => undefined, false)
     const html = renderToStaticMarkup(<ui.MenuPanel entries={entries} nav={nav.openNav(entries)} label="Files options" />)
     expect(html).not.toMatch(/role="(note|presentation)"/)
     expect(html).toContain('<div role="none" aria-hidden="true" class="menu-heading">Filters</div>')
