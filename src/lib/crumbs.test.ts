@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  canonicalRoot, crumbItems, focusStep, goUpOnKey, isGoUpKey, parentDir, pathCrumbs, showsUpRow, upRowGoes, type CrumbItem,
+  canClimbTo, canonicalRoot, crumbItems, focusStep, goUpOnKey, isGoUpKey, parentDir, pathCrumbs, showsUpRow, upRowGoes, upTarget, type CrumbItem,
 } from './crumbs'
 
 const HOME = '/Users/alex'
@@ -40,7 +40,36 @@ describe('pathCrumbs', () => {
   })
 })
 
+describe('canClimbTo', () => {
+  it.each([
+    ['/Users/alex/dev', true],
+    ['/Users/alex', false],
+    ['/Users/alex/', false],
+    ['/Users', false],
+    ['/', false],
+    ['/Volumes', false],
+    ['/Volumes/', false],
+    ['/Volumes/Backup', true],
+    ['/Users/alex2', true],
+    ['/opt', true],
+    ['/Users/alex/../bob', false],
+  ])('%s: %s', (path, want) => {
+    expect(canClimbTo(path, HOME)).toBe(want)
+  })
+})
+
 describe('crumbItems', () => {
+  const links = (root: string) => crumbItems(root, HOME).flatMap((i) => (i.kind === 'more' ? i.hidden : [i])).map((c) => [c.label, c.link])
+  it.each([
+    ['under home: ~ is text', '/Users/alex/dev/margin', [['~', false], ['dev', true], ['margin', false]]],
+    ['home itself', '/Users/alex', [['~', false]]],
+    ['above home', '/Users', [['/', false], ['Users', false]]],
+    ['a sibling of home', '/Users/alex2/dev', [['/', false], ['Users', false], ['alex2', true], ['dev', false]]],
+    ['a volume', '/Volumes/Backup/a/b/c', [['/', false], ['Volumes', false], ['Backup', true], ['a', true], ['b', true], ['c', false]]],
+  ])('%s', (_name, root, want) => {
+    expect(links(root)).toEqual(want)
+  })
+
   it.each([
     ['four folders show in full', '/Users/alex/dev/personal/margin', ['~', 'dev', 'personal', 'margin']],
     ['five collapse the middle into ...', '/Users/alex/dev/worktrees/margin/files', ['~', '...', 'margin', 'files']],
@@ -84,7 +113,28 @@ describe('parentDir and the .. row', () => {
     ['relative/path', null],
   ])('the folder above %s is %s', (root, want) => {
     expect(parentDir(root)).toBe(want)
-    expect(showsUpRow(root)).toBe(want !== null)
+  })
+
+  it.each([
+    ['/Users/alex/dev/margin', '/Users/alex/dev'],
+    ['/Users/alex/dev', null],
+    ['/Users/alex', null],
+    ['/Users', null],
+    ['/Users/alex2/dev', '/Users/alex2'],
+    ['/Users/alex2', null],
+    ['/Volumes/Backup/photos', '/Volumes/Backup'],
+    ['/Volumes/Backup', null],
+    ['/opt/tools', '/opt'],
+    ['/opt', null],
+    ['/', null],
+  ])('going up from %s reaches %s; the .. row shows only when it reaches somewhere', (root, want) => {
+    expect(upTarget(root, HOME)).toBe(want)
+    expect(showsUpRow(root, HOME)).toBe(want !== null)
+  })
+
+  it('while home is unknown nothing is reachable', () => {
+    expect(upTarget('/Users/alex/dev/margin', null)).toBeNull()
+    expect(showsUpRow('/opt/tools', null)).toBe(false)
   })
 
   it('going up repeatedly stops at /', () => {

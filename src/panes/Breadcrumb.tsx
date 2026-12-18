@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { crumbItems, focusStep, parentDir, type CrumbItem } from '../lib/crumbs'
+import { crumbItems, focusStep, upTarget, type CrumbItem } from '../lib/crumbs'
 
 export interface CrumbBarProps {
   items: CrumbItem[]
@@ -12,9 +12,13 @@ export interface CrumbBarProps {
   onCloseMore: (refocus: boolean) => void
 }
 
-/** Moves focus along the controls marked `attr` inside the element handling the key, for the arrow keys, Home and End. */
-function moveFocus(e: KeyboardEvent<HTMLElement>, attr: string, axis: 'row' | 'column'): boolean {
-  const controls = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(`[${attr}]:not(:disabled)`)]
+/** Why a folder of the path is not a link. */
+export const NOT_A_ROOT = 'Margin does not open the disk root, /Volumes, the home folder or a folder above it from here.'
+
+/** Moves focus along the enabled controls marked `attr` inside the element handling the key, for the arrow keys,
+ *  Home and End; disabled ones are skipped. */
+export function moveFocus(e: KeyboardEvent<HTMLElement>, attr: string, axis: 'row' | 'column'): boolean {
+  const controls = [...e.currentTarget.querySelectorAll<HTMLButtonElement>(`[${attr}]`)].filter((c) => !c.disabled)
   const next = focusStep(controls.indexOf(document.activeElement as HTMLButtonElement), e.key, controls.length, axis)
   if (next === null) return false
   e.preventDefault()
@@ -22,8 +26,8 @@ function moveFocus(e: KeyboardEvent<HTMLElement>, attr: string, axis: 'row' | 'c
   return true
 }
 
-/** The breadcrumb row of a files pane: an up button, then each folder of the root's path. The last folder is the
- *  root itself and is not a link; the middle folders of a long path sit in the "..." menu. Hook-free. */
+/** The breadcrumb row of a files pane: an up button, then each folder of the root's path. The root itself and the
+ *  folders `canClimbTo` refuses are text, not links; the middle folders of a long path sit in the "..." menu. Hook-free. */
 export function CrumbBar({ items, canGoUp, moreOpen, onGo, onUp, onToggleMore, onCloseMore }: CrumbBarProps) {
   return (
     <nav className="tree-crumbs" aria-label="Folder path" onKeyDown={(e) => moveFocus(e, 'data-crumb-nav', 'row')}>
@@ -62,7 +66,8 @@ export function CrumbBar({ items, canGoUp, moreOpen, onGo, onUp, onToggleMore, o
                       }}
                     >
                       {item.hidden.map((c) => (
-                        <button type="button" key={c.path} role="menuitem" data-crumb-menu="" title={c.path} onClick={() => onGo(c.path)}>
+                        <button type="button" key={c.path} role="menuitem" data-crumb-menu="" disabled={!c.link}
+                          title={c.link ? c.path : `${c.path}: ${NOT_A_ROOT}`} onClick={() => c.link && onGo(c.path)}>
                           {c.label}
                         </button>
                       ))}
@@ -72,7 +77,9 @@ export function CrumbBar({ items, canGoUp, moreOpen, onGo, onUp, onToggleMore, o
               )
               : item.current
                 ? <span className="crumb current" aria-current="location" title={item.path}>{item.label}</span>
-                : <button type="button" className="crumb" data-crumb-nav="" title={item.path} onClick={() => onGo(item.path)}>{item.label}</button>}
+                : item.link
+                  ? <button type="button" className="crumb" data-crumb-nav="" title={item.path} onClick={() => onGo(item.path)}>{item.label}</button>
+                  : <span className="crumb" title={`${item.path}: ${NOT_A_ROOT}`}>{item.label}</span>}
           </li>
         ))}
       </ol>
@@ -80,33 +87,39 @@ export function CrumbBar({ items, canGoUp, moreOpen, onGo, onUp, onToggleMore, o
   )
 }
 
+/** The menu is open only for the root it was opened on, so a change of root closes it. */
+export const menuOpen = (openFor: string | null, root: string) => openFor === root
+
+/** Closes the menu; with `refocus` (Esc), focus goes back to the "..." button. */
+export const menuCloser = (close: () => void, moreButton: () => HTMLElement | null | undefined) => (refocus: boolean) => {
+  close()
+  if (refocus) moreButton()?.focus()
+}
+
 /** The breadcrumb of the files pane rooted at `root`, with `~` for `home`. */
 export function Breadcrumb({ root, home, onGo, onUp }: { root: string; home: string | null; onGo: (path: string) => void; onUp: () => void }) {
-  const [moreOpen, setMoreOpen] = useState(false)
+  const [openFor, setOpenFor] = useState<string | null>(null)
+  const moreOpen = menuOpen(openFor, root)
   const ref = useRef<HTMLDivElement>(null)
 
-  useEffect(() => setMoreOpen(false), [root])
   // An opened menu takes focus, so the keys work in it and focus leaving it closes it.
   useEffect(() => {
-    if (moreOpen) ref.current?.querySelector<HTMLElement>('[data-crumb-menu]')?.focus()
+    if (moreOpen) ref.current?.querySelector<HTMLElement>('[data-crumb-menu]:not(:disabled)')?.focus()
   }, [moreOpen])
 
   return (
     <div ref={ref}>
       <CrumbBar
         items={crumbItems(root, home)}
-        canGoUp={parentDir(root) !== null}
+        canGoUp={upTarget(root, home) !== null}
         moreOpen={moreOpen}
         onGo={(path) => {
-          setMoreOpen(false)
+          setOpenFor(null)
           onGo(path)
         }}
         onUp={onUp}
-        onToggleMore={() => setMoreOpen(!moreOpen)}
-        onCloseMore={(refocus) => {
-          setMoreOpen(false)
-          if (refocus) ref.current?.querySelector<HTMLElement>('.crumb-more')?.focus()
-        }}
+        onToggleMore={() => setOpenFor(moreOpen ? null : root)}
+        onCloseMore={menuCloser(() => setOpenFor(null), () => ref.current?.querySelector<HTMLElement>('.crumb-more'))}
       />
     </div>
   )

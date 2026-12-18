@@ -2,7 +2,7 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { crumbItems } from '../lib/crumbs'
-import { Breadcrumb, CrumbBar, type CrumbBarProps } from './Breadcrumb'
+import { Breadcrumb, CrumbBar, menuCloser, menuOpen, moveFocus, type CrumbBarProps } from './Breadcrumb'
 
 const HOME = '/Users/alex'
 
@@ -33,22 +33,23 @@ const buttons = (tree: ReactNode) => elements(tree).filter((e) => e.type === 'bu
 const crumbButtons = (tree: ReactNode) => buttons(tree).filter((b) => b.props.className === 'crumb')
 
 describe('the breadcrumb', () => {
-  it('shows home as ~, each folder, and the root as text that is not a link', () => {
+  it('shows home as ~ in text, each folder below it as a link, and the root as text', () => {
     const html = renderToStaticMarkup(<Breadcrumb root="/Users/alex/dev/margin" home={HOME} onGo={() => {}} onUp={() => {}} />)
     expect(html).toContain('aria-label="Folder path"')
-    expect(html).toMatch(/<button[^>]*class="crumb"[^>]*title="\/Users\/alex"[^>]*>~<\/button>/)
+    expect(html).toMatch(/<span class="crumb" title="\/Users\/alex: [^"]*">~<\/span>/)
+    expect(html).not.toMatch(/<button[^>]*>~<\/button>/)
     expect(html).toMatch(/<button[^>]*class="crumb"[^>]*>dev<\/button>/)
     expect(html).toMatch(/<span class="crumb current" aria-current="location"[^>]*>margin<\/span>/)
     expect(html).not.toMatch(/<button[^>]*>margin<\/button>/)
   })
 
   it('clicking a folder roots the pane at that folder', () => {
-    const { props, tree } = bar('/Users/alex/dev/margin')
-    const [homeCrumb, dev] = crumbButtons(tree)
+    const { props, tree } = bar('/Users/alex/dev/personal/margin')
+    const [dev, personal] = crumbButtons(tree)
     ;(dev.props.onClick as () => void)()
-    ;(homeCrumb.props.onClick as () => void)()
+    ;(personal.props.onClick as () => void)()
     expect(props.onGo).toHaveBeenNthCalledWith(1, '/Users/alex/dev')
-    expect(props.onGo).toHaveBeenNthCalledWith(2, HOME)
+    expect(props.onGo).toHaveBeenNthCalledWith(2, '/Users/alex/dev/personal')
   })
 
   it('the current folder has no click handler and no button, at any depth', () => {
@@ -67,13 +68,14 @@ describe('the breadcrumb', () => {
 
   it('outside home starts at the disk root', () => {
     const html = renderToStaticMarkup(<Breadcrumb root="/Volumes/Backup/photos" home={HOME} onGo={() => {}} onUp={() => {}} />)
-    expect(html).toMatch(/title="\/"[^>]*>\/<\/button>/)
-    expect(html).toContain('>Volumes</button>')
+    expect(html).toMatch(/<span class="crumb" title="\/: [^"]*">\/<\/span>/)
+    expect(html).toMatch(/<span class="crumb" title="\/Volumes: [^"]*">Volumes<\/span>/)
+    expect(html).toContain('>Backup</button>')
     expect(html).not.toContain('>~<')
   })
 
   it('the up button goes up and is disabled at /', () => {
-    const { props, tree } = bar('/Users/alex/dev')
+    const { props, tree } = bar('/Users/alex/dev/margin')
     const upBtn = buttons(tree).find((b) => b.props.className === 'crumb-up')!
     expect(upBtn.props.disabled).toBe(false)
     expect(upBtn.props['aria-label']).toBe('Up to the parent folder')
@@ -104,7 +106,105 @@ describe('the breadcrumb', () => {
     const { tree } = bar('/Users/alex/dev/worktrees/margin/files')
     const nav = buttons(tree).filter((b) => 'data-crumb-nav' in b.props)
     expect(nav.map((b) => b.props['aria-label'] ?? text(b.props.children as ReactNode))).toEqual([
-      'Up to the parent folder', '~', '2 more folders', 'margin',
+      'Up to the parent folder', '2 more folders', 'margin',
     ])
+  })
+
+  it.each(['/Users/alex/dev/margin', '/Users/alex', '/Users', '/', '/Volumes/Backup/photos', '/Users/alex2/a/b/c/d'])(
+    'no folder at or above home, nor / or /Volumes, is a button or a working menu item (%s)', (root) => {
+      const { props, tree } = bar(root, { moreOpen: true })
+      for (const b of buttons(tree)) {
+        if (b.props.disabled) continue
+        ;(b.props.onClick as (() => void) | undefined)?.()
+      }
+      const reached = (props.onGo as ReturnType<typeof vi.fn>).mock.calls.flat() as string[]
+      for (const p of reached) expect(['/', '/Volumes', '/Users', HOME].includes(p)).toBe(false)
+      expect(reached).not.toContain(root)
+    })
+
+})
+
+describe('the ... menu', () => {
+  const root = '/Volumes/Backup/a/b/c'
+  type Handler = (e: Record<string, unknown>) => void
+  const menuOf = (tree: ReactNode) => elements(tree).find((e) => e.props.role === 'menu')!
+  const wrapOf = (tree: ReactNode) => elements(tree).find((e) => e.props.className === 'crumb-more-wrap')!
+  const keyEvent = (key: string, over: Record<string, unknown> = {}) => ({ key, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...over })
+
+  it('lists a folder it cannot open as a disabled item', () => {
+    const items = buttons(bar(root, { moreOpen: true }).tree).filter((b) => b.props.role === 'menuitem')
+    expect(items.map((b) => [b.props.title === '/Volumes' || String(b.props.title).startsWith('/Volumes:'), b.props.disabled])).toEqual([
+      [true, true], [false, false], [false, false],
+    ])
+  })
+
+  it('Esc closes it and asks for focus back on the ... button, and stops there', () => {
+    const { props, tree } = bar(root, { moreOpen: true })
+    const e = keyEvent('Escape')
+    ;(menuOf(tree).props.onKeyDown as Handler)(e)
+    expect(props.onCloseMore).toHaveBeenCalledWith(true)
+    expect(e.stopPropagation).toHaveBeenCalled()
+  })
+
+  it('keeps its keys from reaching the breadcrumb row and the pane', () => {
+    const { tree } = bar(root, { moreOpen: true })
+    const one = { disabled: false, focus: vi.fn() }
+    vi.stubGlobal('document', { activeElement: one })
+    const e = keyEvent('ArrowDown', { currentTarget: { querySelectorAll: () => [one] } })
+    ;(menuOf(tree).props.onKeyDown as Handler)(e)
+    expect(e.stopPropagation).toHaveBeenCalled()
+  })
+
+  it('closes when focus leaves it, not when focus moves inside it', () => {
+    const { props, tree } = bar(root, { moreOpen: true })
+    const onBlur = wrapOf(tree).props.onBlur as Handler
+    onBlur({ currentTarget: { contains: () => true }, relatedTarget: {} })
+    expect(props.onCloseMore).not.toHaveBeenCalled()
+    onBlur({ currentTarget: { contains: () => false }, relatedTarget: null })
+    expect(props.onCloseMore).toHaveBeenCalledWith(false)
+  })
+
+  it('a blur while closed does nothing', () => {
+    const { props, tree } = bar(root)
+    ;(wrapOf(tree).props.onBlur as Handler)({ currentTarget: { contains: () => false }, relatedTarget: null })
+    expect(props.onCloseMore).not.toHaveBeenCalled()
+  })
+
+  it('is open only for the root it was opened on, so a root change closes it', () => {
+    expect(menuOpen('/a/b', '/a/b')).toBe(true)
+    expect(menuOpen('/a/b', '/a')).toBe(false)
+    expect(menuOpen(null, '/a/b')).toBe(false)
+  })
+
+  it('closing with refocus focuses the ... button; closing on blur does not', () => {
+    const close = vi.fn()
+    const more = { focus: vi.fn() }
+    const closer = menuCloser(close, () => more as unknown as HTMLElement)
+    closer(false)
+    expect(more.focus).not.toHaveBeenCalled()
+    closer(true)
+    expect(close).toHaveBeenCalledTimes(2)
+    expect(more.focus).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('moveFocus', () => {
+  const control = (disabled = false) => ({ disabled, focus: vi.fn() })
+  it('arrows skip disabled controls', () => {
+    const [a, off, c] = [control(), control(true), control()]
+    vi.stubGlobal('document', { activeElement: a })
+    const e = { key: 'ArrowRight', preventDefault: vi.fn(), currentTarget: { querySelectorAll: () => [a, off, c] } }
+    expect(moveFocus(e as never, 'data-crumb-nav', 'row')).toBe(true)
+    expect(off.focus).not.toHaveBeenCalled()
+    expect(c.focus).toHaveBeenCalled()
+    expect(e.preventDefault).toHaveBeenCalled()
+  })
+
+  it('a key that does not move focus is left alone', () => {
+    const a = control()
+    vi.stubGlobal('document', { activeElement: a })
+    const e = { key: 'Enter', preventDefault: vi.fn(), currentTarget: { querySelectorAll: () => [a] } }
+    expect(moveFocus(e as never, 'data-crumb-nav', 'row')).toBe(false)
+    expect(e.preventDefault).not.toHaveBeenCalled()
   })
 })

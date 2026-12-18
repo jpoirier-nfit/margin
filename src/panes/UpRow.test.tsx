@@ -38,8 +38,9 @@ import { UpRow } from './UpRow'
 type Handlers = {
   onClick: (e: { detail: number }) => void
   onKeyDown: (e: Record<string, unknown>) => void
+  onDragOver: (e: Record<string, unknown>) => void
 }
-const row = (onUp: () => void) => UpRow({ onUp }) as ReactElement<Handlers & Record<string, unknown>>
+const row = (onUp: () => void, onNoDrop: () => void = () => {}) => UpRow({ onUp, onNoDrop }) as ReactElement<Handlers & Record<string, unknown>>
 const key = (over: Record<string, unknown> = {}) => ({
   key: 'Enter', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false,
   preventDefault: vi.fn(), stopPropagation: vi.fn(), ...over,
@@ -47,7 +48,7 @@ const key = (over: Record<string, unknown> = {}) => ({
 
 describe('the .. row', () => {
   it('is a focusable, labelled button row with no data-path, so selection and Cmd-A skip it', () => {
-    const html = renderToStaticMarkup(<UpRow onUp={() => {}} />)
+    const html = renderToStaticMarkup(<UpRow onUp={() => {}} onNoDrop={() => {}} />)
     expect(html).toContain('role="button"')
     expect(html).toContain('tabindex="0"')
     expect(html).toContain('aria-label="Up to the parent folder"')
@@ -63,23 +64,50 @@ describe('the .. row', () => {
     expect(onUp).toHaveBeenCalledTimes(1)
   })
 
-  it('Enter goes up and stops there, so the tree does not start a rename', () => {
+  it.each(['Enter', ' '])('%j goes up and stops there, so the tree does not rename and quick look does not open', (k) => {
     const onUp = vi.fn()
-    const e = key()
+    const e = key({ key: k })
     row(onUp).props.onKeyDown(e)
     expect(onUp).toHaveBeenCalledTimes(1)
     expect(e.stopPropagation).toHaveBeenCalled()
     expect(e.preventDefault).toHaveBeenCalled()
   })
 
-  it('other keys and modified Enter reach the tree', () => {
+  it.each([
+    ['F2', {}],
+    ['Delete', {}],
+    ['Backspace', { metaKey: true }],
+    ['a', { metaKey: true }],
+    ['Escape', {}],
+  ])('the tree key %s stops at the row and does nothing', (k, over) => {
     const onUp = vi.fn()
-    for (const over of [{ key: 'F2' }, { key: 'Delete' }, { metaKey: true }, { shiftKey: true }]) {
-      const e = key(over)
-      row(onUp).props.onKeyDown(e)
-      expect(e.stopPropagation).not.toHaveBeenCalled()
-    }
+    const e = key({ key: k, ...over })
+    row(onUp).props.onKeyDown(e)
+    expect(e.stopPropagation).toHaveBeenCalled()
     expect(onUp).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['ArrowUp', { metaKey: true }],
+    ['[', { metaKey: true }],
+    ['Enter', { metaKey: true }],
+    ['Enter', { shiftKey: true }],
+  ])('%s with modifiers carries on to the pane and the app shortcuts', (k, over) => {
+    const onUp = vi.fn()
+    const e = key({ key: k, ...over })
+    row(onUp).props.onKeyDown(e)
+    expect(e.stopPropagation).not.toHaveBeenCalled()
+    expect(onUp).not.toHaveBeenCalled()
+  })
+
+  it('refuses a drop and clears the tree drop target', () => {
+    const onNoDrop = vi.fn()
+    const e = { stopPropagation: vi.fn(), preventDefault: vi.fn(), dataTransfer: { dropEffect: 'move' } }
+    row(() => {}, onNoDrop).props.onDragOver(e)
+    expect(e.dataTransfer.dropEffect).toBe('none')
+    expect(e.stopPropagation).toHaveBeenCalled()
+    expect(e.preventDefault).not.toHaveBeenCalled()
+    expect(onNoDrop).toHaveBeenCalled()
   })
 })
 
@@ -91,6 +119,7 @@ describe('the files pane header', () => {
 
   async function render(root: string) {
     storage.set('margin.state.v1', JSON.stringify({ root, recents: [root] }))
+    await (await import('../lib/home')).homeDir()
     const { TreePane } = await import('./TreePane')
     const panel = { id: 'tree', setTitle: () => {} }
     return renderToStaticMarkup(<TreePane {...({ api: panel } as unknown as Parameters<typeof TreePane>[0])} />)
@@ -104,8 +133,8 @@ describe('the files pane header', () => {
     expect(html).toContain('>margin</span>')
   })
 
-  it('hides the .. row at the disk root and disables the up button', async () => {
-    const html = await render('/')
+  it.each(['/', '/Users/alex', '/Users/alex/dev'])('hides the .. row and disables the up button at %s', async (root) => {
+    const html = await render(root)
     expect(html).not.toContain('tree-up')
     expect(html).toMatch(/<button type="button" class="crumb-up"[^>]*disabled=""/)
   })
