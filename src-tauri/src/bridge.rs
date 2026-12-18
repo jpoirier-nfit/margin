@@ -1544,23 +1544,105 @@ mod tests {
         assert!(text.is_ascii(), "plain ASCII, no emoji");
     }
 
-    #[test]
-    fn every_bridge_command_the_frontend_invokes_is_registered() {
-        let frontend = include_str!("../../src/lib/bridge.ts");
-        let handlers = include_str!("lib.rs");
-        let mut invoked = vec![];
-        for part in frontend.split("invoke").skip(1) {
-            let Some(start) = part.find("('") else { continue };
-            if !part[..start].chars().all(|c| c.is_alphanumeric() || "<>| ".contains(c)) {
+    /// The command names the frontend source passes to `invoke(...)` or `invoke<T>(...)`, as string literals in single,
+    /// double or backtick quotes; a non-literal or interpolated argument is an error naming the file.
+    fn invoked_commands(file: &str, text: &str) -> Result<Vec<String>, String> {
+        let mut out = vec![];
+        let bytes = text.as_bytes();
+        let mut from = 0;
+        while let Some(at) = text[from..].find("invoke").map(|i| i + from) {
+            from = at + "invoke".len();
+            if at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_' || bytes[at - 1] == b'.') {
                 continue;
             }
-            let name = &part[start + 2..];
-            invoked.push(&name[..name.find('\'').unwrap()]);
+            let mut i = from;
+            if bytes.get(i) == Some(&b'<') {
+                let mut depth = 0;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'<' => depth += 1,
+                        b'>' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                i += 1;
+            }
+            if bytes.get(i) != Some(&b'(') {
+                continue;
+            }
+            let arg = text[i + 1..].trim_start();
+            let quote = arg.chars().next().unwrap_or(' ');
+            if !"'\"`".contains(quote) {
+                return Err(format!("{file}: invoke with a non-literal command: {}", &arg[..arg.len().min(40)]));
+            }
+            let end = arg[1..].find(quote).ok_or(format!("{file}: unterminated command literal"))?;
+            let name = &arg[1..1 + end];
+            if name.contains("${") || name.is_empty() {
+                return Err(format!("{file}: invoke with a computed command: {name}"));
+            }
+            out.push(name.to_string());
         }
-        assert!(invoked.contains(&"bridge_agent_prompt") && invoked.len() >= 5, "{invoked:?}");
-        for name in invoked {
-            assert!(handlers.contains(&format!("bridge::{name},")), "{name} is invoked but not registered in lib.rs");
+        Ok(out)
+    }
+
+    /// The commands in `generate_handler![...]` in `lib.rs`, comment lines left out, by their last path segment.
+    fn registered_commands(lib_rs: &str) -> Vec<String> {
+        let start = lib_rs.find("generate_handler![").expect("generate_handler! in lib.rs") + "generate_handler![".len();
+        let block = &lib_rs[start..start + lib_rs[start..].find(']').unwrap()];
+        block
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .flat_map(|l| l.split(','))
+            .map(|e| e.trim().rsplit("::").next().unwrap_or("").to_string())
+            .filter(|e| !e.is_empty())
+            .collect()
+    }
+
+    fn frontend_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                frontend_sources(&path, out);
+            } else if (name.ends_with(".ts") || name.ends_with(".tsx")) && !name.contains(".test.") && !name.ends_with(".d.ts") {
+                out.push(path);
+            }
         }
+    }
+
+    #[test]
+    fn every_command_the_frontend_invokes_is_registered() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let registered = registered_commands(&fs::read_to_string(manifest.join("src/lib.rs")).unwrap());
+        let mut files = vec![];
+        frontend_sources(&manifest.join("../src"), &mut files);
+        let mut invoked = vec![];
+        for file in &files {
+            let text = fs::read_to_string(file).unwrap();
+            invoked.extend(invoked_commands(&file.display().to_string(), &text).unwrap());
+        }
+        for name in ["bridge_agent_prompt", "bridge_report_selection", "bridge_connect_command", "list_dir"] {
+            assert!(invoked.iter().any(|n| n == name), "{name} not found among {invoked:?}");
+        }
+        for name in &invoked {
+            assert!(registered.contains(name), "{name} is invoked but not registered in lib.rs");
+        }
+    }
+
+    #[test]
+    fn the_command_scanner_reads_every_quote_and_refuses_computed_names() {
+        let text = "invoke('a'); invoke<X | null>(\"b\"); invoke<Record<string, Y>>(`c`); x.invoke('no'); reinvoke('no'); import { invoke } from 'z'";
+        assert_eq!(invoked_commands("t", text).unwrap(), ["a", "b", "c"]);
+        assert!(invoked_commands("t", "invoke(cmd)").is_err());
+        assert!(invoked_commands("t", "invoke(`bridge_${x}`)").is_err());
+        let lib = "x.invoke_handler(tauri::generate_handler![\n    a,\n    // b,\n    m::c,\n])";
+        assert_eq!(registered_commands(lib), ["a", "c"]);
     }
 
     #[test]
