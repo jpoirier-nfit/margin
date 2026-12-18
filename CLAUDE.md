@@ -296,7 +296,7 @@ the model's system prompt under "MCP Server Instructions".
 | `margin_pane_highlight` | pane | `{path, action?: add\|clear, id, line, to_line?, start_col?, end_col?, colour?, note?}`: a line range, or a span within one line (1-based columns, end inclusive), with an optional plain-text note; `clear` with an id removes that one, without one all highlights |
 | `margin_pane_draw` | pane | `{path, action?, id, shape: arrow\|box\|underline\|polyline\|label, anchor?: lines\|pane, points, colour?, width?, text?}`: points are `{line, col?}` (they move with the text) or `{x, y}` fractions of the pane (they stay put); arrow, box and underline take 2 points (an underline's on one line), a polyline 2 to 2000, a label 1 plus `text` |
 | `margin_pane_batch` | pane | `{path, ops: [{op: scroll\|highlight\|draw, ...}], stop_on_error?}`: 1 to 50 operations in order, one UI change; each counts against the pane budget; with `stop_on_error` (the default) the first refused one skips the rest |
-| `margin_pane_read` | read | `{path, from_line?, to_line?, max_bytes?}`: the pane's visible lines (or the range) numbered, read through `open_text`, the same open path, caps and binary refusal as `margin_read_file`, plus the pane model |
+| `margin_pane_read` | read | `{path, from_line?, to_line?, max_bytes?}`: the pane's visible lines (or the range; one end alone reads 200 lines from it) numbered, read through `open_text`, the same open path, caps and binary refusal as `margin_read_file`, plus the pane model |
 | `margin_close_my_tab` | display | closes the AI's split panes of the file, always, and its tab (shown or hidden, `closeAiTab` in `store.ts`) unless that is a note with unsaved edits or the note in the editor (`editPath`); never a tab the owner opened or pinned. The path is checked by its text only (`lexical_path`: no `..`, inside the root), so a tab whose file is gone still closes; it must match a reported AI tab or split pane |
 
 Every display action except close checks its path like `margin_read_file` (`confine`: inside the root, symlinks
@@ -325,12 +325,15 @@ root, selection or note path over 4096 bytes is dropped). A tool's text content 
 
 AI pane control. The pane tools (`pane_control.rs`) work only on a split pane the AI opened: the path goes through
 `checked_file` (like a display action) and must equal a reported pane with `kind: split` and `opened_by: ai`, else the
-error starts "pane closed:". Nothing about the owner's tabs, panes, selection or editor can be driven. Arguments are
+error starts "pane closed:". A path that no longer exists but is exactly such a pane's path, inside the folder, is that
+pane with its file gone: the result says `file_gone`, clearing still works so an overlay cannot be trapped, and
+every other operation, and `margin_pane_read`, is refused with "file gone:". Nothing about the owner's tabs, panes, selection or editor can be driven. Arguments are
 checked field by field before anything is sent or counted: whole numbers in range (`MAX_LINE` 10,000,000, `MAX_COL`
 100,000), finite fractions 0 to 1, colours only from `PALETTE` (yellow, green, blue, red, purple, grey; the UI maps
 each name to its own value, so no CSS reaches it), stroke width 1 to 8, ids of 1 to 64 `[A-Za-z0-9_.:-]`, notes and
-labels of 1 to 200 characters without control characters, at most 2,000 points a shape and 50 operations a batch, and
-unknown keys refused. A refused call reaches no UI and uses no budget. The operations then count against the pane
+labels of 1 to 200 characters without control, zero-width or text-direction characters (U+200B-200F, U+202A-202E,
+U+2066-2069, U+FEFF), at most 2,000 points a shape and 50 operations a batch, and
+unknown keys refused. A refused call, or one that finds no window to send to, reaches no UI and uses no budget. The operations then count against the pane
 budget, `PANE_ACTIONS_PER_MINUTE` (600, a sliding minute, apart from the 60 display actions, which stay for open,
 focus, diff, split and close; a batch counts each operation it sends and is refused whole when too few are left), and
 go to the UI as the `bridge-pane` event (`{id, path, ops, stopOnError}`). The call waits up to `REPLY_TIMEOUT` (2 s)
@@ -344,7 +347,8 @@ The pane model is Margin's own model, never pixels: `view` (`source`, `rendered`
 `total_lines`, `visible` lines (`approximate` outside the source view), `scroll_fraction`, the highlights and drawings
 by id (no note text or coordinates), counts and caps (100 highlights, 200 drawings, 2,000 points in all, `PANE_CAPS`
 in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carries once and then clears. The backend
-adds `fingerprint` (size, mtime, FNV-1a hash of the first 2 MiB of text, the same `fnv1a32` on both sides) and
+adds `fingerprint` (size, mtime, FNV-1a hash of the first 2 MiB of text, the same `fnv1a32` on both sides; read again
+only when the file's size or modification time changed, `PaneState::fingerprint`) and
 `stale`: the file on disk is not what the pane loaded and the pane has not reloaded yet (an image, video or audio pane
 reports no hash and compares size only). A model is cut to `MAX_MODEL_BYTES` (16 KiB) by halving its lists, with
 exact counts and `overlay_truncated`. The UI pushes its models with `bridge_report_panes` (with a growing `seq`, so an
