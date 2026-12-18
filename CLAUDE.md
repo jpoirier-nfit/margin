@@ -41,7 +41,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
 | `src/UpdateBar.tsx`, `src/lib/releaseUpdate.ts` | the update status and Check for update button (hidden in dev mode): the local updater's progress, or for a downloaded build the release check, the install confirm and its states (`releaseUpdate.ts`, unit tested, no I/O) |
 | `src-tauri/src/fs_ops.rs` | filesystem queries (unit tested, read-only) |
 | `src-tauri/src/git_ops.rs` | git info, compare, diff and fetch (read-only; fetch updates remote refs only). Every git process goes through `git_ops::Git`, which stops a repository's own config from running programs; a fetch is refused when the repository's own config names a program `-c` cannot blank (`remote.<n>.uploadpack`, `remote.<n>.vcs`, an unknown `*.command`-style key) |
-| `src-tauri/src/hidden.rs`, `src/lib/hidden.ts`, `hiddenStore.ts`, `src/HiddenMenu.tsx` | the hide-system-files matcher shared by recents, changes, search and the bridge's lists (display only; in git lists it holds back untracked files only, never a tracked change), its settings model and View-menu popup |
+| `src-tauri/src/hidden.rs`, `src/lib/hidden.ts`, `hiddenStore.ts`, `src/HiddenMenu.tsx` | the hide-system-files matcher shared by the files tree, recents, changes, search and the bridge's lists (display only; in git lists it holds back untracked files only, never a tracked change), its settings model and View-menu popup with the "Show hidden files in the tree" switch (`TreeHiddenSwitch`, `showInTree`, off by default) |
+| `src/lib/treeFilter.ts` | which listed entries the files tree draws: reads the backend's `hidden` flag only. With the switch off a hidden entry is left out (a hidden folder with its children; a folder holding only hidden files looks empty) unless it is kept: a selected row, the app's selected file or the pane's cursor, the row being renamed, or a path the owner's operations made this session (`made` in `fileOpsStore.ts`, newest 200, in memory), and the folders holding those. Cmd-A and Shift ranges read the drawn rows (unit tested) |
 | `src-tauri/src/fetch_error.rs` | classifies a failed fetch (auth, offline, remote gone, timeout, other), redacts URL credentials |
 | `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
@@ -108,7 +109,8 @@ Maintaining the repo, roles for a team of agents, review checklists and the back
     split pane is saved in it as `split:<n>` with its file in `params.path`.
   - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
   - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
-  - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
+  - `margin.hidden.v1`: hide-system-files categories, custom patterns and `showInTree` (`parseHidden` in `hidden.ts`;
+    a missing or non-boolean `showInTree` reads as off).
   - `margin.settings.v1`: `fileOps` switches (`parseSettings` in `settings.ts`).
   - `margin.theme.v1`: dark, light or system.
   File-operation undo history is per session and not saved. Add a new field to its checker too. Renaming or

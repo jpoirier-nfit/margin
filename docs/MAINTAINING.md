@@ -37,7 +37,7 @@ it in writing.
 | `git_auth.rs` | sign-in routes for a fetch that needs a login, approved hosts, the scoped credential helper |
 | `fetch_error.rs` | classifies a failed fetch and redacts credentials from URLs |
 | `search_ops.rs` | fuzzy name search and content search |
-| `hidden.rs` | the hide-system-files matcher (display only) |
+| `hidden.rs` | the hide-system-files matcher (display only); the files tree reads its `hidden` flag through `src/lib/treeFilter.ts` |
 | `notes_ops.rs` | write path 1: create folder, create note, save note |
 | `file_ops.rs` | write path 2: move, copy, duplicate, rename, new folder/file, Trash, put back, `OpenRoots` |
 | `bridge.rs` | the local MCP server: auth, tools, `bridge.json`, the activity record |
@@ -56,6 +56,7 @@ it in writing.
 | tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `PinBar.tsx` |
 | bridge and AI presence | `lib/bridge.ts`, `lib/presence.ts`, `AiPresence.tsx` |
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |
+| hidden files | `lib/hidden.ts`, `lib/hiddenStore.ts`, `HiddenMenu.tsx`, `lib/treeFilter.ts` (what the files tree draws) |
 | Tauri command wrappers | `lib/api.ts` (every command, typed) |
 | screenshots | `src/screenshot/` (fake project), `scripts/screenshot.sh` |
 
