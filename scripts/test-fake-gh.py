@@ -175,7 +175,7 @@ def handle(method, ep, body):
 def main():
     method, endpoint, body, jq = parse(sys.argv[1:])
     prefix = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/git/"
-    if not endpoint.startswith(prefix):
+    if endpoint is None or not endpoint.startswith(prefix):
         refuse(f"not faked: {endpoint}")
     result = json.dumps(handle(method, endpoint[len(prefix):].split("?")[0], body))
     if jq:
