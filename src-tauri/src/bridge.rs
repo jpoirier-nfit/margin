@@ -4,7 +4,7 @@
 
 use crate::fs_ops;
 use crate::git_ops;
-use crate::recent_cache::{self, Cache, RECENT_KEEP};
+use crate::recent_cache::{self, Cache};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -21,7 +21,7 @@ const SERVER_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const DEFAULT_READ_BYTES: u64 = 200 * 1024;
 const HARD_READ_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
-const MAX_NOTES: usize = recent_cache::NOTES_KEEP;
+const MAX_NOTES: usize = recent_cache::LIMITS.notes_keep;
 /// The UI calls the AI active while its last authenticated call is under this many seconds old;
 /// a hidden AI tab and the close protection follow it.
 pub const ACTIVE_SECS: u64 = 60;
@@ -438,8 +438,8 @@ fn epoch_secs() -> f64 {
 fn git_repo_state(ui: &UiState, root: &str, cache: &Cache) -> Option<Value> {
     let anchor = ui.selected.as_deref().filter(|s| Path::new(s).starts_with(root)).unwrap_or(root);
     let repo = git_ops::find_repo_root(anchor)?;
-    let branch = cache.branch(&repo)?;
-    Some(json!({"branch": branch, "repo": repo}))
+    let (branch, stale) = cache.branch(&repo);
+    Some(json!({"branch": branch?, "repo": repo, "stale": stale}))
 }
 
 fn get_state(ui: &UiState, recent: bool, cache: &Arc<Cache>) -> Result<Value, String> {
@@ -457,12 +457,12 @@ fn get_state(ui: &UiState, recent: bool, cache: &Arc<Cache>) -> Result<Value, St
     if let Some(root) = ui.root.as_deref() {
         if recent {
             let real = fs::canonicalize(root).map_or_else(|_| root.to_string(), |p| p.to_string_lossy().into_owned());
-            if let Ok(served) = cache.get(&real, crate::hidden::current()) {
+            if let Ok(served) = cache.get(&real, &real, crate::hidden::current()) {
                 state["recent_changed"] = served
                     .listing
                     .recent
                     .iter()
-                    .take(RECENT_KEEP)
+                    .take(recent_cache::LIMITS.recent_keep)
                     .map(|e| json!({"path": e.path, "modified": e.mtime, "age_seconds": (now - e.mtime).max(0.0).round()}))
                     .collect();
                 state["recent_stale"] = json!(served.stale);
@@ -485,7 +485,7 @@ fn list_notes(root: &Path, dir: Option<&str>, cache: &Arc<Cache>) -> Result<Valu
     if !base.is_dir() {
         return Err(format!("{}: not a folder", base.display()));
     }
-    let served = cache.get(&base.to_string_lossy(), crate::hidden::current())?;
+    let served = cache.get(&root.to_string_lossy(), &base.to_string_lossy(), crate::hidden::current())?;
     let listing = &served.listing;
     let list: Vec<Value> = listing
         .notes
@@ -1667,5 +1667,28 @@ mod tests {
         assert_eq!(paths(&structured(fresh_reply(&ui, "margin_list_notes", json!({})))["notes"]), want);
         assert_eq!(paths(&structured(fresh_reply(&ui, "margin_get_state", json!({})))["recent_changed"]), want);
         assert!(is_tool_error(&call(&ui, "margin_list_notes", json!({"dir": "linkdir"}))));
+    }
+
+    #[test]
+    fn the_freshness_fields_report_the_listing_the_cache_served() {
+        use recent_cache::{Cache, LIMITS, Limits, Listing};
+        let d = tempdir().unwrap();
+        let root = fs::canonicalize(d.path()).unwrap();
+        fs::write(root.join("a.md"), "a").unwrap();
+        let entry = fs_ops::stat(&root.join("a.md").to_string_lossy()).unwrap();
+        let listing = Listing { recent: vec![entry.clone()], notes: vec![entry], notes_total: 1, truncated: true };
+        let walker: Arc<recent_cache::Walker> = Arc::new(move |_: &str, _: &crate::hidden::Matcher, _: &Limits, _: &std::sync::atomic::AtomicBool, _: &mut dyn FnMut(Listing)| {
+            std::thread::sleep(Duration::from_millis(150));
+            Ok(listing.clone())
+        });
+        let cache = Cache::with(Limits { ttl: Duration::from_secs(60), cold_wait: Duration::from_secs(5), ..LIMITS }, walker, Arc::new(|_: &str| None));
+        let snap = UiState { root: Some(root.to_string_lossy().into_owned()), ..Default::default() };
+        let s = get_state(&snap, true, &cache).unwrap();
+        assert_eq!((s["recent_stale"].clone(), s["recent_truncated"].clone()), (json!(false), json!(true)));
+        assert!(s["recent_age_ms"].as_u64().unwrap() >= 150, "{s}");
+        assert_eq!(s["recent_changed"].as_array().unwrap().len(), 1);
+        let n = list_notes(&root, None, &cache).unwrap();
+        assert_eq!((n["stale"].clone(), n["truncated"].clone()), (json!(false), json!(true)), "a stopped walk is truncated with one note");
+        assert!(n["age_ms"].as_u64().unwrap() >= 150, "{n}");
     }
 }
