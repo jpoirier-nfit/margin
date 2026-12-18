@@ -2,7 +2,9 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { baseName } from './lib/pins'
-import { isClaudeTab } from './lib/tabs'
+import { isClaudeTab, visibleTabs } from './lib/tabs'
+import { aiActive, useActivity } from './lib/presence'
+import { AiMark } from './AiPresence'
 import { closeAllTabs, closeFileTab, closeOtherTabs, getApp, keepTab, openFile, reorderTab, useApp } from './lib/store'
 
 const DRAG_PX = 5
@@ -16,14 +18,6 @@ function Pencil() {
   )
 }
 
-/** A plain eight-point spark, drawn here, marking a tab Claude opened. */
-function Spark() {
-  return (
-    <svg className="doc-spark" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
-      <path d="M6 1v10M1 6h10M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" fill="none" />
-    </svg>
-  )
-}
 const scrolls = new Map<string, number>()
 
 /** Each tab's scroll position for the session; the viewer body reports to it and gets the position back on switching. */
@@ -69,9 +63,11 @@ interface Menu {
   path: string
 }
 
-/** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. */
+/** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. Hidden tabs are chips in `AiHiddenStrip`. */
 export function ViewerTabs() {
   const { tabs, pinned, dirtyNotes, tabNotice, editPath } = useApp()
+  useActivity()
+  const shown = visibleTabs(tabs)
   const [menu, setMenu] = useState<Menu | null>(null)
   const strip = useRef<HTMLDivElement>(null)
   const drag = useRef<{ path: string; x: number; moved: boolean } | null>(null)
@@ -88,7 +84,7 @@ export function ViewerTabs() {
     strip.current?.querySelector('.doc-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [tabs.active])
 
-  const names = tabs.tabs.map((t) => baseName(t.path))
+  const names = shown.map((t) => baseName(t.path))
   const label = (path: string, i: number) => {
     if (names.filter((n) => n === names[i]).length < 2) return names[i]
     const parts = path.split('/')
@@ -117,14 +113,14 @@ export function ViewerTabs() {
   return (
     <div className="doc-tabs-wrap">
       <div className="doc-tabs" ref={strip}>
-        {tabs.tabs.map((t, i) => {
+        {shown.map((t, i) => {
           const dirty = dirtyNotes.includes(t.path)
           return (
             <div
               key={t.path}
               data-path={t.path}
               className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}`}
-              title={isClaudeTab(t) ? `Opened by Claude\n${t.path}` : t.path}
+              title={isClaudeTab(t) ? `Opened by the AI\n${t.path}` : t.path}
               onPointerDown={(e) => {
                 if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, moved: false }
               }}
@@ -149,13 +145,13 @@ export function ViewerTabs() {
                   <path d="M4 1h4v1l-1 1v3l2 2v1H6.5V11h-1V9H3V8l2-2V3L4 2z" fill="currentColor" />
                 </svg>
               )}
-              {isClaudeTab(t) && <Spark />}
+              {isClaudeTab(t) && <AiMark />}
               {t.path === editPath && <Pencil />}
               <span className="doc-name">{label(t.path, i)}</span>
               {dirty && <span className="doc-dot" title="Unsaved changes" />}
               <button
                 className="doc-close"
-                title="Close"
+                title={isClaudeTab(t) && aiActive() ? 'Hide while the AI is active' : 'Close'}
                 onClick={(e) => {
                   e.stopPropagation()
                   closeFileTab(t.path)
@@ -167,7 +163,7 @@ export function ViewerTabs() {
           )
         })}
       </div>
-      {tabs.tabs.length === 0 && !tabNotice && <span className="doc-hint dim">Double-click a file to keep it open</span>}
+      {shown.length === 0 && !tabNotice && <span className="doc-hint dim">Double-click a file to keep it open</span>}
       {tabNotice && <span className="doc-notice dim">{tabNotice}</span>}
       {menu && createPortal(
         <>

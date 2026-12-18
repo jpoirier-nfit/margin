@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { expand, getApp, openFile, type AppState } from './store'
+import { noteActivity, type Activity } from './presence'
 import type { BridgeStatus } from './bridgeNotice'
 
 const DEBOUNCE_MS = 300
@@ -64,11 +65,14 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   const poll = setInterval(schedule, 1000)
   schedule()
   const off = listen<{ path: string }>('bridge-open', (e) => openFromBridge(e.payload.path))
+  const offActivity = listen<Activity>('bridge-activity', (e) => noteActivity(e.payload))
+  void invoke<Activity | null>('bridge_activity').then(noteActivity, () => {})
   return () => {
     clearTimeout(timer)
     clearInterval(poll)
     unsubscribe()
     void off.then((f) => f())
+    void offActivity.then((f) => f())
   }
 }
 

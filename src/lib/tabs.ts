@@ -4,11 +4,17 @@ export const MAX_TABS = 20
 export interface Tab {
   path: string
   permanent: boolean
-  /** Set when Claude's bridge opened the file: the tab behaves as pinned and shows a mark. */
+  /** Set when Claude's bridge opened the file: the tab behaves as pinned and shows a mark. Pinning the file clears it. */
   source?: 'claude'
+  /** A Claude tab the owner closed while the AI was active: kept with its state, out of the strip, shown as a chip. */
+  hidden?: true
 }
 
 export const isClaudeTab = (x: Tab) => x.source === 'claude'
+export const isHiddenTab = (x: Tab) => x.hidden === true
+export const visibleTabs = (t: Tabs) => t.tabs.filter((x) => !isHiddenTab(x))
+
+const shown = ({ hidden: _hidden, ...x }: Tab): Tab => x
 
 export interface Tabs {
   tabs: Tab[]
@@ -47,11 +53,14 @@ export const isUnder = (root: string, p: string) => (root === '/' ? p.startsWith
 const touch = (recent: string[], path: string) => [...recent.filter((p) => p !== path), path]
 
 /** Opens `path`: activates its tab, promoting it when `permanent`, or adds one. A new preview replaces the old preview.
- * A tab `source` marks is only set on a new tab; opening an existing file again just activates it. */
+ * A tab `source` marks is only set on a new tab; opening an existing file again just activates it, and shows it when hidden. */
 export function openTab(t: Tabs, path: string, permanent: boolean, keep: Protected, source?: 'claude'): OpenResult {
   const at = t.tabs.findIndex((x) => x.path === path)
   if (at >= 0) {
-    const tabs = permanent && !t.tabs[at].permanent ? t.tabs.map((x, i) => (i === at ? { ...x, permanent } : x)) : t.tabs
+    const was = t.tabs[at]
+    let next = isHiddenTab(was) ? shown(was) : was
+    if (permanent && !next.permanent) next = { ...next, permanent }
+    const tabs = next === was ? t.tabs : t.tabs.map((x, i) => (i === at ? next : x))
     return { tabs: { tabs, active: path, recent: touch(t.recent, path) }, refused: false }
   }
   const fresh: Tab = { path, permanent: permanent || source === 'claude', ...(source && { source }) }
@@ -108,6 +117,22 @@ export function dropTabs(t: Tabs, gone: ReadonlySet<string>): Tabs {
 
 export const closeTab = (t: Tabs, path: string): Tabs => dropTabs(t, new Set([path]))
 
+/** Hides a Claude tab instead of closing it. When it was active, the most recently shown visible tab takes over. */
+export function hideTab(t: Tabs, path: string): Tabs {
+  if (!t.tabs.some((x) => x.path === path && isClaudeTab(x) && !isHiddenTab(x))) return t
+  const tabs = t.tabs.map((x): Tab => (x.path === path ? { ...x, hidden: true } : x))
+  if (t.active !== path) return { ...t, tabs }
+  const open = tabs.filter((x) => !isHiddenTab(x)).map((x) => x.path)
+  const active = [...t.recent].reverse().find((p) => open.includes(p)) ?? open[0] ?? null
+  return { ...t, tabs, active }
+}
+
+/** Takes the Claude mark (and any hiding) off a tab: the owner pinned the file and made it theirs. */
+export function unmarkTab(t: Tabs, path: string): Tabs {
+  if (!t.tabs.some((x) => x.path === path && isClaudeTab(x))) return t
+  return { ...t, tabs: t.tabs.map((x) => (x.path === path ? { path: x.path, permanent: true } : x)) }
+}
+
 const closable = (x: Tab, keep: Protected) => !keep.pinned.includes(x.path) && !keep.dirty.includes(x.path) && !isClaudeTab(x)
 
 /** Closes every tab except `path`, the pinned and dirty ones and the ones Claude opened. */
@@ -130,11 +155,12 @@ export function moveTab(t: Tabs, from: string, to: string): Tabs {
 
 export const toSaved = (t: Tabs): SavedTabs => ({ tabs: t.tabs, active: t.active })
 
-/** Rebuilds tabs from storage: only files under `root`, and the active tab last in the recency order. */
+/** Rebuilds tabs from storage: only files under `root`, and the active tab last in the recency order. A hidden tab
+ * comes back hidden (a chip) and is never the active one. */
 export function restoreTabs(saved: SavedTabs | undefined, root: string | null): Tabs {
   if (!saved || !root) return emptyTabs
   const tabs = saved.tabs.filter((x) => isUnder(root, x.path)).slice(0, MAX_TABS)
-  const active = saved.active !== null && tabs.some((x) => x.path === saved.active) ? saved.active : null
+  const active = saved.active !== null && tabs.some((x) => x.path === saved.active && !isHiddenTab(x)) ? saved.active : null
   const recent = tabs.map((x) => x.path).filter((p) => p !== active)
   return { tabs, active, recent: active ? [...recent, active] : recent }
 }
