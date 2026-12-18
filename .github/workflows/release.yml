@@ -40,6 +40,7 @@ jobs:
           persist-credentials: false
 
       - name: tag is on main and matches every version
+        id: gate
         shell: bash
         env:
           EVENT: ${{ github.event_name }}

@@ -18,8 +18,10 @@ tasks:
       - cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
   test:scripts:
-    desc: Tests for the release scripts (temporary git repositories only)
-    cmds: [bash scripts/test-release-lib.sh]
+    desc: Tests for the release scripts and the Cut release and release workflow steps (temporary git repositories only)
+    cmds:
+      - bash scripts/test-release-lib.sh
+      - bash scripts/test-cut-release.sh
 
   check:
     desc: Everything a change must pass before it ships
