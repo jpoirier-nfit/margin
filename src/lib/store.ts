@@ -19,9 +19,10 @@ import {
 } from './treePanes'
 import { nextTreePaneId, TREE_PANE } from './panes'
 import {
-  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, isUnder, moveTab, openTab, promoteTab, restoreTabs, toSaved,
-  type SavedTabs, type Tabs,
+  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, isClaudeTab, isHiddenTab, isUnder, moveTab, openTab, promoteTab, restoreTabs,
+  toSaved, unmarkTab, type SavedTabs, type Tabs,
 } from './tabs'
+import { aiActive } from './presence'
 
 export interface AppState {
   root: string | null
@@ -180,6 +181,7 @@ export function useApp(): AppState {
       return () => listeners.delete(l)
     },
     () => state,
+    () => state,
   )
 }
 
@@ -322,11 +324,14 @@ export async function resumeRoot() {
  */
 export function openFile(path: string, permanent = false, source?: 'claude') {
   if (!state.root) return set({ selected: path })
-  const { tabs, refused, closedClaudeTab } = openTab(state.tabs, path, permanent, protection(), source)
+  const { tabs, refused, closedClaudeTab, closedHiddenTab } = openTab(state.tabs, path, permanent, protection(), source)
   if (refused) return set({ tabNotice: 'Too many open tabs: close one to open another.' })
+  const name = (p: string) => p.slice(p.lastIndexOf('/') + 1)
   const tabNotice = closedClaudeTab
-    ? `Closed the tab Claude opened longest ago ("${closedClaudeTab.slice(closedClaudeTab.lastIndexOf('/') + 1)}") to make room; nothing was lost.`
-    : null
+    ? `Closed the tab Claude opened longest ago ("${name(closedClaudeTab)}") to make room; nothing was lost.`
+    : closedHiddenTab
+      ? `Closed the hidden AI tab "${name(closedHiddenTab)}" to make room; nothing was lost.`
+      : null
   set({ tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
 }
 
@@ -338,14 +343,19 @@ export const keepTab = (path: string) => {
   if (tabs !== state.tabs) set({ tabs })
 }
 
-/** Applies a tab-list change and shows the tab that ends up active. A note being edited in a closed tab stops being edited. */
+/** Applies a tab-list change and shows the tab that ends up active. A note being edited in a tab that closed or
+ *  became hidden stops being edited. */
 function setTabs(tabs: Tabs) {
   if (tabs === state.tabs) return
-  const closed = new Set(state.tabs.tabs.map((t) => t.path).filter((p) => !tabs.tabs.some((t) => t.path === p)))
+  const shownIn = (t: Tabs, p: string) => t.tabs.some((x) => x.path === p && !isHiddenTab(x))
+  const closed = new Set(state.tabs.tabs.map((t) => t.path).filter((p) => !shownIn(tabs, p)))
   set({ tabs, selected: tabs.active, ...(state.editPath && closed.has(state.editPath) && { editPath: null }) })
 }
-/** Closes a tab. A note with unsaved edits is saved first; when that is refused, the owner is asked. */
-export async function closeFileTab(path: string) {
+/** Closes a tab. A tab Claude opened is hidden instead while the AI is active (it shows as a chip), unless `force`
+ * (a chip's x, Option-click on a tab's x). A note with unsaved edits is saved first; when that is refused, the owner
+ * is asked. */
+export async function closeFileTab(path: string, force = false) {
+  if (!force && aiActive() && state.tabs.tabs.some((t) => t.path === path && isClaudeTab(t))) return setTabs(hideTab(state.tabs, path))
   if (unsavedNotes().includes(path)) {
     const left = await flushNotes([path])
     const name = path.slice(path.lastIndexOf('/') + 1)
@@ -354,6 +364,8 @@ export async function closeFileTab(path: string) {
   }
   setTabs(closeTab(state.tabs, path))
 }
+/** Shows a hidden tab again and makes it the active one. */
+export const restoreTab = (path: string) => openFile(path)
 export const closeOtherTabs = (path: string) => setTabs(closeOthers(state.tabs, path, protection()))
 export const closeAllTabs = () => setTabs(closeAll(state.tabs, protection()))
 export const reorderTab = (from: string, to: string) => set({ tabs: moveTab(state.tabs, from, to) })
@@ -379,8 +391,11 @@ function setPins(pinned: string[]) {
   if (!state.root) return
   set({ pinned, pinsByRoot: { ...state.pinsByRoot, [state.root]: pinned } })
 }
+/** Pins a file. Pinning a tab Claude opened takes its mark off: the close protection no longer applies to it. */
 export const pin = (path: string) => {
   setPins(withPin(state.pinned, path))
+  const tabs = unmarkTab(state.tabs, path)
+  if (tabs !== state.tabs) set({ tabs })
   keepTab(path)
 }
 export const unpin = (path: string) => setPins(withoutPin(state.pinned, path))

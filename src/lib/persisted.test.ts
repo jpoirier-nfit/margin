@@ -99,6 +99,21 @@ describe('savedTabs and the Claude mark', () => {
   })
 })
 
+describe('savedTabs and hidden Claude tabs', () => {
+  it('keeps the hidden flag on a Claude tab and drops it from any other', () => {
+    const v = { tabs: [
+      { path: '/r/a.md', permanent: true, source: 'claude', hidden: true },
+      { path: '/r/b.md', permanent: true, hidden: true },
+      { path: '/r/c.md', permanent: true, source: 'claude', hidden: 'yes' },
+    ], active: null }
+    expect(savedTabs(v)?.tabs).toEqual([
+      { path: '/r/a.md', permanent: true, source: 'claude', hidden: true },
+      { path: '/r/b.md', permanent: true },
+      { path: '/r/c.md', permanent: true, source: 'claude' },
+    ])
+  })
+})
+
 describe('savedTabs', () => {
   it.each([null, 5, 'x', [], {}, { tabs: 'x' }, { tabs: {} }])('%j is rejected', (v) => {
     expect(savedTabs(v)).toBeNull()

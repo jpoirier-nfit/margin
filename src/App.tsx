@@ -8,6 +8,7 @@ import { GitPane } from './panes/GitPane'
 import { RecentPane } from './panes/RecentPane'
 import { UpdateBar } from './UpdateBar'
 import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
+import { AiHiddenStrip, AiPresence } from './AiPresence'
 import { HiddenMenu } from './HiddenMenu'
 import { ConflictDialog, EDIT_MENU, FileOpsToast, useFileOpsShortcuts } from './FileOpsUI'
 import { SettingsMenu } from './SettingsMenu'
@@ -256,6 +257,7 @@ export default function App() {
             )}
           </span>
           <SettingsMenu onShowHidden={() => setViewOpen(true)} />
+          <AiPresence />
           <ConnectClaude />
           <ThemeToggle />
           <ShortcutsHelp />
@@ -266,6 +268,7 @@ export default function App() {
         <div className="error" onClick={dismissError}>{app.error} (click to dismiss)</div>
       )}
       <BridgeMovedBanner />
+      <AiHiddenStrip />
       <QuickLook />
       <GitAuthDialog />
       <ConflictDialog />

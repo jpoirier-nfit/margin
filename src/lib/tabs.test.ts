@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, MAX_TABS, moveTab, openTab, promoteTab, restoreTabs, toSaved,
+  closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, MAX_TABS, moveTab, openTab, promoteTab, restoreTabs, toSaved,
+  unmarkTab, visibleTabs,
   type Protected, type Tabs,
 } from './tabs'
 
@@ -213,5 +214,63 @@ describe('restoring', () => {
     const pruned = dropTabs(t, new Set([f(2)]))
     expect(paths(pruned)).toEqual([f(1)])
     expect(pruned.active).toBe(f(1))
+  })
+})
+
+describe('hiding a Claude tab', () => {
+  const ai = (path: string, hidden = false) => ({ path, permanent: true, source: 'claude' as const, ...(hidden && { hidden: true as const }) })
+
+  it('keeps the tab, takes it out of the strip and hands active to the most recently shown visible tab', () => {
+    let t = openAll([f(1), f(2)], true)
+    t = openTab(t, f(3), true, none, 'claude').tabs
+    t = openTab(t, f(1), false, none).tabs
+    t = openTab(t, f(3), false, none).tabs
+    const h = hideTab(t, f(3))
+    expect(h.tabs).toContainEqual(ai(f(3), true))
+    expect(visibleTabs(h).map((x) => x.path)).toEqual([f(1), f(2)])
+    expect(h.active).toBe(f(1))
+    expect(h.recent).not.toContain(f(3))
+  })
+
+  it('a closed active tab hands over to a visible tab, never a hidden one', () => {
+    let t = openAll([f(1)], true)
+    t = openTab(t, f(2), true, none, 'claude').tabs
+    t = openTab(t, f(3), true, none).tabs
+    t = openTab(t, f(2), false, none).tabs
+    t = hideTab(t, f(2))
+    t = openTab(t, f(3), false, none).tabs
+    expect(closeTab(t, f(3)).active).toBe(f(1))
+    expect(dropTabs({ tabs: [ai(f(1), true), { path: f(2), permanent: true }], active: f(2), recent: [f(1), f(2)] }, new Set([f(2)])).active).toBeNull()
+  })
+
+  it('at the cap a hidden tab is closed first', () => {
+    let t = openAll(Array.from({ length: MAX_TABS - 1 }, (_, i) => f(i)), true)
+    t = hideTab(openTab(t, f('ai'), true, none, 'claude').tabs, f('ai'))
+    const r = openTab(t, f('new'), true, none)
+    expect(r.closedHiddenTab).toBe(f('ai'))
+    expect(paths(r.tabs)).not.toContain(f('ai'))
+    expect(paths(r.tabs)).toContain(f(0))
+  })
+
+  it('refuses a tab the owner opened', () => {
+    const t = openAll([f(1)], true)
+    expect(hideTab(t, f(1))).toBe(t)
+  })
+
+  it('opening the file again shows it, and keeps the mark', () => {
+    const t = hideTab(openTab(emptyTabs, f(1), true, none, 'claude').tabs, f(1))
+    expect(t.active).toBeNull()
+    expect(openTab(t, f(1), false, none).tabs.tabs).toEqual([ai(f(1))])
+  })
+
+  it('unmarkTab drops the mark and the hiding', () => {
+    const t = hideTab(openTab(emptyTabs, f(1), true, none, 'claude').tabs, f(1))
+    expect(unmarkTab(t, f(1)).tabs).toEqual([{ path: f(1), permanent: true }])
+  })
+
+  it('restoreTabs never makes a hidden tab the active one', () => {
+    const t = restoreTabs({ tabs: [{ path: f(1), permanent: true }, ai(f(2), true)], active: f(2) }, R)
+    expect(t.active).toBeNull()
+    expect(t.tabs[1]).toEqual(ai(f(2), true))
   })
 })

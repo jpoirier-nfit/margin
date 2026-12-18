@@ -627,6 +627,7 @@ pub fn run() {
             relaunch_after_update,
             bridge::bridge_report_state,
             bridge::bridge_status,
+            bridge::bridge_activity,
             bridge::bridge_connect_command,
             search_names,
             search_contents,

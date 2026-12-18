@@ -59,15 +59,16 @@ describe('the bridge and preview tabs', () => {
     ])
   })
 
-  it('re-opening a Claude file only activates it, and pinning or editing it keeps the mark', () => {
+  it('re-opening a Claude file only activates it, editing it keeps the mark and pinning it clears the mark', () => {
     b.openFromBridge('/a/theirs.md')
     s.select('/a/other.md')
     b.openFromBridge('/a/theirs.md')
     expect(s.getApp().tabs.tabs.filter((t) => t.path === '/a/theirs.md')).toEqual([{ path: '/a/theirs.md', permanent: true, source: 'claude' }])
     expect(s.getApp().tabs.active).toBe('/a/theirs.md')
-    s.pin('/a/theirs.md')
     s.setEditPath('/a/theirs.md')
     expect(s.getApp().tabs.tabs.find((t) => t.path === '/a/theirs.md')?.source).toBe('claude')
+    s.pin('/a/theirs.md')
+    expect(s.getApp().tabs.tabs.find((t) => t.path === '/a/theirs.md')?.source).toBeUndefined()
   })
 
   it('Close others and Close all keep Claude tabs', () => {

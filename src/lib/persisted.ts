@@ -109,7 +109,8 @@ export function savedTabs(v: unknown): SavedTabs | null {
   const tabs: Tab[] = []
   for (const x of v.tabs) {
     if (!isRecord(x) || typeof x.path !== 'string' || x.path === '' || tabs.some((t) => t.path === x.path)) continue
-    tabs.push(x.source === 'claude' ? { path: x.path, permanent: true, source: 'claude' } : { path: x.path, permanent: x.permanent === true })
+    if (x.source === 'claude') tabs.push({ path: x.path, permanent: true, source: 'claude', ...(x.hidden === true && { hidden: true as const }) })
+    else tabs.push({ path: x.path, permanent: x.permanent === true })
   }
   const kept = tabs.slice(0, MAX_TABS)
   const active = typeof v.active === 'string' && kept.some((t) => t.path === v.active) ? v.active : null

@@ -61,3 +61,22 @@
 .dv-resize-container .dv-tab, .dock .dv-tab { background-color: transparent !important; }
 .dv-resize-container .dv-tabs-and-actions-container { background-color: var(--panel); }
 .dv-resize-container .dv-tab.dv-active-tab { box-shadow: inset 0 -2px 0 var(--accent); color: var(--fg); }
+
+/* The AI presence indicator in the toolbar, its popover, and the strip of tabs hidden while the AI was active. */
+.ai-presence { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ai-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--dim); flex-shrink: 0; }
+.ai-active .ai-dot { background: var(--new); border-color: var(--new); }
+.ai-connected .ai-dot { background: var(--accent); border-color: var(--accent); }
+.ai-idle .ai-dot { background: var(--dim); }
+.ai-pop { width: 320px; }
+.ai-pop dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 8px; }
+.ai-pop dt { color: var(--dim); }
+.ai-pop dd { margin: 0; overflow-wrap: anywhere; }
+.ai-pop p { margin: 0; font-size: 12px; line-height: 1.4; }
+.ai-hidden { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
+.ai-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ai-chip button { border: 0; background: none; padding: 1px 8px; font-size: 12px; }
+.ai-chip-show { display: inline-flex; align-items: center; gap: 5px; }
+.ai-chip-x { color: var(--dim); padding-left: 0; }
+.ai-chip-x:hover { color: var(--del); }
+[data-theme="light"] .ai-chip button { background: none; }

@@ -20,6 +20,7 @@ the `integration/NO-JIRA-next-build` branch; `main`, which the installed app fol
 | pins | per-root pinned files, Cmd-1 to Cmd-9 | built |
 | notes | create folders and .md/.txt notes, edit with autosave, drafts and conflict handling | built |
 | bridge | Claude MCP bridge on 127.0.0.1: read state, read a text file, open or focus a file, list notes; never writes | built |
+| AI presence | toolbar indicator from authenticated bridge calls (active within 60 s, connected within 5 min, idle, not connected) with a popover; the AI tab mark clears on pin; closing an AI tab while the AI is active hides it into a "Hidden AI tabs" chip (its x, or Option-click on the tab x, closes anyway), saved and restored as a chip | built |
 | P6 extras | back/forward, quick look, light theme, shortcuts list | built; multi-root, per-file edit timeline and a review notes pad are not started |
 | file operations | move (drag and drop, cut and paste), copy and duplicate, rename, new folder, new file (any type is an opt-in setting), move to Trash, session undo/redo with a toast, a conflict dialog, a Settings popup with a master switch; only in an open root that is not home, above it or a system folder; the bridge gets none of it | built |
 | performance | changes list renders only visible rows, recent files fetched per window, git refreshes coalesced, blocking work off the async runtime, no syntax highlighting above 256 KB | built |
