@@ -311,6 +311,41 @@ export function ownerScroll(m: PaneModel): PaneModel {
   return { ...m, ownerScrolled: true, notices: pushNotices(m.notices, ['the owner scrolled the pane; visible says where it is now']) }
 }
 
+/** How long the scroll events of a scroll the AI asked for may keep arriving: a smooth scroll animates, and a window the
+ *  system throttles delivers late. */
+export const AI_SCROLL_WINDOW_MS = { instant: 1000, smooth: 3000 } as const
+
+/** What the pane's scroll watcher remembers between scroll events. */
+export interface ScrollWatch {
+  /** The content height and text size it last saw, at a scroll event or a measurement. */
+  height: number
+  fontSize: number
+  /** The scroll the AI asked for: where the pane was, where it lands, and until when its events may arrive. */
+  ai: { from: number; to: number; until: number } | null
+}
+
+export interface ScrollSeen {
+  top: number
+  height: number
+  fontSize: number
+  now: number
+}
+
+/**
+ * Whether a scroll event was the owner's, and what to remember for the next one. A scroll that comes with a change of
+ * content height or text size is the layout's: a reload that shortened the file clamps the position, and a font size
+ * change keeps the reading position. One between where the AI's scroll started and where it lands (within 1 px), before
+ * its window ends, is the AI's, and reaching the landing place ends it. Anything else is the owner's.
+ */
+export function ownerScrolledBy(w: ScrollWatch, seen: ScrollSeen): { owner: boolean; next: ScrollWatch } {
+  const size = { height: seen.height, fontSize: seen.fontSize }
+  if (Math.abs(seen.height - w.height) > 1 || seen.fontSize !== w.fontSize) return { owner: false, next: { ...size, ai: w.ai } }
+  const ai = w.ai
+  if (ai && seen.now <= ai.until && seen.top >= Math.min(ai.from, ai.to) - 1 && seen.top <= Math.max(ai.from, ai.to) + 1)
+    return { owner: false, next: { ...size, ai: Math.abs(seen.top - ai.to) <= 1 ? null : ai } }
+  return { owner: true, next: { ...size, ai: null } }
+}
+
 /** After a drive result told the AI, the notices and the owner-scroll flag start over. */
 export const told = (m: PaneModel): PaneModel => (m.notices.length || m.ownerScrolled ? { ...m, notices: [], ownerScrolled: false } : m)
 

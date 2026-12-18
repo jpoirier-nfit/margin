@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
-import { PALETTE, TAB_SIZE, type Colour, type Geometry, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type View } from '../lib/paneControl'
+import { AI_SCROLL_WINDOW_MS, ownerScrolledBy, PALETTE, TAB_SIZE, type Colour, type Geometry, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type ScrollWatch, type View } from '../lib/paneControl'
 import { getPane, paneOwnerScrolled, paneViewChanged, registerPane, subscribePanes } from '../lib/paneControlStore'
 
 /** Where the source view's text sits in the scrolled content, in CSS pixels, plus the pane's size. */
@@ -209,7 +209,7 @@ export function measure(body: HTMLElement): Measured {
 /**
  * Connects a split pane's body to its model: registers the pane so the bridge can measure and scroll it, measures again
  * (once per animation frame) when the pane resizes, its text reloads or reflows (a preview font size change) or it
- * scrolls, and tells the store when a scroll was the owner's rather than the AI's.
+ * scrolls, and tells the store when a scroll was the owner's rather than the AI's or the layout's (`ownerScrolledBy`).
  */
 export function usePaneControl(path: string | null, body: RefObject<HTMLDivElement | null>) {
   const model = useSyncExternalStore(subscribePanes, () => (path ? getPane(path) : null), () => null)
@@ -219,7 +219,8 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
     if (!path || !el) return
     let frame = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    let aiScrollUntil = 0
+    const fontOf = () => parseFloat(getComputedStyle(el.querySelector('.code .src') ?? el).fontSize) || 0
+    let watch: ScrollWatch = { height: el.scrollHeight, fontSize: fontOf(), ai: null }
     const ro = new ResizeObserver(() => later())
     const now = () => {
       cancelAnimationFrame(frame)
@@ -227,6 +228,7 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
       frame = 0
       timer = undefined
       ro.observe(el.querySelector('.code') ?? el)
+      watch = { ...watch, height: el.scrollHeight, fontSize: fontOf() }
       setMeasured(measure(el))
       paneViewChanged(path)
     }
@@ -240,14 +242,18 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
     const mo = new MutationObserver(later)
     mo.observe(el, { childList: true, subtree: true })
     const onScroll = () => {
-      if (performance.now() > aiScrollUntil) paneOwnerScrolled(path)
+      const seen = { top: el.scrollTop, height: el.scrollHeight, fontSize: fontOf(), now: performance.now() }
+      const { owner, next } = ownerScrolledBy(watch, seen)
+      watch = next
+      if (owner) paneOwnerScrolled(path)
       later()
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     const unregister = registerPane(path, {
       geometry: () => measure(el).geometry,
       scrollTo: (top, smooth) => {
-        aiScrollUntil = performance.now() + (smooth ? 1200 : 250)
+        const to = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight))
+        watch = { ...watch, ai: { from: el.scrollTop, to, until: performance.now() + AI_SCROLL_WINDOW_MS[smooth ? 'smooth' : 'instant'] } }
         el.scrollTo({ top, behavior: smooth ? 'smooth' : 'instant' })
         later()
       },

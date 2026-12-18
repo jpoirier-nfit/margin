@@ -352,9 +352,12 @@ older report never replaces a newer answer); a pane missing from a report is gon
 
 Overlays live in memory only, never in localStorage, the layout or `bridge.json`, and go when the pane leaves the
 dock (`prunePanes`). The file watcher reloads the pane; `reload` keeps every overlay by its line numbers and drops,
-with a notice, a highlight or line-anchored drawing whose lines are gone. The owner can scroll the pane: a scroll the
-AI did not ask for (more than 250 ms after an instant scroll, 1.2 s after a smooth one) sets `owner_scrolled` and a
-notice, and `visible` follows it. `PaneOverlay` measures the code view (`.src[data-file-lines]`: the file's own lines,
+with a notice, a highlight or line-anchored drawing whose lines are gone. The owner can scroll the pane: a scroll
+that is neither the AI's nor the layout's sets `owner_scrolled` and a notice, and `visible` follows it.
+`ownerScrolledBy` (`paneControl.ts`) decides: a scroll event that comes with a change of content height or text size
+is the layout's (a reload that shortened the file, the kept reading position after a font size change), and one
+between where the AI's scroll started and where it lands, within `AI_SCROLL_WINDOW_MS` (1 s instant, 3 s smooth), is
+the AI's. `PaneOverlay` measures the code view (`.src[data-file-lines]`: the file's own lines,
 never wrapped, so line N is one row at `lineTop + (N - 1) * lineHeight`) on the next frame or 100 ms later after a
 resize, a reload, a font size change or a scroll, and draws SVG with `pointer-events: none`: line-anchored shapes
 inside the scrolled body, pane-anchored ones over it. A column is a character, drawn in monospace cells (a tab to the

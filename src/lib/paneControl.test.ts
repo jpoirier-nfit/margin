@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  applyOp, applyOps, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, told, visibleLines,
-  type Geometry, type PaneModel, type PaneOp,
+  AI_SCROLL_WINDOW_MS, applyOp, applyOps, ownerScrolledBy, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, told, visibleLines,
+  type Geometry, type PaneModel, type PaneOp, type ScrollWatch,
 } from './paneControl'
 
 const TEN = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n')
@@ -256,5 +256,38 @@ describe('owner scroll and the report', () => {
     ])
     expect(JSON.stringify(r)).not.toContain('line 2')
     expect(paneReport('/x', emptyPane(), null, 1)).toMatchObject({ view: 'loading', totalLines: null, visible: null })
+  })
+})
+
+describe('ownerScrolledBy', () => {
+  const still: ScrollWatch = { height: 1000, fontSize: 13, ai: null }
+  const asked = (from: number, to: number, smooth: boolean): ScrollWatch => ({ ...still, ai: { from, to, until: 100 + AI_SCROLL_WINDOW_MS[smooth ? 'smooth' : 'instant'] } })
+  const seen = (top: number, now: number, more: Partial<{ height: number; fontSize: number }> = {}) => ({ top, now, height: 1000, fontSize: 13, ...more })
+
+  it.each([
+    ['a scroll nobody asked for', still, seen(50, 100), true],
+    ["the AI's instant scroll landing", asked(0, 300, false), seen(300, 150), false],
+    ["the AI's instant scroll landing late, in a throttled window", asked(0, 300, false), seen(300.5, 100 + AI_SCROLL_WINDOW_MS.instant), false],
+    ["a scroll at the AI's landing place after its window", asked(0, 300, false), seen(300, 101 + AI_SCROLL_WINDOW_MS.instant), true],
+    ["the AI's smooth scroll on its way", asked(400, 100, true), seen(250, 1500), false],
+    ["the AI's smooth scroll on its way, late", asked(400, 100, true), seen(250, 100 + AI_SCROLL_WINDOW_MS.smooth), false],
+    ['a smooth scroll still on its way after its window', asked(400, 100, true), seen(250, 101 + AI_SCROLL_WINDOW_MS.smooth), true],
+    ["a scroll outside the AI's path while it runs", asked(0, 300, true), seen(301.5, 200), true],
+    ['a scroll back past where the AI started', asked(100, 300, true), seen(98, 200), true],
+    ['the position clamped as the file got shorter', still, seen(20, 100, { height: 600 }), false],
+    ['a font size change keeping the reading position', still, seen(80, 100, { fontSize: 15 }), false],
+    ['a content height change of a pixel or less', still, seen(80, 100, { height: 1001 }), true],
+  ] as const)('%s', (_, w, s, owner) => {
+    expect(ownerScrolledBy(w, s).owner).toBe(owner)
+  })
+
+  it('ends the AI scroll when it lands, keeps it while it runs or the layout moves, and remembers the size', () => {
+    const w = asked(0, 300, true)
+    expect(ownerScrolledBy(w, seen(150, 200)).next).toEqual(w)
+    expect(ownerScrolledBy(w, seen(299.5, 200)).next.ai).toBeNull()
+    expect(ownerScrolledBy(w, seen(10, 200, { height: 800, fontSize: 15 })).next).toEqual({ height: 800, fontSize: 15, ai: w.ai })
+    expect(ownerScrolledBy(w, seen(500, 200)).next.ai).toBeNull()
+    const landed = ownerScrolledBy(w, seen(300, 200)).next
+    expect(ownerScrolledBy(landed, seen(300, 210)).owner).toBe(true)
   })
 })

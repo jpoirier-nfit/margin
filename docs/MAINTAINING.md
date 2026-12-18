@@ -328,7 +328,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 | An intermittent cargo test failure is unexplained. The test helper `free_port` picks ports below the ephemeral range to avoid the most likely race; whether that is the cause is unproven | commit `b906d8b`, `bridge.rs` test helper `free_port` |
 | Mutants that sit inside a React effect survive, because server-rendered tests never run effects; killing them needs a DOM test dependency. Two are in the AI presence work; one is the files tree's child rows: a folder's children load in an effect, so no test draws them, and drawing them without `TreeRows` (no hidden-file filter) passes | PR #5; `src/panes/TreePane.tsx` `Node` |
 | The same holds for Markdown links: removing the `PendingHeading` effect in `MarkdownView.tsx` (a heading in another file), passing no `path` from `TextBody` in `ViewerPane.tsx` or from the preview in `NoteEditor.tsx`, the `dropLinkRequests` effect in `TextBody` (`ViewerPane.tsx`) and the `restoresScroll` call in `useTabScroll` survive the tests | `src/panes/MarkdownView.tsx`, `src/panes/ViewerPane.tsx`, `src/panes/NoteEditor.tsx`, `src/ViewerTabs.tsx` |
-| AI pane overlay wiring inside React effects has no test: `usePaneControl`'s observers, its frame-or-100-ms measuring, the scroll listener that tells an owner scroll from the AI's, and `onText` reaching `paneLoaded`. The store functions they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PaneOverlay.tsx`, `src/panes/SplitPane.tsx` |
+| AI pane overlay wiring inside React effects has no test: `usePaneControl`'s observers, its frame-or-100-ms measuring, the scroll listener that feeds `ownerScrolledBy` (unit tested itself) and remembers the AI's scroll, and `onText` reaching `paneLoaded`. The store functions they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PaneOverlay.tsx`, `src/panes/SplitPane.tsx` |
 | Preview zoom wiring inside React effects and JSX handlers has no test: the `.viewer` `onKeyDown`, the preview body's `tabIndex`, the text wheel hook staying off for images, the `ResizeObserver`, the image `onLoad`, the media listener effect, the `keepMediaZoom` effect, `useKeepReadingPosition`'s effects and the font size on a `.pdf` shown as text (rendered after its byte check). The handlers they call are unit tested; killing these mutants needs a DOM test dependency | `src/panes/PreviewZoom.tsx`, `src/panes/ViewerPane.tsx` |
 
 ### Planned work
@@ -347,7 +347,7 @@ Evidence is a PR, a commit or a file on `main`; local branches and owner-only it
 
 Real drag and drop, native menus, Cmd-W/Cmd-Q handling, the quit guard's prompt, real 1Password and `gh`
 prompts, a real Trash round trip (PR #1); the AI presence layout, live event and Option-click (PR #5); Markdown link clicks, the line jump and the heading scroll; the AI pane overlay in a live window: a real
-`bridge-pane` round trip and its 2 s wait, smooth scrolling and the owner-scroll window, the overlay through a preview
+`bridge-pane` round trip and its 2 s wait, smooth scrolling and telling an owner scroll from the AI's and the layout's, the overlay through a preview
 font size change, a pane resize and a file rewritten on disk (branch `feat/NO-JIRA-ai-pane-control`; the `panectl`
 scene renders the overlay in headless Chrome only).
 Agents check layout through `SCENE=... scripts/screenshot.sh` renders only; live behaviour needs the owner.
