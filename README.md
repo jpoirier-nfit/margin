@@ -60,8 +60,9 @@ it off in *Settings*. Margin changes files only inside a folder you open, never 
 folder as the root.
 
 **Works with Claude.**
-One click on *Connect Claude* gives Claude Code a way to see which file and note you have open, read any text
-file in the open folder (files like `.env` included), and bring up a file for you. It cannot change anything.
+One click on *Connect Claude* gives Claude Code a way to see what you have open and selected, read any text
+file in the open folder (files like `.env` included), and bring up a file, a diff or a side-by-side pane for you. It
+can change what Margin shows, never a file.
 
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
@@ -96,7 +97,7 @@ and the checksum only proves the download arrived whole, not who made it.
 ### Connect Claude (optional)
 
 Click **Connect Claude** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
-what you have open in Margin, read text files in the open folder, and ask it to show you a file. The connection stays on your Mac and needs the
+what you have open in Margin, read text files in the open folder, and ask it to show you a file or a diff. The connection stays on your Mac and needs the
 token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect Claude**
 and paste again.
 
@@ -116,6 +117,16 @@ and paste again.
   Option-click the tab's x. Once the AI has gone a minute without a call, closing works as usual. Hidden tabs are
   kept when Margin quits and come back as chips; when the tab limit is reached, a hidden tab makes room first. Your
   own tabs always close.
+- **What Claude can see.** Your open tabs and panes (which one you are looking at, which ones it opened, which ones
+  you hid), the comparison in the Changes pane, and the text you have selected in the preview or a split pane, with
+  its file and line numbers. Only the first 8 KB of a selection is passed on. The selection stays in Margin's memory
+  while it is on screen: it is never saved or logged, and it is gone once you switch files or close the tab.
+- **What Claude can do.** Only change what Margin shows: open a file in a tab, open a file's diff against the
+  Changes pane's base (it may pick another base, as you could), open a file in a pane to the right of or below the
+  preview (at most three), and close a tab or pane it opened itself. It never writes, moves or deletes a file, never
+  closes a tab you opened or pinned, and never closes a note with unsaved edits. Every tab and pane it opens carries
+  the spark. While you are typing in a note with unsaved changes, what it opens goes to the background so your note
+  keeps the keyboard. It is limited to 60 of these actions a minute. You can close anything it opened, the usual way.
 
 ---
 

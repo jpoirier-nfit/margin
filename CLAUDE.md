@@ -14,7 +14,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/main.tsx` | entry; an `ErrorBoundary` shows a render crash with Reload and a reset of saved `margin.*` state |
 | `src/App.tsx` | toolbar (root picker, search, View menu, Settings, Connect Claude), dockview pane layout (saved to localStorage) |
 | `src/styles.css`, `src/tabstrips.css` | app styles, including the `--z-*` stacking scale; one style for every tab strip (dockview pane tabs, the pinned bar, the open-file bar), the Claude tab mark and the note editing mark |
-| `src/panes/` | one dockview panel each: `TreePane` (the files tree, with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
+| `src/panes/` | one dockview panel each: `TreePane` (the files tree, with multi-select, drag and drop, cut/copy/paste, inline rename, Trash and a context menu when file operations are on), `ViewerPane`, `RecentPane`, `ChangesPane` (compare bar + changed files), `GitPane` (branches, sync), `SplitPane` (one read-only file the AI split beside the preview); `DiffView` renders inline or side-by-side diffs inside the viewer; `NoteEditor` is the note editor |
 | `src/SearchBox.tsx`, `PinBar.tsx`, `QuickLook.tsx`, `ToolbarExtras.tsx`, `ConnectClaude.tsx` | the toolbar search box with its results dropdown, pinned tabs, Space quick look, toolbar items (history, theme, shortcuts), the Connect Claude button |
 | `src/panes/NoteEditor.tsx` | the `.md`/`.txt` editor with autosave and conflict handling |
 | `src/screenshot/` | fake project and mocks used by `task screenshot` to render the README image |
@@ -22,7 +22,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src/lib/gitStore.ts`, `compare.ts`, `diff.ts` | git state (selection, changes, sync), compare wording and defaults, unified-diff parsing |
 | `src/ViewerTabs.tsx`, `src/lib/tabs.ts`, `closeTab.ts` | the preview's tab strip (preview tabs are italic, a double click keeps a file; per-root, restored on launch; a tab Claude opened through the bridge is kept, marked and saved with `source: 'claude'`, and pinning it clears the mark), its pure list logic and cap of 20, Cmd-W |
 | `src/AiPresence.tsx`, `src/lib/presence.ts` | the toolbar's AI indicator and its popover, the "Hidden AI tabs" chip strip, the AI tab mark; the activity store, the state rules and `aiActive` (unit tested with a fake clock) |
-| `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server |
+| `src/lib/history.ts`, `pins.ts`, `theme.ts`, `search.ts`, `bridge.ts` | back/forward, per-root pins, dark/light/system theme, search helpers, the bridge to the Claude MCP server (the UI report it reads and the display actions it sends) |
+| `src/lib/selection.ts`, `selectionDom.ts` | the owner's text selection for the bridge: the in-memory selection, its lines and send cap, clearing it when its file leaves the screen (unit tested); reading it from the DOM |
 | `src/lib/store.ts` | the app store (root, selection, git map, fs-change tick), persisted to localStorage; the other stores are `gitStore.ts`, `theme.ts`, `hiddenStore.ts`, `settingsStore.ts`, `gitAuth.ts` and `fileOpsStore.ts` (in memory only) |
 | `src/PaneActions.tsx`, `src/lib/dockLayout.ts`, `src/lib/dock.ts` | pane header buttons (float, dock, maximize), minimum sizes, snap/clamp/balance math (unit tested), and the dockview operations built on them (float, dock home, balance, sash double-click) |
 | `src/lib/dock.ts`, `panes.ts`, `treePanes.ts`, `roots.ts` | dockview layout and the View menu, pane ids and saved-layout repair, per-pane files views, recent roots and per-root views |
@@ -43,7 +44,7 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 | `src-tauri/src/fetch_error.rs` | classifies a failed fetch (auth, offline, remote gone, timeout, other), redacts URL credentials |
 | `src-tauri/src/git_auth.rs`, `src/lib/gitAuthModel.ts`, `gitAuth.ts`, `panes/GitAuthDialog.tsx` | signing in when a fetch needs a login: routes (env token, gh, 1Password item, 1Password SSH agent), approved hosts, settings under `margin.gitauth.v1`. A token reaches git only in that one process's environment, through a host-scoped inline credential helper. Signing in is refused when the repository's own config sets a proxy or `http.*` setting, or when any remote is not on an approved host |
 | `src-tauri/src/search_ops.rs` | fuzzy name search and content search (read-only) |
-| `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read open files and ask Margin to open one (read-only) |
+| `src-tauri/src/bridge.rs` | local MCP server on 127.0.0.1 so Claude Code can read files and what Margin shows, and change what it displays (read-only for files) |
 | `src-tauri/src/notes_ops.rs` | note writes: create folder, create note, save note |
 | `src-tauri/src/file_ops.rs` | file-tree writes: move, copy, duplicate, rename, new folder, new file, move to Trash, put back (unit tested) |
 | `src-tauri/src/release_update.rs` | updating a downloaded build from the latest published GitHub release: version, release JSON, asset, URL, redirect, checksum and Info.plist checks, and the install with its atomic swap (unit tested against fakes and temp folders) |
@@ -58,8 +59,9 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
 
 - **Reviewing is read-only.** Two modules write into a reviewed tree, plus `git_ops::fetch` (remote-tracking
   refs, when the owner fetches or turns on auto-sync, which is off by default). `bridge.rs` writes
-  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only. Besides `bridge.json` it
-  changes only its in-memory activity record (a test runs every call and checks nothing else moved).
+  `bridge.json` in the state dir and reaches neither write module; its tools stay read-only for files. Besides
+  `bridge.json` it changes only its in-memory activity record, selection and rate limit, and its display actions only
+  change what the UI shows (a test runs every tool call, valid and refused, and checks the tree did not move).
   - `src-tauri/src/notes_ops.rs` edits text: create a folder, create a note, save a note. Notes are `.md`,
     `.markdown` and `.txt` only; saves are atomic, never overwrite on create, refuse a file that changed on
     disk, and stay inside the root (symlinks included). Editing the contents of any other file type stays off.
@@ -101,7 +103,8 @@ The plan and phase status are in `docs/PLAN.md`. Read it before adding a feature
     `panes`; a saved tab is `{ path, permanent }`, or `{ path, permanent: true, source: 'claude' }` for one Claude opened, with
     `hidden: true` while it is a chip),
     checked field by field in `persisted.ts`. Back/forward history is per session and not saved.
-  - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored.
+  - `margin.layout.v1`: the dockview layout, dropped by `isBrokenLayout` in `panes.ts` when it cannot be restored. A
+    split pane is saved in it as `split:<n>` with its file in `params.path`.
   - `margin.git.v1`: compare selections, reviewed commits, `autoSyncOptIn`, interval, diff layout (`loadGit`).
   - `margin.gitauth.v1`: sign-in routes and approved hosts, never a token (`loadAuth` in `gitAuthModel.ts`).
   - `margin.hidden.v1`: hide-system-files categories and custom patterns (`parseHidden` in `hidden.ts`).
@@ -236,10 +239,50 @@ When the bridge starts on a port other than 47821 or the one `bridge.json` last 
 token, so a token Claude Code already has, and anything now listening on the old port, is useless. `bridge_status`
 reports the port and the move, and `BridgeMovedBanner` in `ConnectClaude.tsx` warns until dismissed. The copied
 Connect Claude command removes any existing `margin` server first, so it can be pasted again.
-Tools never write: `margin_get_state`, `margin_read_file`, `margin_open_file`, `margin_focus_file`,
-`margin_list_notes`. `margin_read_file` reads any text file inside the root, `.env` files included, and
-refuses `.git/`. The frontend reports its state with
-`bridge_report_state` and reacts to the `bridge-open` event.
+No tool writes a file. The tool list is pinned by `tools_list_is_the_pinned_list_with_descriptions_schemas_and_display_marks`
+(`PINNED_TOOLS`): a new tool goes there on purpose. A read-only tool's description starts with "Read-only.", a display
+action's with `DISPLAY_NOTE` ("Display action: changes only what Margin shows, never a file.").
+
+| tool | kind | what it does |
+|---|---|---|
+| `margin_get_state` | read | root, selected file, note in the editor, unsaved edits, pins, recent changes, git branch; every preview tab (`kind` file/diff/note/other, `opened_by` ai/user, `focused`, `visible`, `hidden`), every pane (`kind`, split pane `path`, `opened_by`), `focused_pane`, `ai_hidden_tabs`, `git_view` (repo, base, compare, mode, `diff_file`), `selection`, `split_pane_cap`, `display_actions` left |
+| `margin_read_file` | read | any text file inside the root, `.env` included; refuses `.git/` and binary files, cuts at 200 KiB (at most 2 MiB) |
+| `margin_list_notes` | read | notes in the root or a subfolder, newest first, up to 200 |
+| `margin_open_file`, `margin_focus_file` | display | opens the file in a tab marked `source: 'claude'` and selects it in the tree |
+| `margin_open_diff` | display | `{path, base?}`: opens the file's tab on its Diff tab (`showDiff` in `gitStore.ts`); `base` (letters, digits, `._/@^~-`, at most 200, not starting with `-`) goes through `setBase`, like the owner picking it, so the Changes pane moves too; refused outside a git repository; a file with no change in the comparison shows as the file |
+| `margin_split_file` | display | `{path, direction: right\|below}`: opens a `SplitPane` beside the preview (`openSplitPane` in `dock.ts`); a file already split is shown again; refused at `MAX_SPLIT_PANES` (3, `panes.ts`, sent to the backend as `splitCap`) |
+| `margin_close_my_tab` | display | closes the AI's tab (shown or hidden, `closeAiTab` in `store.ts`) and split panes for the file; refused for a tab the owner opened or pinned and for a note with unsaved edits |
+
+Every display action checks its path like `margin_read_file` (`confine`: inside the root, symlinks resolved, `.git/`
+refused) plus `checked_file`: at most 4096 bytes, no control characters, a file and not a folder. A binary or very large
+file is shown, not read. The action then counts against the display rate limit and is emitted as the `bridge-open`
+event (`Display`, tagged by `action`: `open`, `diff`, `split`, `close`, with `path`, `background` and `base` or
+`direction`); `handleDisplay` in `bridge.ts` checks the path is under the root again and carries it out. A refused call
+never reaches the UI and uses no allowance; read-only tools use none either.
+
+Constants, all in `bridge.rs`: `DISPLAY_ACTIONS_PER_MINUTE` (60) over `DISPLAY_WINDOW` (60 s, a sliding window on a
+monotonic clock, `RateLimit`; one more is a tool error naming the wait), `MAX_SELECTION_BYTES` (8 KiB),
+`MAX_PATH_BYTES` (4096), `MAX_REF_CHARS` (200), and `MAX_REPORTED_ITEMS` (64 tabs, panes and unsaved notes) with
+`MAX_LABEL_BYTES` (256), which `UiState::bounded` applies to every UI report before it is stored.
+
+Background opens. The frontend reports `editingUnsaved` (the shown file is the note in the editor and it has unsaved
+edits, `editingUnsaved` in `store.ts`, or the editor shows unsaved, saving, conflict or error). While it is set, a
+display action carries `background: true` and the result says so; `handleDisplay` applies the same rule on its own.
+In the background a tab is added without becoming active (`openTabInBackground` in `tabs.ts`) and without moving the
+tree or history, a split pane is added `inactive`, and the note keeps the keyboard.
+
+Selection. `selectionDom.ts` reads the DOM selection inside an element with `data-sel-path` (the preview body, a split
+pane), with 1-based lines from the text before it in a code view (`pre.src`) or the note editor's textarea and no lines
+elsewhere, and `selection.ts` sends at most `SELECTION_SEND_CHARS` (one past 8 KiB) through `bridge_report_selection`,
+150 ms after it settles. The backend's `accept_selection` refuses a path outside the open folder (the same checks as a
+display action), cuts the text to `MAX_SELECTION_BYTES` on a character boundary with `truncated`, and keeps lines only
+when `1 <= start <= end`; a refused report clears the stored one, and its error names the path, never the text.
+`margin_get_state` returns it only while its file is under the current root. The selection is cleared when its file
+leaves the screen (another tab, a closed tab or pane). It lives in memory only, on both sides: never in localStorage,
+`bridge.json` or a log.
+
+The frontend reports its state with `bridge_report_state` (`bridgeSnapshot` in `bridge.ts`, pushed on every store
+change and polled every second for the editor and the dock) and reacts to the `bridge-open` event.
 
 AI presence. A call is recorded after auth and after the path and method checks, before the call runs: `handle`
 calls its `seen` callback with the call's name (the tool for `tools/call`, else the JSON-RPC method, else
