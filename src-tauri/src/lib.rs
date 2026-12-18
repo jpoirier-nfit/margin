@@ -790,6 +790,7 @@ mod tests {
         assert!(ok("tauri://localhost/", false));
         assert!(ok("tauri://localhost/index.html", false));
         assert!(ok("about:blank", false));
+        assert!(ok("about:srcdoc", false), "the PDF preview's wrapper");
         assert!(ok("http://localhost:1420/", true));
         assert!(!ok("http://localhost:1420/", false));
         assert!(!ok("http://localhost:3000/", true));

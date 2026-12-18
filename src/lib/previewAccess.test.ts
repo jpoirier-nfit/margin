@@ -11,7 +11,7 @@ vi.mock('./api', () => ({
   },
 }))
 
-const { checkPdf, mediaPath, pdfFrameLeft } = await import('./previewAccess')
+const { checkPdf, mediaAnswer, mediaPath, pdfWrapper } = await import('./previewAccess')
 const isPdf = (d: string) => d === 'pdf'
 
 describe('checkPdf', () => {
@@ -39,12 +39,17 @@ describe('checkPdf', () => {
   })
 })
 
-it.each([
-  [1, false],
-  [2, true],
-  [3, true],
-])('after %i loads the PDF frame has left the PDF: %s', (loads, left) => {
-  expect(pdfFrameLeft(loads)).toBe(left)
+describe('pdfWrapper', () => {
+  it('frames the PDF in a document whose policy loads margin-pdf: frames only and runs no script', () => {
+    const doc = pdfWrapper('margin-pdf://localhost/%2Fr%2Fd.pdf?v=1')
+    expect(doc).toContain(`<meta http-equiv="Content-Security-Policy" content="frame-src margin-pdf:; script-src 'none'">`)
+    expect(doc).toContain('<iframe src="margin-pdf://localhost/%2Fr%2Fd.pdf?v=1"></iframe>')
+    expect(doc).not.toContain('<script')
+  })
+
+  it('keeps the address inside its attribute', () => {
+    expect(pdfWrapper('margin-pdf://localhost/a"><script>x</script>&b')).toContain('<iframe src="margin-pdf://localhost/a&quot;><script>x</script>&amp;b"></iframe>')
+  })
 })
 
 describe('mediaPath', () => {
@@ -55,5 +60,16 @@ describe('mediaPath', () => {
       throw 'not an image, video or audio file'
     }
     expect(await mediaPath('/r/notes.png')).toBe(false)
+  })
+})
+
+describe('mediaAnswer', () => {
+  it.each([
+    ['the canonical path the backend returned', { path: '/r/link.png', named: '/real/a.png' }, '/r/link.png', '/real/a.png'],
+    ['false when the backend refused', { path: '/r/x.png', named: false }, '/r/x.png', false],
+    ['null while only another path has an answer', { path: '/r/old.png', named: '/r/old.png' }, '/r/new.png', null],
+    ['null before any answer', null, '/r/a.png', null],
+  ] as [string, { path: string; named: string | false } | null, string, string | false | null][])('is %s', (_, answer, path, want) => {
+    expect(mediaAnswer(answer, path)).toBe(want)
   })
 })

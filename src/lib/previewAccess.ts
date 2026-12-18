@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { api } from './api'
 
 /** The path a preview element names for `path`: the canonical path `allowMedia` returns for media (the asset scope
- *  holds that path only), `path` itself otherwise; null while asking, false when refused. */
-export function useMediaPath(path: string, media: boolean): string | false | null {
+ *  holds that path only), `path` itself otherwise; null while asking, false when refused. It asks again at each `rev`,
+ *  so a symlink pointed elsewhere or a file refused while half-written is named afresh. */
+export function useMediaPath(path: string, media: boolean, rev: number): string | false | null {
   const [answer, setAnswer] = useState<{ path: string; named: string | false } | null>(null)
   useEffect(() => {
     if (!media) return
@@ -12,10 +13,13 @@ export function useMediaPath(path: string, media: boolean): string | false | nul
     return () => {
       live = false
     }
-  }, [path, media])
-  if (!media) return path
-  return answer?.path === path ? answer.named : null
+  }, [path, media, rev])
+  return media ? mediaAnswer(answer, path) : path
 }
+
+/** The backend's answer for `path`, or null while it has answered only for another path. */
+export const mediaAnswer = (answer: { path: string; named: string | false } | null, path: string) =>
+  answer?.path === path ? answer.named : null
 
 /** The canonical path `allowMedia` returns for `path`, or false when the backend refuses it. */
 export const mediaPath = (path: string): Promise<string | false> => api.allowMedia(path).catch(() => false)
@@ -36,6 +40,10 @@ export async function checkPdf(path: string, rev: number, isPdf: (dump: string) 
   }
 }
 
-/** A PDF frame's load event: the first is the PDF; any later one means a link in it took the frame elsewhere, and the
- *  preview puts the PDF back. */
-export const pdfFrameLeft = (loads: number) => loads > 1
+/** The document the PDF preview frames: a script-free wrapper whose policy lets its one frame load `margin-pdf:` and
+ *  nothing else, so a link clicked in the PDF goes nowhere. The PDF frame itself has no sandbox attribute (WebKit shows
+ *  nothing in a sandboxed PDF frame); this policy is what stops its links. */
+export const pdfWrapper = (src: string) =>
+  `<!doctype html><meta http-equiv="Content-Security-Policy" content="frame-src margin-pdf:; script-src 'none'">` +
+  `<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style>` +
+  `<iframe src="${src.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe>`

@@ -8,7 +8,7 @@ import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
-import { checkPdf, pdfFrameLeft, useMediaPath, type PdfCheck } from '../lib/previewAccess'
+import { checkPdf, pdfWrapper, useMediaPath, type PdfCheck } from '../lib/previewAccess'
 import { GitTabs, useDiffShown } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
@@ -172,7 +172,7 @@ function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean
     }
   }, [path, rev])
   if (check === null) return <div className="empty">Loading…</div>
-  if (check.kind === 'pdf') return <PdfFrame src={check.src} title={path} />
+  if (check.kind === 'pdf') return <iframe className="pdf" srcDoc={pdfWrapper(check.src)} title={path} />
   if (check.kind === 'refused') return <div className="empty">This PDF cannot be shown: {check.reason}</div>
   return (
     <>
@@ -188,31 +188,10 @@ function PdfBody({ path, rev, zoom }: { path: string; rev: number; zoom: boolean
   )
 }
 
-/** The PDF frame. It has no sandbox (WebKit shows nothing in a sandboxed PDF frame), so a link clicked in the PDF
- *  is not followed: the frame goes back to the PDF. */
-function PdfFrame({ src, title }: { src: string; title: string }) {
-  const loads = useRef(0)
-  const [gen, setGen] = useState(0)
-  const [left, setLeft] = useState(false)
-  const onLoad = () => {
-    loads.current += 1
-    if (!pdfFrameLeft(loads.current)) return
-    loads.current = 0
-    setLeft(true)
-    setGen((g) => g + 1)
-  }
-  return (
-    <>
-      {left && <div className="note">Margin does not follow links inside a PDF.</div>}
-      <iframe key={gen} className="pdf" src={src} title={title} onLoad={onLoad} />
-    </>
-  )
-}
-
 /** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. */
 export function Body({ path, rev, zoom = false }: { path: string; rev: number; zoom?: boolean }) {
   const kind = kindOf(path)
-  const named = useMediaPath(path, kind === 'image' || kind === 'video' || kind === 'audio')
+  const named = useMediaPath(path, kind === 'image' || kind === 'video' || kind === 'audio', rev)
   if (named === null) return <div className="empty">Loading…</div>
   if (named === false) return <div className="empty">This file cannot be shown.</div>
   const src = `${api.assetUrl(named)}?v=${rev}`

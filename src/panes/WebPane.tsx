@@ -146,8 +146,7 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
     const off = listen<string>('web-pane-blocked', (e) => {
       const dock = getDock()
       const panes = (dock?.panels ?? []).map((p) => ({ id: p.id, visible: p.api.isVisible }))
-      const pdfFocused = document.activeElement instanceof HTMLIFrameElement && document.activeElement.classList.contains('pdf')
-      if (blockedNoticePane(panes, dock?.activePanel?.id, pdfFocused) === api.id) setNotice(String(e.payload))
+      if (blockedNoticePane(panes, dock?.activePanel?.id) === api.id) setNotice(String(e.payload))
     })
     return () => void off.then((f) => f(), () => undefined)
   }, [api])
