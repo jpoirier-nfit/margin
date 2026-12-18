@@ -1424,6 +1424,7 @@ mod tests {
         assert_eq!(reply["pane_model"]["path"], json!(a), "a model for another path is not this pane's");
         assert_eq!(reply["results"][0]["status"], "unknown");
 
+        assert_eq!(STATUSES, ["applied", "replaced", "cleared", "clamped", "not_shown", "refused", "skipped"], "the statuses the UI reports");
         for status in STATUSES.into_iter().chain(["drawn", "APPLIED", ""]) {
             rig.answer(move |r| Some(PaneReply {
                 model: Some(model_for(&r.path, 9100, 0)),
