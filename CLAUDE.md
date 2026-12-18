@@ -350,8 +350,10 @@ reason); the tool result says `unknown` for an operation the UI did not report.
 The pane model is Margin's own model, never pixels: `view` (`source`, `rendered` Markdown, `other` or `loading`),
 `total_lines`, `visible` lines (`approximate` outside the source view), `scroll_fraction`, the highlights and drawings
 by id (no note text or coordinates), counts and caps (100 highlights, 200 drawings, 2,000 points in all, `PANE_CAPS`
-in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carries once: they clear when `bridge_pane_reply` says a call
-took the answer, and stay for the next call when it had stopped waiting. The backend
+in `paneControl.ts`), `owner_scrolled` and `notices`, which a drive result carries once: each notice and owner scroll is stamped with a
+generation, an answer carries only the generations no earlier answer carried (two calls in flight do not both get
+them), and those clear when `bridge_pane_reply` says a call took the answer; when it had stopped waiting, the next
+answer carries them again. An owner scroll after an answer was built is stamped anew, so clearing that answer keeps it. The backend
 adds `fingerprint` (size, mtime, FNV-1a hash of the first 2 MiB of text, the same `fnv1a32` on both sides; read again
 only when the file's size, modification time, inode or change time changed, `PaneState::fingerprint`; at most 16
 cached) and

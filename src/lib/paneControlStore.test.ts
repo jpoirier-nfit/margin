@@ -73,6 +73,49 @@ describe('a bridge-pane request', () => {
     expect([second.model?.ownerScrolled, second.model?.notices]).toEqual([false, []])
   })
 
+  it('gives notices to one of two answers built before either reached the bridge, and clears them once', async () => {
+    mount()
+    ask([hl('gone', 15)])
+    store.paneLoaded(PATH, 'a\nb', 3, false, false)
+    store.paneOwnerScrolled(PATH)
+    const first = ask([hl('a', 1)], true, 11)
+    const second = ask([hl('b', 1)], true, 12)
+    expect(first.model?.notices).toHaveLength(2)
+    expect(first.model?.ownerScrolled).toBe(true)
+    expect([second.model?.ownerScrolled, second.model?.notices]).toEqual([false, []])
+    await vi.waitFor(() => expect(replies()).toHaveLength(3))
+    await vi.waitFor(() => expect(store.getPane(PATH)?.notices).toEqual([]))
+    expect(store.getPane(PATH)?.ownerScrolled).toBe(false)
+  })
+
+  it('keeps an owner scroll that came after the answer was built, for the next call', async () => {
+    mount()
+    store.paneOwnerScrolled(PATH)
+    const first = ask([hl('a', 1)], true, 21)
+    expect(first.model?.ownerScrolled).toBe(true)
+    store.paneOwnerScrolled(PATH)
+    await vi.waitFor(() => expect(replies()).toHaveLength(1))
+    await Promise.resolve()
+    expect(store.getPane(PATH)?.ownerScrolled).toBe(true)
+    const next = ask([hl('b', 1)], true, 22)
+    expect(next.model?.ownerScrolled).toBe(true)
+    expect(next.model?.notices).toEqual(['the owner scrolled the pane; visible says where it is now'])
+  })
+
+  it('hands the notices of an answer the bridge did not take to the next answer, even past one built in between', async () => {
+    mount()
+    store.paneOwnerScrolled(PATH)
+    tauri.taken = false
+    const lost = ask([hl('a', 1)], true, 31)
+    tauri.taken = true
+    const between = ask([hl('b', 1)], true, 32)
+    expect([lost.model?.ownerScrolled, between.model?.ownerScrolled]).toEqual([true, false])
+    await vi.waitFor(() => expect(replies()).toHaveLength(2))
+    await Promise.resolve()
+    expect(store.getPane(PATH)?.ownerScrolled).toBe(true)
+    expect(ask([hl('c', 1)], true, 33).model?.ownerScrolled).toBe(true)
+  })
+
   it('keeps the notices and the owner-scroll flag when the bridge no longer waits for the answer', async () => {
     mount()
     store.paneOwnerScrolled(PATH)

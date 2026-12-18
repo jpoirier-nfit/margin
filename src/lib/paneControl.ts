@@ -67,16 +67,27 @@ export interface Loaded {
   lengths: readonly number[]
 }
 
+/** A notice and the generation it was stamped with: a drive result says which generations it carried, and only those
+ *  are cleared once the bridge took it. */
+export interface Notice {
+  text: string
+  gen: number
+}
+
 export interface PaneModel {
   highlights: Highlight[]
   drawings: Drawing[]
   loaded: Loaded | null
   /** What changed under the pane since the last drive call: overlays dropped on reload, the owner's scroll. */
-  notices: string[]
+  notices: Notice[]
   ownerScrolled: boolean
+  /** The generation of the owner's last scroll, while `ownerScrolled`. */
+  scrolledGen: number
+  /** The last generation stamped on this model. */
+  gen: number
 }
 
-export const emptyPane = (): PaneModel => ({ highlights: [], drawings: [], loaded: null, notices: [], ownerScrolled: false })
+export const emptyPane = (): PaneModel => ({ highlights: [], drawings: [], loaded: null, notices: [], ownerScrolled: false, scrolledGen: 0, gen: 0 })
 
 export type View = 'source' | 'rendered' | 'other' | 'loading'
 
@@ -285,7 +296,14 @@ export function applyOps(m: PaneModel, ops: readonly PaneOp[], g: Geometry | nul
   return { model, results, scroll }
 }
 
-const pushNotices = (notices: readonly string[], more: readonly string[]) => [...notices, ...more].slice(-MAX_NOTICES)
+/** `texts` as notices of a new generation, keeping the last `MAX_NOTICES`. */
+function stamped(m: PaneModel, texts: readonly string[]): Pick<PaneModel, 'notices' | 'gen'> {
+  if (!texts.length) return { notices: m.notices, gen: m.gen }
+  const gen = m.gen + 1
+  return { gen, notices: [...m.notices, ...texts.map((text) => ({ text, gen }))].slice(-MAX_NOTICES) }
+}
+
+export const OWNER_SCROLL_NOTICE = 'the owner scrolled the pane; visible says where it is now'
 
 /** The pane loaded its file (again). When the text changed, highlights and line-anchored drawings whose lines no
  *  longer exist are dropped, each with a notice; the others keep their line numbers. A span highlight whose line got
@@ -316,13 +334,15 @@ export function reload(m: PaneModel, loaded: Loaded): PaneModel {
     notices.push(`drawing "${d.id}" dropped: line ${last} is gone after the file reloaded (${total} lines)`)
     return false
   })
-  return { ...m, loaded, highlights, drawings, notices: pushNotices(m.notices, notices) }
+  return { ...m, loaded, highlights, drawings, ...stamped(m, notices) }
 }
 
-/** The owner scrolled the pane: the next drive result says so. */
-export function ownerScroll(m: PaneModel): PaneModel {
-  if (m.ownerScrolled) return m
-  return { ...m, ownerScrolled: true, notices: pushNotices(m.notices, ['the owner scrolled the pane; visible says where it is now']) }
+/** The owner scrolled the pane: the next drive result says so. Once a result carried generations up to `carried`, a
+ *  scroll it already reported is stamped again, so clearing that result does not wipe this one. */
+export function ownerScroll(m: PaneModel, carried = 0): PaneModel {
+  if (m.ownerScrolled && m.scrolledGen > carried) return m
+  const { notices, gen } = stamped({ ...m, notices: m.notices.filter((n) => n.text !== OWNER_SCROLL_NOTICE) }, [OWNER_SCROLL_NOTICE])
+  return { ...m, notices, gen, ownerScrolled: true, scrolledGen: gen }
 }
 
 /** How long the scroll events of a scroll the AI asked for may keep arriving: a smooth scroll animates, and a window the
@@ -360,15 +380,13 @@ export function ownerScrolledBy(w: ScrollWatch, seen: ScrollSeen): { owner: bool
   return { owner: true, next: { ...size, ai: null } }
 }
 
-/** Once the bridge took a drive result (`said`), the notices it carried and its owner-scroll flag start over; a notice
- *  that came after it stays for the next call. */
-export function told(m: PaneModel, said: { notices: readonly string[]; ownerScrolled: boolean }): PaneModel {
-  const notices = [...m.notices]
-  for (const n of said.notices) {
-    const at = notices.indexOf(n)
-    if (at >= 0) notices.splice(at, 1)
-  }
-  const ownerScrolled = m.ownerScrolled && !said.ownerScrolled
+const carriedBy = (gen: number, from: number, upTo: number) => gen > from && gen <= upTo
+
+/** Once the bridge took a drive result that carried the generations after `from` up to `upTo`, those notices and that
+ *  owner scroll start over; anything stamped before (another result carries it) or after stays. */
+export function told(m: PaneModel, from: number, upTo: number): PaneModel {
+  const notices = m.notices.filter((n) => !carriedBy(n.gen, from, upTo))
+  const ownerScrolled = m.ownerScrolled && !carriedBy(m.scrolledGen, from, upTo)
   return notices.length === m.notices.length && ownerScrolled === m.ownerScrolled ? m : { ...m, notices, ownerScrolled }
 }
 
@@ -377,8 +395,9 @@ const lineSpan = (d: Drawing): { line: number | null; toLine: number | null } =>
   return lines.length ? { line: Math.min(...lines), toLine: Math.max(...lines) } : { line: null, toLine: null }
 }
 
-/** The model as the backend stores it (`PaneModel` in `pane_control.rs`): no line text, no point coordinates. */
-export function paneReport(path: string, m: PaneModel, g: Geometry | null, seq: number, top = g?.scrollTop ?? 0) {
+/** The model as the backend stores it (`PaneModel` in `pane_control.rs`): no line text, no point coordinates; only
+ *  the notices and owner scroll stamped after generation `from`. */
+export function paneReport(path: string, m: PaneModel, g: Geometry | null, seq: number, top = g?.scrollTop ?? 0, from = 0) {
   const total = totalLines(m)
   const max = g ? maxTop(g) : 0
   return {
@@ -393,8 +412,8 @@ export function paneReport(path: string, m: PaneModel, g: Geometry | null, seq: 
     drawings: m.drawings.map((d) => ({ id: d.id, shape: d.shape, anchor: d.anchor, colour: d.colour, ...lineSpan(d), points: d.points.length })),
     points: pointsIn(m.drawings),
     caps: PANE_CAPS,
-    ownerScrolled: m.ownerScrolled,
-    notices: m.notices,
+    ownerScrolled: m.ownerScrolled && m.scrolledGen > from,
+    notices: m.notices.filter((n) => n.gen > from).map((n) => n.text),
   }
 }
 export type PaneReport = ReturnType<typeof paneReport>

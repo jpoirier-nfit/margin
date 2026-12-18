@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AI_SCROLL_WINDOW_MS, applyOp, applyOps, ownerScrolledBy, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, told, visibleLines,
+  AI_SCROLL_WINDOW_MS, applyOp, OWNER_SCROLL_NOTICE, applyOps, ownerScrolledBy, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, told, visibleLines,
   type Geometry, type PaneModel, type PaneOp, type ScrollWatch,
 } from './paneControl'
 
@@ -19,6 +19,7 @@ const arrow = (id: string, from: number, to: number): PaneOp => ({
 const poly = (id: string, n: number): PaneOp => ({
   op: 'draw', id, shape: 'polyline', anchor: 'pane', points: Array.from({ length: n }, (_, i) => ({ x: (i % 10) / 10, y: 0.5 })), colour: 'blue', width: 1, text: null,
 })
+const texts = (m: PaneModel) => m.notices.map((n) => n.text)
 const scroll = (target: Extract<PaneOp, { op: 'scroll' }>['target'], smooth = false): PaneOp => ({ op: 'scroll', target, smooth })
 
 describe('fnv1a32', () => {
@@ -213,7 +214,7 @@ describe('reload', () => {
     const r = reload(m, loadedOf(shorter, shorter.length, false, false))
     expect(r.highlights.map((h) => h.id)).toEqual(['keep'])
     expect(r.drawings.map((d) => d.id)).toEqual(['arrow-keep', 'pane'])
-    expect(r.notices).toEqual([
+    expect(texts(r)).toEqual([
       'highlight "gone" dropped: line 9 is gone after the file reloaded (5 lines)',
       'drawing "arrow-gone" dropped: line 8 is gone after the file reloaded (5 lines)',
     ])
@@ -229,7 +230,7 @@ describe('reload', () => {
     const text = 'line 1\nlin\nx'
     const r = reload(m, loadedOf(text, text.length, false, false))
     expect(r.highlights.map((h) => [h.id, h.startCol, h.endCol])).toEqual([['fits', 1, 3], ['cut', 2, 3]])
-    expect(r.notices).toEqual([
+    expect(texts(r)).toEqual([
       'highlight "cut" cut to end_col 3: line 2 is shorter after the file reloaded',
       'highlight "gone" dropped: line 2 has 3 characters after the file reloaded, fewer than start_col 5',
       'highlight "edge" dropped: line 2 has 3 characters after the file reloaded, fewer than start_col 4',
@@ -242,11 +243,11 @@ describe('reload', () => {
     const m = applyOp(loadedPane(), hl('a', 10), null).model
     expect(reload(m, loadedOf(TEN, TEN.length, false, false)).highlights).toHaveLength(1)
     let many = loadedPane()
-    for (let i = 0; i < 15; i++) many = { ...many, notices: [...many.notices, `n${i}`] }
+    for (let i = 0; i < 15; i++) many = { ...many, notices: [...many.notices, { text: `n${i}`, gen: 0 }] }
     many = applyOp(many, hl('x', 10), null).model
     const r = reload(many, loadedOf('one', 3, false, false))
     expect(r.notices).toHaveLength(10)
-    expect(r.notices[r.notices.length - 1]).toContain('highlight "x" dropped')
+    expect(r.notices[r.notices.length - 1].text).toContain('highlight "x" dropped')
   })
 })
 
@@ -254,10 +255,35 @@ describe('owner scroll and the report', () => {
   it('flags an owner scroll once with a notice, and clears both once told', () => {
     const m = ownerScroll(ownerScroll(loadedPane()))
     expect([m.ownerScrolled, m.notices.length]).toEqual([true, 1])
-    expect(told(m, { notices: m.notices, ownerScrolled: true })).toMatchObject({ ownerScrolled: false, notices: [] })
-    const later = { ...m, notices: [...m.notices, 'highlight "h" dropped: later'] }
-    expect(told(later, { notices: m.notices, ownerScrolled: true })).toMatchObject({ ownerScrolled: false, notices: ['highlight "h" dropped: later'] })
-    expect(told(m, { notices: [], ownerScrolled: false })).toBe(m)
+    expect(told(m, 0, m.gen)).toMatchObject({ ownerScrolled: false, notices: [] })
+    expect(told(m, m.gen, m.gen)).toBe(m)
+  })
+
+  it('clears only the generations a result carried: an earlier or a later notice stays, even with the same text', () => {
+    const shorter = (m: PaneModel) => reload(m, loadedOf('a', 1, false, false))
+    const one = shorter(applyOp(loadedPane(), hl('x', 5), null).model)
+    // Highlight "x" on line 5 is dropped by the first reload: two notices with the same text and different generations.
+    const again = shorter(applyOp(reload(one, loadedOf(TEN, TEN.length, false, false)), hl('x', 5), null).model)
+    expect(texts(again)).toEqual([texts(one)[0], texts(one)[0]])
+    const [g1, g2] = again.notices.map((n) => n.gen)
+    expect(g2).toBeGreaterThan(g1)
+    expect(texts(told(again, 0, g1))).toEqual([texts(one)[0]])
+    expect(told(again, 0, g1).notices[0].gen).toBe(g2)
+    expect(texts(told(again, g1, g2))).toEqual([texts(one)[0]])
+    expect(told(again, g1, g2).notices[0].gen).toBe(g1)
+    const scrolled = ownerScroll(again)
+    expect(told(scrolled, 0, g2)).toMatchObject({ ownerScrolled: true })
+    expect(told(scrolled, 0, scrolled.scrolledGen).ownerScrolled).toBe(false)
+    expect(paneReport('/p', scrolled, null, 1, 0, g2)).toMatchObject({ ownerScrolled: true, notices: [OWNER_SCROLL_NOTICE] })
+    expect(paneReport('/p', scrolled, null, 1, 0, scrolled.scrolledGen)).toMatchObject({ ownerScrolled: false, notices: [] })
+  })
+
+  it('stamps an owner scroll again once a result carried the last one, and not before', () => {
+    const m = ownerScroll(loadedPane())
+    expect(ownerScroll(m, 0)).toBe(m)
+    const after = ownerScroll(m, m.scrolledGen)
+    expect(after.scrolledGen).toBeGreaterThan(m.scrolledGen)
+    expect(texts(after)).toEqual([OWNER_SCROLL_NOTICE])
   })
 
   it('reports what the backend stores, without line text or coordinates', () => {

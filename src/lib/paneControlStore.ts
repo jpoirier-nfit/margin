@@ -25,6 +25,8 @@ export interface PaneReply {
 const models = new Map<string, PaneModel>()
 const seqs = new Map<string, number>()
 const handles = new Map<string, PaneHandle>()
+/** The generation each pane's drive results carried notices up to, taken or still on their way to the bridge. */
+const carried = new Map<string, number>()
 const listeners = new Set<() => void>()
 let seq = 0
 
@@ -52,7 +54,9 @@ export function paneMedia(path: string, size: number, mtimeMs = 0) {
 }
 
 export function paneOwnerScrolled(path: string) {
-  set(path, ownerScroll(models.get(path) ?? emptyPane()))
+  const m = models.get(path) ?? emptyPane()
+  const next = ownerScroll(m, carried.get(path) ?? 0)
+  if (next !== m || !models.has(path)) set(path, next)
 }
 
 /** The pane was measured again: its report (visible lines, view) may differ. */
@@ -76,6 +80,7 @@ export function prunePanes(keep: (path: string) => boolean) {
     if (!keep(path)) {
       models.delete(path)
       seqs.delete(path)
+      carried.delete(path)
       gone = true
     }
   if (gone) notify()
@@ -87,31 +92,37 @@ export const paneReports = (): PaneReport[] =>
 /**
  * Carries out a `bridge-pane` request: checks again that `path` is a split pane the AI opened (`isAiPane`), applies the
  * operations to its model in one change (one render), scrolls the pane, and answers the bridge with the model after it
- * all, notices and the owner-scroll flag included. Those start over only once the bridge says it took the answer, so
- * when the call already gave up waiting the AI still learns of them on its next call.
+ * all, with the notices and owner scroll no earlier answer carried. Those start over only once the bridge says it took
+ * the answer; when the call had already given up waiting, the next answer carries them again.
  */
 export function handlePaneRequest(req: PaneRequest, isAiPane: (path: string) => boolean): PaneReply {
   const ok = req && typeof req.id === 'number' && typeof req.path === 'string' && Array.isArray(req.ops) && isAiPane(req.path)
-  const reply: PaneReply = ok ? run(req) : { error: 'the pane is closed' }
+  const ran = ok ? run(req) : null
+  const reply: PaneReply = ran?.reply ?? { error: 'the pane is closed' }
   if (req && typeof req.id === 'number')
     void invoke<boolean>('bridge_pane_reply', { id: req.id, reply })
       .then((taken) => {
+        if (!ran) return
         const m = models.get(req.path)
-        if (taken !== true || !reply.model || !m) return
-        const after = told(m, reply.model)
-        if (after !== m) set(req.path, after)
+        if (taken !== true) carried.set(req.path, Math.min(carried.get(req.path) ?? 0, ran.from))
+        else if (m) {
+          const after = told(m, ran.from, ran.upTo)
+          if (after !== m) set(req.path, after)
+        }
       })
       .catch(() => {})
   return reply
 }
 
-function run(req: PaneRequest): PaneReply {
+function run(req: PaneRequest): { reply: PaneReply; from: number; upTo: number } {
   const handle = handles.get(req.path)
   const geo = handle?.geometry() ?? null
   const { model, results, scroll } = applyOps(models.get(req.path) ?? emptyPane(), req.ops, geo, req.stopOnError !== false)
   if (scroll && handle) handle.scrollTo(scroll.top, scroll.smooth)
   set(req.path, model)
-  return { model: paneReport(req.path, model, geo, seqs.get(req.path) ?? 0, scroll?.top), results }
+  const from = carried.get(req.path) ?? 0
+  carried.set(req.path, Math.max(from, model.gen))
+  return { reply: { model: paneReport(req.path, model, geo, seqs.get(req.path) ?? 0, scroll?.top, from), results }, from, upTo: model.gen }
 }
 
 let lastReport = ''
