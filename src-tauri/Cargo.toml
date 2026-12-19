@@ -1,6 +1,6 @@
 [package]
 name = "margin"
-version = "0.2.1"
+version = "0.3.0"
 description = "A read-only macOS app for reviewing files and what AI workflows changed"
 authors = ["jpoirier-nfit"]
 license = "MIT"
