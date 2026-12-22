@@ -171,6 +171,18 @@ export async function perform(root: string, action: FileAction, pane: string | n
   action = withTopLevel(action)
   set({ busy: true })
   try {
+    if (action.op === 'trash') {
+      // A row whose file was removed outside Margin (Finder, a shell) is dropped instead of failing.
+      const paths = action.paths
+      const present = await Promise.all(paths.map((p) => api.stat(p).then(() => true, () => false)))
+      const gone = paths.filter((_, i) => !present[i])
+      if (gone.length) {
+        onFsChanged(gone)
+        void pruneMissingTabs()
+        action = { ...action, paths: paths.filter((_, i) => present[i]) }
+        if (!action.paths.length) return { kind: 'trash', items: [] }
+      }
+    }
     await saveNotesFirst([action])
     const record = await run(action, root)
     const done = record.items.filter((i) => i.to !== null).length
