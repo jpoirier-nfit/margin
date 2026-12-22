@@ -68,8 +68,14 @@ require('node:http')
   .listen(8082, '127.0.0.1')
 ```
 
-## When Margin has web panes
+## Showing the page in a web pane
 
-Web panes are planned work (see the backlog in [MAINTAINING.md](MAINTAINING.md)). In their design the owner adds a
-page once as a bookmark in Settings and opens it in a pane beside the files, and the agent gets no tool that opens,
-reads or drives a web pane. Until they merge, none of this works in Margin.
+Margin has web panes ([WEB-PANES.md](WEB-PANES.md)). The owner adds the page once as a bookmark under Settings, Web
+panes (a name and an address such as `http://127.0.0.1:8080/`), then opens it in a pane beside the preview.
+
+- A web pane takes only `http://` or `https://` addresses on `127.0.0.1` or `localhost`, written exactly that way,
+  on any port. A page that follows the convention above passes.
+- The page runs in a sandboxed frame: it cannot call Margin, read the owner's files or reach the Claude bridge, and
+  a navigation or redirect off the allowed addresses is blocked.
+- The agent has no tool that opens, reads or drives a web pane, and Margin's agent prompt does not mention web
+  panes. Tell the owner the address and ask them to add it under Settings, Web panes, or to open it in a browser.
