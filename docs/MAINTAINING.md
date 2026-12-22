@@ -81,7 +81,7 @@ it in writing.
 | add a filesystem or git query | CLAUDE.md "Rules": `fs_ops.rs` or `git_ops.rs` (through `Git`) with a test, a thin `async` command in `lib.rs`, a wrapper in `lib/api.ts` |
 | change what a web pane may show or do | section 1 table; CLAUDE.md "Web panes get no IPC"; `lib/webUrl.ts` with `webUrlCases.json` and `web_pane.rs` together; `WEB_FRAME_SANDBOX`; [WEB-PANES.md](WEB-PANES.md). Widening the allowlist or the sandbox needs the owner. |
 | add a persisted setting | CLAUDE.md "Persisted state"; `lib/persisted.ts` and its tests; a reshape needs a new key version |
-| change the updater | CLAUDE.md "Network" and "Running and shipping"; `release_update.rs` (logic, tested with fakes), `release_sys.rs` (real tools, ignored tests), `UpdateBar.tsx`, `lib/releaseUpdate.ts` |
+| change the updater | CLAUDE.md "Network" and "Running and shipping"; `release_update.rs` (logic, tested with fakes), `release_sys.rs` (real tools, ignored tests), `UpdateBar.tsx`, `lib/releaseUpdate.ts`; the AI's `margin_check_for_updates` (`bridge.rs` `Display::CheckUpdate`, `lib/updateRequest.ts`, `aiMayCheck`) only starts the button's check and must never reach `install_release` |
 | change the release | CLAUDE.md "Releasing"; `.github/workflows/cut-release.yml`, `release.yml`, `scripts/release-lib.sh`, `scripts/bump-version.sh`, and the step tests `scripts/test-cut-release.sh` |
 
 ## 3. Build, run and check

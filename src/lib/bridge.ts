@@ -13,6 +13,7 @@ import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
 import { dropSelectionUnlessShown } from './selection'
 import { handlePaneRequest, prunePanes, pushPaneReports, subscribePanes, type PaneRequest } from './paneControlStore'
 import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
+import { requestUpdateCheck } from './updateRequest'
 
 const DEBOUNCE_MS = 300
 
@@ -108,10 +109,10 @@ export function openFromBridge(path: string, background = false) {
   openFile(path, true, 'claude', background)
 }
 
-/** A display action from the bridge (the `bridge-open` event). */
+/** A display action from the bridge (the `bridge-open` event). `check_update` carries no path. */
 export interface DisplayRequest {
-  action?: 'open' | 'diff' | 'split' | 'close'
-  path: string
+  action?: 'open' | 'diff' | 'split' | 'close' | 'check_update'
+  path?: string
   /** The repository holding `path`, for `diff`. */
   repo?: string
   base?: string | null
@@ -126,6 +127,8 @@ export interface DisplayRequest {
  * the AI opened.
  */
 export function handleDisplay(req: DisplayRequest) {
+  // margin_check_for_updates: the toolbar runs its own Check for update; the owner installs from its dialog or not.
+  if (req?.action === 'check_update') return requestUpdateCheck()
   const app = getApp()
   if (typeof req?.path !== 'string' || !app.root || !isUnder(app.root, req.path)) return
   const path = req.path

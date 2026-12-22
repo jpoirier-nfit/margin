@@ -54,6 +54,10 @@ export function releaseLabel(s: ReleaseState): string | null {
 /** A check or an install is running, so another click does nothing. */
 export const isBusy = (s: ReleaseState) => s.kind === 'checking' || s.kind === 'working'
 
+/** Whether an AI request may start a check: not while one runs, an install runs, the Install dialog is open or an
+ *  install waits for a restart. The check only ever leads to the dialog; it never installs. */
+export const aiMayCheck = (s: ReleaseState) => s.kind === 'idle' || s.kind === 'upToDate' || s.kind === 'failed'
+
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : String(e))
 
 /** A `release-update` progress event; it only moves an install that is running. */

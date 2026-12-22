@@ -266,6 +266,9 @@ pub enum Display {
     Diff { path: String, repo: String, base: Option<String>, background: bool },
     Split { path: String, direction: SplitDirection, background: bool },
     Close { path: String },
+    /// `margin_check_for_updates`: the toolbar runs its own Check for update and shows its dialog. It carries
+    /// nothing, and the UI has no way from here to install: Install is the owner's click in that dialog.
+    CheckUpdate,
 }
 
 #[derive(Clone)]
@@ -535,6 +538,7 @@ Show, do not paste:
 - a file the owner has open or names: margin_read_file
 - notes (.md, .markdown, .txt): margin_list_notes, then margin_read_file
 - a tab or pane of yours, when done: margin_close_my_tab
+- a Margin update check: margin_check_for_updates
 
 In a split pane you opened, point at what you mean: margin_pane_scroll, margin_pane_highlight, margin_pane_draw, \
 margin_pane_batch, margin_pane_read to read it back. Results are Margin's pane model (lines, scroll, overlays), not \
@@ -668,9 +672,19 @@ fn base_tool_definitions() -> Value {
             "description": display("Use it when a tab or pane you opened is no longer useful. Closes the preview tab, hidden AI tab or split pane the AI opened for this file, also when the file is gone. Never closes a tab the owner opened or pinned, a note tab with unsaved edits or the note the owner has open in the editor (a split pane of that file still closes)."),
             "inputSchema": {"type": "object", "properties": {"path": file_arg}, "required": ["path"]},
             "annotations": hand
+        },
+        {
+            "name": "margin_check_for_updates",
+            "title": "Check for a Margin update",
+            "description": display(&format!("Use it when the owner asks you to check for a Margin update. Runs Margin's own Check for update, as if the owner clicked it: Margin asks GitHub for the latest published release and, if it is newer, shows its Install dialog. It never downloads or installs; only the owner's Install click in that dialog does. A copy built from a local checkout refuses in its toolbar, since its check would build and install. {UPDATE_RESULT_NOTE}")),
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": hand
         }
     ])
 }
+
+/// What a `margin_check_for_updates` result cannot say.
+const UPDATE_RESULT_NOTE: &str = "The result does not say whether an update exists; ask the owner what the toolbar shows.";
 
 enum ToolFailure {
     /// An unknown tool: a JSON-RPC error.
@@ -714,6 +728,14 @@ fn call_tool(params: &Value, shared: &Shared, show: &dyn Fn(&Display)) -> Result
             shared.limit.lock().map_err(|e| e.to_string())?.take(Instant::now())?;
             show(&action);
             display_result(&action)
+        }
+        "margin_check_for_updates" => {
+            if let Some(extra) = args.as_object().and_then(|o| o.keys().next()) {
+                return Err(ToolFailure::Tool(format!("{extra}: not an argument here; this tool takes none")));
+            }
+            shared.limit.lock().map_err(|e| e.to_string())?.take(Instant::now())?;
+            show(&Display::CheckUpdate);
+            json!({"requested": true, "note": format!("Asked Margin to run its Check for update. Installing is the owner's click in its dialog. {UPDATE_RESULT_NOTE}")})
         }
         _ => return Err(ToolFailure::Protocol(format!("Unknown tool: {name}"))),
     };
@@ -1697,7 +1719,7 @@ mod tests {
 
     /// Every tool the bridge offers, in order: its name, whether it changes the display, its required
     /// arguments and its optional ones. A new tool is added here on purpose or this test fails.
-    const PINNED_TOOLS: [(&str, bool, &[&str], &[&str]); 13] = [
+    const PINNED_TOOLS: [(&str, bool, &[&str], &[&str]); 14] = [
         ("margin_get_state", false, &[], &["recent"]),
         ("margin_read_file", false, &["path"], &["max_bytes"]),
         ("margin_open_file", true, &["path"], &[]),
@@ -1706,6 +1728,7 @@ mod tests {
         ("margin_open_diff", true, &["path"], &["base"]),
         ("margin_split_file", true, &["path", "direction"], &[]),
         ("margin_close_my_tab", true, &["path"], &[]),
+        ("margin_check_for_updates", true, &[], &[]),
         ("margin_pane_scroll", true, &["path"], &["line", "fraction", "edge", "smooth"]),
         ("margin_pane_highlight", true, &["path"], &["action", "id", "line", "to_line", "start_col", "end_col", "colour", "note"]),
         ("margin_pane_draw", true, &["path"], &["action", "id", "shape", "anchor", "points", "colour", "width", "text"]),
@@ -1718,7 +1741,7 @@ mod tests {
     const PANE_DRIVE_TOOLS: [&str; 4] = ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch"];
 
     /// When each tool is for: the sentence its description opens with, after "Read-only." or `DISPLAY_NOTE`.
-    const PINNED_USE: [(&str, &str); 13] = [
+    const PINNED_USE: [(&str, &str); 14] = [
         ("margin_get_state", "Call it first, and before you answer about what the owner is looking at or ask which file they mean."),
         ("margin_read_file", "Use it to read a file the owner has open or names instead of asking them to paste it."),
         ("margin_open_file", "Use it to show the owner a file you changed or are talking about instead of pasting it into the chat."),
@@ -1727,6 +1750,7 @@ mod tests {
         ("margin_open_diff", "Use it after you finish a change, so the owner reviews the diff in Margin instead of in the chat."),
         ("margin_split_file", "Use it to show a second file beside the one in the preview, such as a test next to its code."),
         ("margin_close_my_tab", "Use it when a tab or pane you opened is no longer useful."),
+        ("margin_check_for_updates", "Use it when the owner asks you to check for a Margin update."),
         ("margin_pane_scroll", "Use it to bring the lines you are talking about into view in your split pane."),
         ("margin_pane_highlight", "Use it to mark the lines or the part of a line you mean in your split pane."),
         ("margin_pane_draw", "Use it to point at something in your split pane with an arrow, a box, an underline, a freehand line or a text label."),
@@ -1747,7 +1771,7 @@ mod tests {
         let pinned: Vec<_> = PINNED_TOOLS.iter().map(|t| t.0).collect();
         assert_eq!(names, pinned);
         let display: Vec<_> = PINNED_TOOLS.iter().filter(|t| t.1).map(|t| t.0).collect();
-        assert_eq!(display, [&DISPLAY_TOOLS[..], &PANE_DRIVE_TOOLS[..]].concat());
+        assert_eq!(display, [&DISPLAY_TOOLS[..], &["margin_check_for_updates"][..], &PANE_DRIVE_TOOLS[..]].concat());
         let used: Vec<_> = PINNED_USE.iter().map(|t| t.0).collect();
         assert_eq!(used, pinned);
         for (tool, ((name, changes_display, required, optional), (_, use_when))) in tools.iter().zip(PINNED_TOOLS.into_iter().zip(PINNED_USE)) {
@@ -2618,6 +2642,38 @@ mod tests {
         let diff = Display::Diff { path: "/r/a".into(), repo: "/r".into(), base: Some("main".into()), background: false };
         assert_eq!(serde_json::to_value(diff).unwrap(), json!({"action": "diff", "path": "/r/a", "repo": "/r", "base": "main", "background": false}));
         assert_eq!(serde_json::to_value(Display::Close { path: "/r/a".into() }).unwrap(), json!({"action": "close", "path": "/r/a"}));
+        assert_eq!(serde_json::to_value(Display::CheckUpdate).unwrap(), json!({"action": "check_update"}));
+    }
+
+    #[test]
+    fn check_for_updates_only_asks_the_toolbar_takes_no_arguments_and_counts_as_a_display_action() {
+        // No open folder needed: the check is about Margin, not a file.
+        let ui = Shared::default();
+        for args in [json!({}), Value::Null] {
+            let (reply, shown) = hand(&ui, "margin_check_for_updates", args);
+            assert_eq!(shown, [Display::CheckUpdate]);
+            let out = &reply["result"]["structuredContent"];
+            assert_eq!(out["requested"], true);
+            assert!(out["note"].as_str().unwrap().contains("Installing is the owner's click"), "{out}");
+        }
+        for extra in [json!({"install": true}), json!({"tag": "v9.9.9"}), json!({"url": "https://example.com/x.dmg"})] {
+            let (reply, shown) = hand(&ui, "margin_check_for_updates", extra.clone());
+            assert!(is_tool_error(&reply) && shown.is_empty(), "{extra}");
+            assert!(error_text(&reply).contains("not an argument here"), "{reply}");
+        }
+        let description = tool_definitions().as_array().unwrap().iter().find(|t| t["name"] == "margin_check_for_updates").unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(description.contains("It never downloads or installs"), "{description}");
+
+        let (_d, root, _o) = hands_root();
+        let full = ui_for(&root);
+        for _ in 0..DISPLAY_ACTIONS_PER_MINUTE {
+            assert!(!is_tool_error(&hand(&full, "margin_check_for_updates", json!({})).0));
+        }
+        let (reply, shown) = hand(&full, "margin_check_for_updates", json!({}));
+        assert!(is_tool_error(&reply) && shown.is_empty(), "the 61st in a minute");
     }
 
     #[test]

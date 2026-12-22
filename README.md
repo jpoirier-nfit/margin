@@ -116,6 +116,11 @@ case that the new copy is already in place and the old one cannot be kept, the m
 copy is. The copy it replaced is kept in `~/Library/Application Support/Margin/previous/Margin.app`: to go
 back, quit Margin and move that over Margin in Applications.
 
+A connected AI can start the same check with the `margin_check_for_updates` tool (at most 60 display actions a
+minute, shared with the other display tools). It only runs Check for update and shows the same dialog; nothing
+is downloaded or installed until you click **Install**. A copy built from a local checkout ignores the request
+and says so in the toolbar, because its check builds and installs `main` without asking.
+
 Margin must be in a folder you can write to (your Applications folder on an admin account), not on the .dmg
 or another disk under `/Volumes/`. If macOS refuses the replacement, allow Margin under **System Settings >
 Privacy & Security > App Management**, or install the new .dmg by hand. Releases are not notarized by Apple,
