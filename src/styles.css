@@ -463,3 +463,7 @@ button.primary:hover { filter: brightness(1.08); }
 .pane-overlay { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .pane-overlay-pane { width: 100%; height: 100%; overflow: hidden; }
 .pane-overlay-text { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-weight: 600; }
+/* A highlight the AI just added flashes twice over about a second, then stays as drawn. */
+.pane-pulse { animation: pane-pulse 1s ease-in-out 1; }
+@keyframes pane-pulse { 0%, 50%, 100% { opacity: 1; } 25%, 75% { opacity: 0.2; } }
+@media (prefers-reduced-motion: reduce) { .pane-pulse { animation: none; } }

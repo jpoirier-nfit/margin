@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
-import { AI_SCROLL_WINDOW_MS, ownerScrolledBy, PALETTE, TAB_SIZE, type Colour, type Geometry, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type ScrollWatch, type View } from '../lib/paneControl'
+import { AI_SCROLL_WINDOW_MS, ownerScrolledBy, PALETTE, TAB_SIZE, type Colour, type Geometry, type Highlight, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type ScrollWatch, type View } from '../lib/paneControl'
 import { getPane, paneOwnerScrolled, paneViewChanged, registerPane, subscribePanes } from '../lib/paneControlStore'
 
 /** Where the source view's text sits in the scrolled content, in CSS pixels, plus the pane's size. */
@@ -21,10 +21,29 @@ export interface Measured {
   paneHeight: number
 }
 
-export type Item =
+export type Item = (
   | { kind: 'rect'; key: string; x: number; y: number; w: number; h: number; colour: string; fill: number; stroke: number }
   | { kind: 'path'; key: string; d: string; colour: string; width: number; fill: boolean }
   | { kind: 'text'; key: string; x: number; y: number; text: string; colour: string; size: number }
+) & { pulse?: boolean }
+
+/** How long a highlight the AI just added pulses (`.pane-pulse` in styles.css runs this long). */
+export const PULSE_MS = 1000
+/** When each highlight was first drawn. A highlight op makes a new object, so the same object is the same highlight;
+ *  shared by every pane so a remount or a re-render does not pulse it again. */
+const firstDrawn = new WeakMap<Highlight, number>()
+
+/** The ids of `highlights` first drawn less than `PULSE_MS` before `now`; the ones not seen before count as drawn now.
+ *  Time-based rather than once-only, so asking twice in one render (React's strict mode) gives the same answer. */
+export function freshHighlights(highlights: readonly Highlight[], now: number, seen: WeakMap<Highlight, number> = firstDrawn): Set<string> {
+  const out = new Set<string>()
+  for (const h of highlights) {
+    let at = seen.get(h)
+    if (at === undefined) seen.set(h, (at = now))
+    if (now - at < PULSE_MS) out.add(h.id)
+  }
+  return out
+}
 
 /** A palette name to its colour. Anything else, which the backend never sends, draws grey. */
 export const colourOf = (c: Colour | string): string => (Object.prototype.hasOwnProperty.call(PALETTE, c) ? PALETTE[c as Colour] : PALETTE.grey)
@@ -87,9 +106,10 @@ function head(from: [number, number], to: [number, number], width: number): { d:
 /**
  * The shapes to draw for `model`: `lines` in the scrolled content's coordinates (they move with the text), `pane` in
  * the pane's own (they stay put while it scrolls). Line anchors are drawn only in the source view, where each file line
- * is one row of known height; a column is a character, measured in the monospace cells the text takes.
+ * is one row of known height; a column is a character, measured in the monospace cells the text takes. The shapes of
+ * a highlight whose id is in `pulse` are marked to pulse.
  */
-export function layout(model: PaneModel, m: Measured | null): { lines: Item[]; pane: Item[] } {
+export function layout(model: PaneModel, m: Measured | null, pulse: ReadonlySet<string> = new Set()): { lines: Item[]; pane: Item[] } {
   const lines: Item[] = []
   const pane: Item[] = []
   if (!m) return { lines, pane }
@@ -105,6 +125,7 @@ export function layout(model: PaneModel, m: Measured | null): { lines: Item[]; p
 
   if (g)
     for (const h of model.highlights) {
+      const from = lines.length
       const colour = colourOf(h.colour)
       const y = rowTop(h.line)
       if (h.startCol !== null && h.endCol !== null) {
@@ -119,6 +140,7 @@ export function layout(model: PaneModel, m: Measured | null): { lines: Item[]; p
         lines.push({ kind: 'rect', key: `h:${h.id}:bar`, x: r1(x), y: r1(y), w: 3, h: r1(h2), colour, fill: 0.9, stroke: 0 })
       }
       if (h.note) label(`h:${h.id}:note`, xAt(h.line, model.loaded?.lengths[h.line - 1] ?? 0) + 2 * g.charWidth, y + g.lineHeight * 0.78, h.note, colour, noteSize, lines)
+      if (pulse.has(h.id)) for (let i = from; i < lines.length; i++) lines[i].pulse = true
     }
 
   for (const d of model.drawings) {
@@ -164,15 +186,16 @@ export function OverlaySvg({ items, layer }: { items: Item[]; layer: 'lines' | '
   return (
     <svg className={`pane-overlay pane-overlay-${layer}`} width={layer === 'lines' ? 1 : undefined} height={layer === 'lines' ? 1 : undefined} aria-hidden="true">
       {items.map((it) => {
+        const pulse = it.pulse ? 'pane-pulse' : undefined
         if (it.kind === 'rect')
           return (
-            <rect key={it.key} x={it.x} y={it.y} width={it.w} height={it.h} rx={it.stroke ? 3 : 0} fill={it.fill ? it.colour : 'none'} fillOpacity={it.fill || undefined}
+            <rect key={it.key} className={pulse} x={it.x} y={it.y} width={it.w} height={it.h} rx={it.stroke ? 3 : 0} fill={it.fill ? it.colour : 'none'} fillOpacity={it.fill || undefined}
               stroke={it.stroke ? it.colour : undefined} strokeWidth={it.stroke || undefined} />
           )
         if (it.kind === 'path')
-          return <path key={it.key} d={it.d} fill={it.fill ? it.colour : 'none'} stroke={it.colour} strokeWidth={it.width} strokeLinecap="round" strokeLinejoin="round" />
+          return <path key={it.key} className={pulse} d={it.d} fill={it.fill ? it.colour : 'none'} stroke={it.colour} strokeWidth={it.width} strokeLinecap="round" strokeLinejoin="round" />
         return (
-          <text key={it.key} x={it.x} y={it.y} fill={it.colour} fontSize={it.size} className="pane-overlay-text">
+          <text key={it.key} x={it.x} y={it.y} fill={it.colour} fontSize={it.size} className={pulse ? `pane-overlay-text ${pulse}` : 'pane-overlay-text'}>
             {it.text}
           </text>
         )
@@ -271,7 +294,12 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
   return { model, measured }
 }
 
-/** The shapes of a split pane's overlay, laid out once per model and measurement for both layers. */
+/** The shapes of a split pane's overlay, laid out once per model and measurement for both layers. A highlight pulses
+ *  when it is first drawn (only the source view draws them), not on later layouts. */
 export function usePaneLayout(model: PaneModel | null, measured: Measured | null) {
-  return useMemo(() => (model ? layout(model, measured) : { lines: [], pane: [] }), [model, measured])
+  return useMemo(() => {
+    if (!model) return { lines: [], pane: [] }
+    const pulse = measured?.metrics ? freshHighlights(model.highlights, performance.now()) : undefined
+    return layout(model, measured, pulse)
+  }, [model, measured])
 }

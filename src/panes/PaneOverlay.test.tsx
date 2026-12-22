@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
 
 import { applyOp, emptyPane, loadedOf, PALETTE, reload, type PaneModel, type PaneOp } from '../lib/paneControl'
-import { cellAt, cellOffsets, colourOf, layout, MAX_CELL_CHARS, OverlaySvg, type Measured } from './PaneOverlay'
+import { cellAt, cellOffsets, colourOf, freshHighlights, layout, MAX_CELL_CHARS, OverlaySvg, PULSE_MS, type Measured } from './PaneOverlay'
 
 const TEXT = 'fn main() {\n\tlet x = 1;\n}\n'
 /** Line 1 at y 8, 18 px rows, text from x 40, 7 px cells, a 400 x 200 pane. */
@@ -24,6 +24,7 @@ const draw = (id: string, shape: 'arrow' | 'box' | 'underline' | 'polyline' | 'l
 
 const at = (text: string, col: number) => cellAt(cellOffsets(text), col)
 const svg = (model: PaneModel, layer: 'lines' | 'pane', m: Measured = SOURCE) => renderToStaticMarkup(<OverlaySvg items={layout(model, m)[layer]} layer={layer} />)
+const svg0 = (model: PaneModel, pulse: Set<string>) => renderToStaticMarkup(<OverlaySvg items={layout(model, SOURCE, pulse).lines} layer="lines" />)
 
 describe('cellAt', () => {
   it('counts characters as cells, a tab to the next multiple of 8, and past the end one cell each', () => {
@@ -136,6 +137,37 @@ describe('layout', () => {
     const html = svg(forged, 'lines')
     expect(html).not.toContain('url(x)')
     expect(html).toContain(PALETTE.grey)
+  })
+})
+
+describe('pulse', () => {
+  it('pulses a new highlight once, and not an existing one on a later render', () => {
+    const seen = new WeakMap()
+    const first = pane(hl('a', 1))
+    const pulse0 = freshHighlights(first.highlights, 0, seen)
+    expect([...pulse0]).toEqual(['a'])
+    expect(svg0(first, pulse0)).toContain('class="pane-pulse"')
+
+    // A second highlight arrives after the first one's pulse ended: only the new one pulses.
+    const second = applyOp(first, hl('b', 2), null).model
+    const pulse1 = freshHighlights(second.highlights, PULSE_MS + 10, seen)
+    expect([...pulse1]).toEqual(['b'])
+    const { lines } = layout(second, SOURCE, pulse1)
+    expect(lines.filter((i) => i.pulse).map((i) => i.key)).toEqual(['h:b', 'h:b:bar'])
+    expect(lines.filter((i) => i.key.startsWith('h:a')).every((i) => !i.pulse)).toBe(true)
+
+    // Re-rendering the same model later pulses nothing; asking twice in one render gives the same answer.
+    expect(freshHighlights(second.highlights, PULSE_MS + 20, seen).has('b')).toBe(true)
+    expect(freshHighlights(second.highlights, 3 * PULSE_MS, seen).size).toBe(0)
+    expect(svg0(second, freshHighlights(second.highlights, 3 * PULSE_MS, seen))).not.toContain('pane-pulse')
+  })
+
+  it('pulses a highlight the AI replaces under the same id', () => {
+    const seen = new WeakMap()
+    const first = pane(hl('a', 1))
+    freshHighlights(first.highlights, 0, seen)
+    const moved = applyOp(first, hl('a', 3), null).model
+    expect([...freshHighlights(moved.highlights, 5 * PULSE_MS, seen)]).toEqual(['a'])
   })
 })
 
