@@ -123,6 +123,14 @@ branch. It is minimal and read-only, with no secrets: `npm ci`, `npm run typeche
 `cargo test --locked` only when the pull request changes a file under `src-tauri/` or that workflow. It does
 not run clippy, the script tests or a build; `task check` stays the gate for every change.
 
+Runners come from the repository variable `MARGIN_RUNNER` (Settings > Secrets and variables > Actions >
+Variables), the label of a self-hosted runner. Set: `node`, `changes` and `rust` in `pr-checks.yml` use it
+for pull requests from a branch in this repository, but a pull request from a fork always runs on GitHub-hosted
+(`macos-15`, `ubuntu-24.04`); `check` and `summary` in `cut-release.yml` and `build` in `release.yml` use it.
+Unset: every job runs where it did before (`check` and `build` on `[self-hosted, macOS, ARM64]`). `tag` in
+`cut-release.yml` and `release` in `release.yml` always stay on `ubuntu-24.04`: they hold a write token,
+which stays off the machine that ran project code.
+
 Ignored Rust tests (`cargo test -- --ignored`) touch the real Trash, run `hdiutil`/`ditto`/`codesign`, or
 read the public GitHub API. They are not part of `task check`; run them only when changing those paths.
 

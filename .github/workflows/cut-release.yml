@@ -30,8 +30,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Runner: the repository variable MARGIN_RUNNER when set, else the labels below. workflow_dispatch runs
+  # only for people with write access, so there is no fork case here.
   check:
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ${{ vars.MARGIN_RUNNER || fromJSON('["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -174,6 +176,8 @@ jobs:
               || fail "the checks changed a version file after it was uploaded"
           fi
 
+  # Stays GitHub-hosted whatever MARGIN_RUNNER says: this job holds a contents: write token, and a fresh
+  # hosted VM keeps it away from anything the check job's project code may have left on a persistent runner.
   tag:
     needs: check
     runs-on: ubuntu-24.04
@@ -403,7 +407,7 @@ jobs:
   summary:
     needs: [check, tag, release]
     if: ${{ always() && needs.check.result == 'success' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MARGIN_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions: {}
     steps:

@@ -29,8 +29,10 @@ on:
 permissions: {}
 
 jobs:
+  # Runner: the repository variable MARGIN_RUNNER when set, else the labels below. Triggers are a pushed
+  # tag and cut-release.yml, both from this repository, so there is no fork case here.
   build:
-    runs-on: [self-hosted, macOS, ARM64]
+    runs-on: ${{ vars.MARGIN_RUNNER || fromJSON('["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -135,6 +137,8 @@ jobs:
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
+  # Stays GitHub-hosted whatever MARGIN_RUNNER says: it holds a contents: write token (kept off the runner
+  # where the build job ran project code), and it uses sha256sum, which macOS does not ship.
   release:
     needs: build
     runs-on: ubuntu-24.04
