@@ -60,6 +60,24 @@ export const aiMayCheck = (s: ReleaseState) => s.kind === 'idle' || s.kind === '
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : String(e))
 
+export type UpdateMode = 'local' | 'release'
+
+/** What `update_mode` answered, or `null` when it failed. Only an explicit "local" follows a checkout; anything else
+ *  checks GitHub releases, whose check works in any build and always says what it found. */
+export const modeFrom = (m: unknown): UpdateMode => (m === 'local' ? 'local' : 'release')
+
+export const LOCAL_CHECK_STARTED = 'Checking main for changes. Margin rebuilds and restarts if it changed.'
+
+/** The local updater's check: it only starts `agent.sh check-now`, so a start says so and a refusal says why. */
+export async function runLocalCheck(start: () => Promise<void>, show: (message: string) => void): Promise<void> {
+  try {
+    await start()
+    show(LOCAL_CHECK_STARTED)
+  } catch (e) {
+    show(errorText(e) || 'Check for update failed.')
+  }
+}
+
 /** A `release-update` progress event; it only moves an install that is running. */
 export function withPhase(s: ReleaseState, phase: unknown): ReleaseState {
   if (s.kind !== 'working' || typeof phase !== 'string' || !Object.prototype.hasOwnProperty.call(PHASE_TEXT, phase)) return s

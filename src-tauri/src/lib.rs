@@ -401,31 +401,37 @@ async fn update_status() -> Option<serde_json::Value> {
     serde_json::from_str(&raw).ok()
 }
 
-/// The local updater's script in the checkout this build was made from.
-fn agent_script() -> std::path::PathBuf {
-    let repo = option_env!("MARGIN_SRC_DIR").unwrap_or(env!("CARGO_MANIFEST_DIR"));
-    Path::new(repo).join("../scripts/agent.sh")
+/// The local updater's script, only in a build the local updater made (`scripts/auto-update.sh` sets
+/// `MARGIN_SRC_DIR`). A release build is made in a checkout too, and on a self-hosted runner that checkout
+/// stays, so the build's own source folder never makes it local: that left released copies in local mode,
+/// where Check for update showed nothing.
+fn script_for(src_dir: Option<&str>) -> Option<std::path::PathBuf> {
+    src_dir.map(|repo| Path::new(repo).join("../scripts/agent.sh"))
 }
 
-/// Whether this build was made from a checkout that is still there, so it follows that checkout's `main`.
+fn agent_script() -> Option<std::path::PathBuf> {
+    script_for(option_env!("MARGIN_SRC_DIR"))
+}
+
+/// Whether this build was made by the local updater from a checkout that is still there, so it follows that checkout's `main`.
 fn has_local_updater() -> bool {
-    agent_script().is_file()
+    agent_script().is_some_and(|s| s.is_file())
 }
 
 /// "local" when `script` (the local updater) exists, "release" when this build updates from GitHub releases.
-fn mode_for(script: &Path) -> &'static str {
-    if script.is_file() { "local" } else { "release" }
+fn mode_for(script: Option<&Path>) -> &'static str {
+    if script.is_some_and(Path::is_file) { "local" } else { "release" }
 }
 
 #[tauri::command]
 fn update_mode() -> &'static str {
-    mode_for(&agent_script())
+    mode_for(agent_script().as_deref())
 }
 
 /// Asks the updater to compare `main` with the installed build and update if they differ.
 #[tauri::command]
 async fn check_for_update() -> Result<(), String> {
-    start_update_check(&agent_script())
+    start_update_check(agent_script().as_deref())
 }
 
 fn running_version() -> Result<release_update::Version, String> {
@@ -499,12 +505,12 @@ fn relaunch_after_update(app: AppHandle) -> Result<(), String> {
 }
 
 /// Runs the updater's `check-now`. A downloaded build has no checkout to update from.
-fn start_update_check(script: &Path) -> Result<(), String> {
-    if !script.is_file() {
+fn start_update_check(script: Option<&Path>) -> Result<(), String> {
+    let Some(script) = script.filter(|s| s.is_file()) else {
         return Err("This copy of Margin was not built from a local checkout, so it cannot update itself. \
                     Get new versions from the Releases page."
             .to_string());
-    }
+    };
     let mut child = std::process::Command::new("bash")
         .arg(script)
         .arg("check-now")
@@ -742,7 +748,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileOpsFlags, app_home, blocked_notice, guard_navigation, is_app_document, is_app_url, is_noise, keep_main_frame_on_app, keep_state_out_of_assets, may_navigate, state_dir, allow_media, mode_for, start_update_check};
+    use super::{FileOpsFlags, app_home, blocked_notice, guard_navigation, is_app_document, is_app_url, is_noise, keep_main_frame_on_app, keep_state_out_of_assets, may_navigate, state_dir, allow_media, mode_for, script_for, start_update_check};
+    use std::path::Path;
 
     #[test]
     fn file_ops_flags_refuse_when_the_master_or_the_feature_switch_is_off() {
@@ -771,21 +778,32 @@ mod tests {
 
     #[test]
     fn update_check_explains_a_build_without_a_checkout() {
-        let err = start_update_check(std::path::Path::new("/nonexistent/scripts/agent.sh")).unwrap_err();
+        let err = start_update_check(Some(std::path::Path::new("/nonexistent/scripts/agent.sh"))).unwrap_err();
         assert!(err.contains("cannot update itself"), "{err}");
+        assert!(start_update_check(None).unwrap_err().contains("cannot update itself"));
     }
 
     #[test]
     fn a_build_with_its_checkout_follows_main_and_one_without_updates_from_releases() {
         let t = tempfile::tempdir().unwrap();
         let script = t.path().join("scripts/agent.sh");
-        assert_eq!(mode_for(&script), "release");
+        assert_eq!(mode_for(Some(&script)), "release");
         std::fs::create_dir_all(script.parent().unwrap()).unwrap();
         std::fs::create_dir(&script).unwrap();
-        assert_eq!(mode_for(&script), "release", "a folder is not the script");
+        assert_eq!(mode_for(Some(&script)), "release", "a folder is not the script");
         std::fs::remove_dir(&script).unwrap();
         std::fs::write(&script, "").unwrap();
-        assert_eq!(mode_for(&script), "local");
+        assert_eq!(mode_for(Some(&script)), "local");
+        assert_eq!(mode_for(None), "release");
+    }
+
+    #[test]
+    fn only_a_build_the_local_updater_made_has_a_local_script() {
+        // A release build on a self-hosted runner keeps its checkout, agent.sh included; without
+        // MARGIN_SRC_DIR it still updates from releases.
+        assert_eq!(script_for(None), None);
+        let s = script_for(Some("/repo/src-tauri")).unwrap();
+        assert_eq!(s, Path::new("/repo/src-tauri/../scripts/agent.sh"));
     }
 
     #[test]
