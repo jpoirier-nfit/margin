@@ -22,6 +22,7 @@ tasks:
     cmds:
       - bash scripts/test-release-lib.sh
       - bash scripts/test-cut-release.sh
+      - bash scripts/test-start-test.sh
 
   check:
     desc: Everything a change must pass before it ships

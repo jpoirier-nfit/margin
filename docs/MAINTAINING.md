@@ -277,9 +277,11 @@ Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
    typecheck, frontend tests, clippy and Rust tests on that tree.
 4. `tag` (writer, no project code) rebuilds the files from trusted blobs, requires the artifact to match,
    fast-forwards `main` through the API and creates the annotated tag.
-5. `release.yml` builds the universal .dmg, starts the built app and requires it to be running after 30
+5. `release.yml` builds the universal `Margin.app` and .dmg, starts the built app with `scripts/start-test.sh`
+   (a temporary HOME, so the runner's installed Margin is untouched) and requires it to be running after 30
    seconds (then stops it), and only then puts the .dmg and its `.sha256` into a **draft** Release. An app
-   that exits at start fails the build job and no draft is made.
+   that exits at start fails the build job and no draft is made. `scripts/test-start-test.sh` tests the
+   start script on fake bundles.
 6. Owner reviews and **publishes** the draft. The in-app updater sees published releases only.
 
 ### What is proven and what is not
