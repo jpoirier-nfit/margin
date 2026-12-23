@@ -4,8 +4,8 @@ An agent sometimes has something better shown as a page than as chat text: a sta
 and charts, a docs preview. This file is the convention for such a page: a small service on the owner's own Mac,
 bound to 127.0.0.1.
 
-Margin cannot show a web page yet: this build has no web pane. Until it does, the owner opens the address in a
-browser. The last section says what changes once web panes are part of Margin.
+Margin shows such a page in a web pane once the owner bookmarks its address in Settings; see
+[WEB-PANES.md](WEB-PANES.md). The owner can also open the address in a browser.
 
 ## The convention
 
