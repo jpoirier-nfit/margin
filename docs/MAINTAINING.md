@@ -116,6 +116,13 @@ First run in a fresh checkout or worktree: `npm ci`. Cargo fetches crates on the
 Timing: `task test:scripts` takes about 2 to 3 minutes (100 and 83 cases). A fresh worktree also pays for
 `npm ci` and a cold Rust build before `lint` and `test`.
 
+### Pull request checks
+
+`.github/workflows/pr-checks.yml` runs when a pull request is opened or reopened and on every push to its
+branch. It is minimal and read-only, with no secrets: `npm ci`, `npm run typecheck` and `npm test` always;
+`cargo test --locked` only when the pull request changes a file under `src-tauri/` or that workflow. It does
+not run clippy, the script tests or a build; `task check` stays the gate for every change.
+
 Ignored Rust tests (`cargo test -- --ignored`) touch the real Trash, run `hdiutil`/`ditto`/`codesign`, or
 read the public GitHub API. They are not part of `task check`; run them only when changing those paths.
 
@@ -234,7 +241,7 @@ Updater (`release_update.rs`, `release_sys.rs`):
 
 Workflows (`.github/workflows/`):
 
-- [ ] Jobs that run project code (`check`, `build`) have `contents: read` and check out with
+- [ ] Jobs that run project code (`check`, `build`, and `node`, `changes`, `rust` in `pr-checks.yml`) have `contents: read` and check out with
       `persist-credentials: false`.
 - [ ] The jobs with write access (`tag` in `cut-release.yml`, `release` in `release.yml`) run no project
       code: no `npm`, `cargo`, build script or repo script. The `tag` job rebuilds the version files from
@@ -262,7 +269,9 @@ Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
    typecheck, frontend tests, clippy and Rust tests on that tree.
 4. `tag` (writer, no project code) rebuilds the files from trusted blobs, requires the artifact to match,
    fast-forwards `main` through the API and creates the annotated tag.
-5. `release.yml` builds the universal .dmg and its `.sha256` into a **draft** Release.
+5. `release.yml` builds the universal .dmg, starts the built app and requires it to be running after 30
+   seconds (then stops it), and only then puts the .dmg and its `.sha256` into a **draft** Release. An app
+   that exits at start fails the build job and no draft is made.
 6. Owner reviews and **publishes** the draft. The in-app updater sees published releases only.
 
 ### What is proven and what is not
@@ -272,6 +281,8 @@ Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
 | Cut release with `current` (no commit, tag on the checked commit) | proven | v0.2.0, run 50223425105 |
 | Cut release with `patch` (bot commit on `main`, tag, draft) | proven | v0.2.1 on `chore: release v0.2.1`, run 50311329692 |
 | Universal .dmg and `.sha256` built in CI and published | proven | release v0.2.1 assets |
+| Release build starts the app and checks it is up after 30 seconds | not verified | added in F-0252; no run on GitHub yet |
+| Pull request checks (`pr-checks.yml`) | not verified | added in F-0252; no run on GitHub yet |
 | In-app update end to end (Check for update, Install, restart) | not verified | needs a published release newer than the installed copy |
 | App Management on `/Applications`: whether macOS allows the swap of an ad hoc signed app; on refusal the message names System Settings > Privacy & Security > App Management | not verified | PR #4 |
 | Rollback by hand from `~/Library/Application Support/Margin/previous/Margin.app` | not verified | depends on a completed in-app update |
