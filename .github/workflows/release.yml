@@ -97,7 +97,9 @@ jobs:
       - run: npm test
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: npx tauri build --target universal-apple-darwin --bundles dmg
+      # `app` as well as `dmg`: with `dmg` alone Tauri deletes bundle/macos/Margin.app once the .dmg is made
+      # ("Cleaning .../Margin.app"), and the start test below needs it. Only the .dmg is uploaded.
+      - run: npx tauri build --target universal-apple-darwin --bundles app,dmg
 
       # The built app must start and still be running 30 seconds later; then it is stopped. A crash at start
       # fails the build job, so nothing is uploaded and the release job never runs. This proves the app
