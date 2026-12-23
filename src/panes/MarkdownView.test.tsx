@@ -81,6 +81,13 @@ describe('rendered Markdown links', () => {
     expect(html).not.toContain('file:')
   })
 
+  it('a relative image never keeps its raw src: it waits for the checked asset URL', () => {
+    const html = render('![a](a.png) ![b](<../other/image (1).png>)')
+    expect(html).toContain('<img alt="a"/>')
+    expect(html).toContain('<img alt="b"/>')
+    expect(html).not.toContain('src=')
+  })
+
   it('a same-document heading link has no href and its fragment as its tooltip', () => {
     expect(render('[s](#set-up)')).toContain('<a class="md-link" role="link" tabindex="0" title="#set-up">s</a>')
   })
