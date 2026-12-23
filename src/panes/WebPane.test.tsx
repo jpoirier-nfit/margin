@@ -17,7 +17,7 @@ vi.mock('../lib/settingsStore', async (orig) => {
   const real = await orig<typeof import('../lib/settingsStore')>()
   return { ...real, useSettings: real.getSettings }
 })
-const { confirmCloseLocked, openInBrowser, WEB_FRAME_SANDBOX, WebPane, WebPaneBody } = await import('./WebPane')
+const { confirmCloseLocked, openInBrowser, WEB_FRAME_REFERRER_POLICY, WEB_FRAME_SANDBOX, WebPane, WebPaneBody } = await import('./WebPane')
 const { setWebBookmarks } = await import('../lib/settingsStore')
 import type { WebPaneTarget, WebPaneView } from '../lib/webPanes'
 
@@ -34,7 +34,10 @@ describe('the web frame', () => {
     const html = render({ phase: 'ready', attempt: 3 })
     expect(html).toContain(`sandbox="${WEB_FRAME_SANDBOX}"`)
     expect(html).toContain('src="http://127.0.0.1:8080/"')
-    expect(html).toContain('referrerPolicy="no-referrer"')
+    // Not no-referrer: under it a form POST carries `Origin: null` (A-0338). same-origin still hides Margin's address.
+    expect(WEB_FRAME_REFERRER_POLICY).toBe('same-origin')
+    expect(html).toContain('referrerPolicy="same-origin"')
+    expect(html).not.toContain('no-referrer')
     for (const banned of ['allow-top-navigation', 'allow-popups', 'allow-downloads', 'allow-modals', 'allow-storage-access']) expect(html).not.toContain(banned)
   })
 
