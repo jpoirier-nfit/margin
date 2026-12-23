@@ -131,13 +131,61 @@ test_commit_bumps_main() {
 }
 
 test_commit_refuses_a_main_it_did_not_make() {
-  local impostor
+  local impostor commit
   new_case
   impostor="$(origin commit-tree "${sha}^{tree}" -p "$sha" -m "chore: release v${next}")"
   origin update-ref refs/heads/main "$impostor"
   commit_step
+  commit="$(output commit)"
   check "a commit on main with the release message but another tree is not reused" \
-    '[[ "$rc" != 0 && "$err" == *"main moved"* && "$(main_tip)" == "$impostor" && -z "$(output commit)" ]]'
+    '[[ "$rc" == 0 && -n "$commit" && "$commit" != "$impostor" && "$(origin rev-list --parents -n1 "$commit")" == "${commit} ${sha}" ]]'
+  check "it is merged into the release like any other later commit" \
+    '[[ "$(origin rev-list --parents -n1 "$(main_tip)")" == "$(main_tip) ${commit} ${impostor}" ]]'
+}
+
+# move_main_with <message> <perl program> <path>: makes main a child of its tip with <path> edited by
+# <perl program> (or no change when the program is empty); prints the new tip.
+move_main_with() {
+  local index="${cdir}/move-index" tip blob tree new
+  tip="$(main_tip)"
+  GIT_INDEX_FILE="$index" origin read-tree "$tip"
+  if [[ -n "$2" ]]; then
+    blob="$(origin show "${tip}:$3" | perl -0pe "$2" | origin hash-object -w --stdin)"
+    GIT_INDEX_FILE="$index" origin update-index --cacheinfo "100644,${blob},$3"
+  fi
+  tree="$(GIT_INDEX_FILE="$index" origin write-tree)"
+  rm -f "$index"
+  new="$(origin commit-tree "$tree" -p "$tip" -m "$1")"
+  origin update-ref refs/heads/main "$new"
+  echo "$new"
+}
+
+# merged_ok <name> <moved tip>: the commit step made the release commit on the checked commit and moved
+# main to a merge of <moved tip> into it whose version files are <moved tip>'s with bump-version.sh's bump.
+merged_ok() {
+  local name="$1" moved="$2" commit tip want p
+  commit="$(output commit)"
+  tip="$(main_tip)"
+  check "${name}: succeeds and hands on the release commit" '[[ "$rc" == 0 && -n "$commit" && "$tip" != "$commit" ]]'
+  check "${name}: the release commit is the checked commit plus the five version files" \
+    '[[ "$(origin rev-list --parents -n1 "$commit")" == "${commit} ${sha}" && "$(origin diff-tree -r --name-only --no-commit-id "$sha" "$commit" | LC_ALL=C sort)" == "$(printf "%s\n" "${paths[@]}")" ]]'
+  for p in "${paths[@]}"; do
+    check "${name}: the release commit's ${p} is the uploaded one" 'origin show "${commit}:${p}" | cmp -s - "${bumped}/${p}"'
+  done
+  check "${name}: main is a merge, first parent the release commit, second the moved main" \
+    '[[ "$(origin rev-list --parents -n1 "$tip")" == "${tip} ${commit} ${moved}" ]]'
+  check "${name}: the merge changes only the version files of the moved main" \
+    '[[ "$(origin diff-tree -r --name-only --no-commit-id "$moved" "$tip" | LC_ALL=C sort)" == "$(printf "%s\n" "${paths[@]}")" ]]'
+  want="${cdir}/want-merge"
+  rm -rf "$want"
+  mkdir -p "${want}/scripts"
+  origin archive "$moved" | tar -x -C "$want"
+  BUMP_SKIP_CARGO_CHECK=1 bash "${want}/scripts/bump-version.sh" "$next" >/dev/null
+  for p in "${paths[@]}"; do
+    check "${name}: the merge's ${p} is the moved main's with bump-version.sh's bump" 'origin show "${tip}:${p}" | cmp -s - "${want}/${p}"'
+  done
+  check "${name}: the release commit is on main's first-parent history" \
+    'origin rev-list --first-parent "$tip" | grep -qx "$commit"'
 }
 
 test_current() {
@@ -147,29 +195,81 @@ test_current() {
     '[[ "$rc" == 0 && "$(output commit)" == "$sha" && "$(main_tip)" == "$sha" ]]'
   run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$next"
   check "current refuses a version the files do not say" '[[ "$rc" != 0 && "$err" == *"the check job says"* ]]'
-  origin update-ref refs/heads/main "$(origin commit-tree "${sha}^{tree}" -p "$sha" -m other)"
-  run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$base"
-  check "current refuses when main moved" '[[ "$rc" != 0 && "$err" == *"main moved"* && -z "$(output commit)" ]]'
-}
-
-test_commit_refuses_when_main_moves() {
   local other
-  new_case
   other="$(origin commit-tree "${sha}^{tree}" -p "$sha" -m other)"
   origin update-ref refs/heads/main "$other"
+  run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$base"
+  check "current releases the checked commit when main moved on" \
+    '[[ "$rc" == 0 && "$(output commit)" == "$sha" && "$(main_tip)" == "$other" ]]'
+  origin update-ref refs/heads/main "$(origin commit-tree "${sha}^{tree}" -m unrelated)"
+  run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$base"
+  check "current refuses a main without the checked commit" '[[ "$rc" != 0 && "$err" == *"first-parent history"* && -z "$(output commit)" ]]'
+}
+
+test_commit_when_main_moves() {
+  local moved before
+  new_case
+  moved="$(move_main_with "merged during the run" 's/readme/readme two/' README.md)"
   commit_step
-  check "main moved before the job: refused, main untouched" \
-    '[[ "$rc" != 0 && "$err" == *"main moved"* && "$(main_tip)" == "$other" && -z "$(output commit)" ]]'
+  merged_ok "main moved before the job" "$moved"
+  check "main moved before the job: the later README change stays on main" \
+    '[[ "$(origin show "$(main_tip):README.md")" == "readme two" ]]'
+
+  new_case
+  # A dependency change in the lock file after dispatch: kept, and the version is set on top of it.
+  move_main_with "dependency" 'my $n = 0; s/("version": ")[^"]*"/++$n == 3 ? "${1}0.0.1-moved\"" : $&/ge' package-lock.json >/dev/null
+  moved="$(move_main_with "and another" "" README.md)"
+  commit_step
+  merged_ok "main moved twice, once in a version file" "$moved"
+  check "main moved in a version file: the dependency change stays" 'origin show "$(main_tip):package-lock.json" | grep -q 0.0.1-moved'
+
+  new_case
+  moved="$(move_main_with "a version change" "s/\"version\": \"${base}\"/\"version\": \"123456.7.0\"/" package.json)"
+  commit_step
+  check "main's version changed after dispatch: refused, main untouched" \
+    '[[ "$rc" != 0 && "$err" == *"the version changed"* && "$(main_tip)" == "$moved" && -z "$(output commit)" ]]'
+
+  new_case
+  moved="$(origin commit-tree "${sha}^{tree}" -m unrelated)"
+  origin update-ref refs/heads/main "$moved"
+  commit_step
+  check "main without the checked commit on its first-parent history: refused, main untouched" \
+    '[[ "$rc" != 0 && "$err" == *"first-parent history"* && "$(main_tip)" == "$moved" && -z "$(output commit)" ]]'
 
   new_case
   commit_step FAKE_MOVE_MAIN=commit
-  check "main moved while the commit was made: refused before the update" \
-    '[[ "$rc" != 0 && "$err" == *"nothing was changed"* && "$err" != *"could not move main"* && "$(origin log -1 --format=%s refs/heads/main)" == "someone else" && -z "$(output commit)" ]]'
+  before="$(origin rev-parse "$(main_tip)^2")"
+  merged_ok "main moved while the release commit was made" "$before"
+  check "main moved while the release commit was made: the other commit is merged" \
+    '[[ "$(origin log -1 --format=%s "$before")" == "someone else" ]]'
 
   new_case
   commit_step FAKE_MOVE_MAIN=patch
-  check "main moved at the update: the fast-forward is refused" \
+  before="$(origin rev-parse "$(main_tip)^2")"
+  merged_ok "main moved at the update" "$before"
+  check "main moved at the update: the other commit is merged" '[[ "$(origin log -1 --format=%s "$before")" == "someone else" ]]'
+
+  new_case
+  commit_step FAKE_MOVE_MAIN=patch-always
+  check "main moved at every update: refused after three tries, main not ours" \
     '[[ "$rc" != 0 && "$err" == *"could not move main"* && "$(origin log -1 --format=%s refs/heads/main)" == "someone else" && -z "$(output commit)" ]]'
+}
+
+test_rerun_after_a_merge() {
+  local commit
+  new_case
+  move_main_with "merged during the run" 's/readme/readme two/' README.md >/dev/null
+  commit_step
+  commit="$(output commit)"
+  move_main_with "merged after the release" 's/readme two/readme three/' README.md >/dev/null
+  commit_step
+  check "a re-run finds the merged release commit on main's first-parent history" \
+    '[[ "$rc" == 0 && "$(output commit)" == "$commit" && "$(origin log -1 --format=%s refs/heads/main)" == "merged after the release" ]]'
+  run_step tag "${cdir}/ws" BUMP=patch COMMIT="$commit" VERSION="$next"
+  check "the tag goes on the release commit, not on main's tip" \
+    '[[ "$rc" == 0 && "$(origin rev-parse "v${next}^{commit}")" == "$commit" ]]'
+  release_case ok "the merged release commit with main moved on" "v${next}" EVENT=workflow_call GITHUB_REF=refs/heads/main GITHUB_SHA="$sha" SHA="$commit"
+  release_case fail "the merged release commit's tag with main's tip as the commit" "v${next}" EVENT=workflow_call GITHUB_REF=refs/heads/main GITHUB_SHA="$sha" SHA="$(main_tip)"
 }
 
 test_commit_recomputes_the_version() {
@@ -380,7 +480,8 @@ test_gate() {
   git clone -q "${cdir}/origin.git" "${cdir}/co"
   origin update-ref refs/heads/main "$(origin commit-tree "${sha}^{tree}" -p "$sha" -m other)"
   run_step check-gate "${cdir}/co" BUMP=major GITHUB_SHA="$sha"
-  check "gate: main moved" '[[ "$rc" != 0 && "$err" == *"main moved"* && -z "$(output version)" ]]'
+  check "gate: main moved after dispatch, the dispatch commit is released" \
+    '[[ "$rc" == 0 && "$(output version)" == 123457.0.0 && "$(output sha)" == "$sha" ]]'
 }
 
 # release_case <expect ok|fail> <name> <tag to check out> [VAR=value...]: runs release.yml's gate in a clone.
@@ -467,7 +568,7 @@ test_release_uploads_the_checksum() {
 
 # Runs every test, or only the ones named as arguments, all at once: each in its own directory, each
 # reporting its counts in a file.
-tests=(test_commit_bumps_main test_commit_refuses_a_main_it_did_not_make test_current test_commit_refuses_when_main_moves
+tests=(test_commit_bumps_main test_commit_refuses_a_main_it_did_not_make test_current test_commit_when_main_moves test_rerun_after_a_merge
   test_commit_recomputes_the_version test_commit_checks_what_the_files_mean test_commit_checks_the_artifact_files
   test_commit_checks_the_checked_commit test_commit_checks_what_the_api_returns test_tag_refuses_a_tag_it_did_not_make
   test_rerun_after_a_failed_tag_step test_released_tree test_gate test_release_gate test_release_uploads_the_checksum)

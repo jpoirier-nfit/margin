@@ -2,8 +2,9 @@
 """A stand-in for `gh api` for scripts/test-cut-release.sh.
 
 Serves the GitHub git-data endpoints the Cut release tag job calls from the bare repository $FAKE_REPO,
-with git plumbing. FAKE_MOVE_MAIN=commit or FAKE_MOVE_MAIN=patch moves main to a new commit when the job
-creates its commit or asks to update main, to stand in for someone pushing to main at that moment.
+with git plumbing. FAKE_MOVE_MAIN=commit or FAKE_MOVE_MAIN=patch moves main to a new commit the first time
+the job creates a commit or asks to update main, to stand in for someone pushing to main at that moment;
+commit-always and patch-always move it every time.
 FAKE_BREAK makes one answer wrong, to stand in for an API that misbehaves: truncated (tree listings say
 they are truncated), blob (a created blob gets another SHA), tree (a created tree gains a file), commit
 (a created commit has no parent) or tag (a created tag points at the commit's parent).
@@ -37,7 +38,16 @@ def refuse(message):
     sys.exit(1)
 
 
-def move_main():
+def move_main(when):
+    """Moves main if FAKE_MOVE_MAIN is <when> (the first time only) or <when>-always (every time)."""
+    mode = os.environ.get("FAKE_MOVE_MAIN", "")
+    marker = os.path.join(os.environ["FAKE_TMP"], "fake-gh-moved")
+    if mode == when:
+        if os.path.exists(marker):
+            return
+        open(marker, "w").close()
+    elif mode != when + "-always":
+        return
     tip = out("rev-parse", "refs/heads/main")
     other = out("commit-tree", tip + "^{tree}", "-p", tip, "-m", "someone else", env=BOT)
     git("update-ref", "refs/heads/main", other)
@@ -145,14 +155,12 @@ def handle(method, ep, body):
         for parent in [] if BREAK == "commit" else body["parents"]:
             args += ["-p", parent]
         sha = out(*args, env=env)
-        if os.environ.get("FAKE_MOVE_MAIN") == "commit":
-            move_main()
+        move_main("commit")
         return {"sha": sha}
     if method == "PATCH" and ep == "refs/heads/main":
         if body.get("force") is not False:
             refuse("the tag job must send force=false")
-        if os.environ.get("FAKE_MOVE_MAIN") == "patch":
-            move_main()
+        move_main("patch")
         tip = out("rev-parse", "refs/heads/main")
         if git("merge-base", "--is-ancestor", tip, body["sha"], check=False).returncode != 0:
             refuse("Update is not a fast forward")

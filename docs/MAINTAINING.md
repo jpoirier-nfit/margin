@@ -273,15 +273,21 @@ Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
 ### Runbook
 
 1. Work is merged to `main` (owner only).
-2. Owner runs **Cut release** in the Actions tab on `main` and picks a bump:
-   - `major`, `minor` or `patch` (default): bumps the five version files, commits `chore: release vX.Y.Z` to
-     `main` as `github-actions[bot]`, and tags that commit;
+2. Owner runs **Cut release** in the Actions tab on `main` and picks a bump. The run releases `main` as it
+   was when it was dispatched; pull requests may merge while it runs and go into the next release.
+   - `major`, `minor` or `patch` (default): bumps the five version files, commits `chore: release vX.Y.Z`
+     (the dispatch commit plus those five files) as `github-actions[bot]`, and tags that commit. If `main`
+     has not moved, `main` is fast-forwarded to it; if it has, `main` gets a merge commit whose first parent
+     is the release commit and whose second is `main`'s tip, with `main`'s version files bumped, so nothing
+     merged during the run is lost. That merge is refused if `main`'s version files no longer say the
+     dispatch commit's version;
    - `current`: makes no commit and tags the checked commit with the version the files already say. A bump
      is refused while the files say an untagged version greater than every tag; release it with `current`.
 3. `check` (read-only) validates the version, bumps the files, uploads them, then runs the script tests,
    typecheck, frontend tests, clippy and Rust tests on that tree.
 4. `tag` (writer, no project code) rebuilds the files from trusted blobs, requires the artifact to match,
-   fast-forwards `main` through the API and creates the annotated tag.
+   fast-forwards `main` through the API (to the release commit, or to the merge when `main` moved) and
+   creates the annotated tag on the release commit.
 5. `release.yml` builds the universal .dmg, starts the built app and requires it to be running after 30
    seconds (then stops it), and only then puts the .dmg and its `.sha256` into a **draft** Release. An app
    that exits at start fails the build job and no draft is made.
@@ -293,6 +299,7 @@ Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
 |---|---|---|
 | Cut release with `current` (no commit, tag on the checked commit) | proven | v0.2.0, run 50223425105 |
 | Cut release with `patch` (bot commit on `main`, tag, draft) | proven | v0.2.1 on `chore: release v0.2.1`, run 50311329692 |
+| Cut release while `main` moves during the run (release commit on the dispatch commit, merge onto `main`) | not verified | step tests in `scripts/test-cut-release.sh` only; no run on GitHub yet |
 | Universal .dmg and `.sha256` built in CI and published | proven | release v0.2.1 assets |
 | Release build starts the app and checks it is up after 30 seconds | not verified | added in F-0252; no run on GitHub yet |
 | Pull request checks (`pr-checks.yml`) | not verified | added in F-0252; no run on GitHub yet |
@@ -305,7 +312,10 @@ The unverified rows are owner tasks on a real install. Report each result in an 
 ### Limits
 
 - The bump commit is a direct push to `main`. It works only while `main` has no branch protection or
-  ruleset requiring pull requests. Adding such protection breaks Cut release.
+  ruleset requiring pull requests. Adding such protection breaks Cut release, and a rule requiring linear
+  history breaks it whenever `main` moved during the run (the update is a merge commit).
+- A pull request merged during the run leaves it off `main`'s first-parent history, so a later `v*` tag
+  pushed by hand on that pull request's merge commit fails `release.yml`'s gate. Tag `main`'s tip instead.
 - Anyone with write access can run Cut release; there is no second approval.
 - Releases are ad hoc signed, not notarized. The checksum proves a whole download, not who made it.
 

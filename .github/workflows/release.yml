@@ -55,7 +55,8 @@ jobs:
           fail() { echo "$1" >&2; exit 1; }
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag ${TAG} is not vX.Y.Z"
           # Pushed: the run is for the tag and its commit. Called by cut-release: the run is for main, and the
-          # tag points at the commit cut-release passes, which is main's tip or its release commit on top of it.
+          # tag points at the commit cut-release passes: main as it was at dispatch, or the release commit on top
+          # of it, which main reaches as a first parent (main may have moved on since).
           if [[ "$EVENT" == push ]]; then
             [[ "$GITHUB_REF" == "refs/tags/${TAG}" ]] || fail "not a tag push: ${GITHUB_REF}"
             want="$GITHUB_SHA"

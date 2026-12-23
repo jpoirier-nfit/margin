@@ -1,18 +1,25 @@
 name: cut release
 run-name: Cut release (${{ inputs.bump }})
 
-# Run from the Actions tab on main and pick a bump. major, minor and patch take the version the version files
-# on main say, bump it with scripts/bump-version.sh on the runner, and commit "chore: release vX.Y.Z" straight
-# to main as a fast-forward of the checked commit. They refuse to run while the files say a version that has
-# no tag yet and is greater than every release tag: release that one with current, which tags the checked
-# commit as it is, with no commit. Either way the release version must be greater than the highest v* tag and
+# Run from the Actions tab on main and pick a bump. A run releases the commit main had when it was dispatched
+# (GITHUB_SHA, "the checked commit"); pull requests merged while it runs go into the next release.
+# major, minor and patch take the version the version files of the checked commit say, bump it with
+# scripts/bump-version.sh on the runner, and make "chore: release vX.Y.Z": the checked commit plus the five
+# version files, nothing else. If main is still the checked commit, main is fast-forwarded to it. If main
+# moved, main is moved to a merge commit whose first parent is the release commit and whose second is main's
+# tip, with main's version files set to the release version, so the release commit stays on main's
+# first-parent history and nothing merged meanwhile is lost; this is refused when main's version files no
+# longer say the checked commit's version. They refuse to run while the files say a version that has no tag
+# yet and is greater than every release tag: release that one with current, which tags the checked commit as
+# it is, with no commit. Either way the release version must be greater than the highest v* tag and
 # untagged. The checks run on the version files that are released, then the annotated tag vX.Y.Z goes on the
 # release commit and release.yml builds the .dmg into a DRAFT release. It never publishes; review the draft
 # and publish it in GitHub.
-# The bump commit is a direct push to main, so it works only while main has no branch protection or ruleset
-# that requires pull requests. Only the tag job and release.yml's release job hold a token that can write;
-# the tag job runs no project code and rebuilds the bumped files itself from the checked commit, so it
-# commits only those bytes, whatever the check job sends.
+# The bump commit (and the merge, if main moved) is a direct update of main, so it works only while main has
+# no branch protection or ruleset that requires pull requests; a ruleset that requires linear history refuses
+# the merge. Only the tag job and release.yml's release job hold a token that can write; the tag job runs no
+# project code and rebuilds the bumped files itself from git blobs, so it commits only those bytes, whatever
+# the check job sends.
 on:
   workflow_dispatch:
     inputs:
@@ -63,9 +70,9 @@ jobs:
           fail() { echo "$1" >&2; exit 1; }
           source scripts/release-lib.sh
           head="$(git rev-parse HEAD)"
+          # The release is this commit, main as it was at dispatch, even if main has moved since; the tag job
+          # checks that it is still on main's first-parent history.
           [[ "$head" == "$GITHUB_SHA" ]] || fail "checked out ${head}, not ${GITHUB_SHA}"
-          main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" || fail "cannot read main on origin"
-          [[ "$head" == "$main" ]] || fail "main moved to ${main} after this run started at ${head}; run Cut release again"
           current="$(release_field_version . package.json json:.version)"
           release_valid_version "$current" || fail "package.json says '${current}', which is not a version like 1.2.3"
           release_check_versions . "$current" \
@@ -189,7 +196,8 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       # No checkout and no project code: the commit, the tag and their refs are made through the API, so the
-      # token stays in each step's environment and is never written to disk. main is only fast-forwarded and
+      # token stays in each step's environment and is never written to disk. main is only fast-forwarded (to the
+      # release commit, or to a merge of main into it) and
       # creating a tag ref that exists fails; nothing is overwritten. scripts/test-cut-release.sh runs these
       # steps against a local repository.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -227,18 +235,117 @@ jobs:
           paths=(package-lock.json package.json src-tauri/Cargo.lock src-tauri/Cargo.toml src-tauri/tauri.conf.json)
           tmp="${RUNNER_TEMP}/cut-release"
           rm -rf "$tmp"
-          mkdir -p "${tmp}/parent/src-tauri" "${tmp}/want/src-tauri"
+          mkdir -p "$tmp"
+          bot='{name: "github-actions[bot]", email: "41898282+github-actions[bot]@users.noreply.github.com"}'
+
+          # fetch_files <commit> <name> <what>: the version files as they are in <commit> into ${tmp}/<name>/,
+          # and the commit's tree listing into ${tmp}/<name>-tree.json. Sets fetched_tree.
+          fetch_files() {
+            local p mode blob
+            fetched_tree="$(gh api "${api}/commits/$1" --jq .tree.sha)"
+            mkdir -p "${tmp}/$2/src-tauri"
+            gh api "${api}/trees/${fetched_tree}?recursive=1" > "${tmp}/$2-tree.json"
+            [[ "$(jq -r .truncated "${tmp}/$2-tree.json")" == false ]] || fail "the $3's tree listing is truncated"
+            for p in "${paths[@]}"; do
+              mode=''; blob=''
+              read -r mode blob < <(jq -r --arg p "$p" '.tree[] | select(.path == $p and .type == "blob") | .mode + " " + .sha' \
+                "${tmp}/$2-tree.json") || true
+              [[ "${mode:-}" == 100644 ]] || fail "${p} in $1 is not a regular file (mode ${mode:-missing})"
+              gh api "${api}/blobs/${blob}" --jq .content | base64 -d > "${tmp}/$2/${p}"
+            done
+          }
+
+          # bump_files <dir> <label>: sets VERSION in the five files in <dir> the way scripts/bump-version.sh
+          # writes them.
+          bump_files() {
+            local spec toml_line lock_line
+            for spec in package.json:1 package-lock.json:2 src-tauri/tauri.conf.json:1; do
+              node -e '
+                const fs = require("fs");
+                const [file, v, count] = process.argv.slice(1);
+                const text = fs.readFileSync(file, "utf8");
+                const want = JSON.parse(text);
+                want.version = v;
+                if (count === "2") want.packages[""].version = v;
+                let seen = 0;
+                const out = text.replace(/("version":\s*)"[^"]*"/g, (m, key) => (seen++ < Number(count) ? key + JSON.stringify(v) : m));
+                if (JSON.stringify(JSON.parse(out)) !== JSON.stringify(want)) process.exit(1);
+                fs.writeFileSync(file, out);
+              ' "$1/${spec%:*}" "$VERSION" "${spec#*:}" || fail "$2${spec%:*}: the version fields are not where expected"
+            done
+            toml_line="$(awk '/^\[/ { section = $0 }
+              section == "[package]" && /^version = "/ { print NR; exit }' "$1/src-tauri/Cargo.toml")"
+            lock_line="$(awk 'function check() { if (name == "margin" && !source && line) { print line; found = 1; exit } }
+              /^\[\[package\]\]$/ { check(); name = ""; source = 0; line = 0; next }
+              /^name = "/ { name = $0; sub(/^name = "/, "", name); sub(/"$/, "", name) }
+              /^version = "/ { line = NR }
+              /^source = / { source = 1 }
+              END { if (!found) check() }' "$1/src-tauri/Cargo.lock")"
+            for spec in "src-tauri/Cargo.toml:${toml_line}" "src-tauri/Cargo.lock:${lock_line}"; do
+              [[ -n "${spec#*:}" ]] || fail "$2${spec%:*}: no version line"
+              awk -v n="${spec#*:}" -v v="$VERSION" 'NR == n { print "version = \"" v "\""; next } { print }' \
+                "$1/${spec%:*}" > "${tmp}/new"
+              mv "${tmp}/new" "$1/${spec%:*}"
+            done
+          }
+
+          # make_tree <base tree> <name> <base name> <commit>: stores the five files in ${tmp}/<name>/ and a tree
+          # that is <base tree> with them, and requires that tree to differ from <base tree> (listed in
+          # ${tmp}/<base name>-tree.json, the tree of <commit>) in exactly those files. Sets made_tree.
+          make_tree() {
+            local p new changed entries='[]'
+            for p in "${paths[@]}"; do
+              new="$(base64 < "${tmp}/$2/${p}" | tr -d '\n' | jq -Rs '{content: ., encoding: "base64"}' \
+                | gh api "${api}/blobs" --input - --jq .sha)"
+              [[ "$new" == "$(git hash-object --no-filters "${tmp}/$2/${p}")" ]] || fail "GitHub stored ${p} as ${new}, not as sent"
+              entries="$(jq -c --arg p "$p" --arg s "$new" '. + [{path: $p, mode: "100644", type: "blob", sha: $s}]' <<<"$entries")"
+            done
+            made_tree="$(jq -n --arg base "$1" --argjson entries "$entries" '{base_tree: $base, tree: $entries}' \
+              | gh api "${api}/trees" --input - --jq .sha)"
+            gh api "${api}/trees/${made_tree}?recursive=1" > "${tmp}/$2-made.json"
+            [[ "$(jq -r .truncated "${tmp}/$2-made.json")" == false ]] || fail "the new tree listing is truncated"
+            changed="$(jq -rn --slurpfile a "${tmp}/$3-tree.json" --slurpfile b "${tmp}/$2-made.json" '
+              def index: .tree | map({key: .path, value: "\(.mode) \(.type) \(.sha)"}) | from_entries;
+              ($a[0] | index) as $x | ($b[0] | index) as $y
+              | [$x, $y] | map(keys) | add | unique | map(select($x[.] != $y[.])) | .[]' | LC_ALL=C sort)"
+            [[ "$changed" == "$(printf '%s\n' "${paths[@]}" src-tauri | LC_ALL=C sort)" ]] \
+              || fail "the new tree differs from $4 in more than the five version files: ${changed}"
+          }
+
+          # make_commit <message> <tree> <parent>...: creates the commit as the bot, checks its tree and parents
+          # in order, and prints it.
+          make_commit() {
+            local msg="$1" t="$2" c parents
+            shift 2
+            parents="$(printf '%s\n' "$@" | jq -R . | jq -sc .)"
+            c="$(jq -n --arg msg "$msg" --arg tree "$t" --argjson parents "$parents" \
+              "{message: \$msg, tree: \$tree, parents: \$parents, author: ${bot}, committer: ${bot}}" \
+              | gh api "${api}/commits" --input - --jq .sha)"
+            [[ "$(gh api "${api}/commits/${c}" --jq '.tree.sha + " " + ([.parents[].sha] | join(","))')" == "${t} $(IFS=,; echo "$*")" ]] \
+              || fail "commit ${c} does not have tree ${t} and the parents $*"
+            echo "$c"
+          }
+
+          # walk <tip>: follows first parents from <tip> back to the checked commit, at most 1000 commits. Sets
+          # reached=1 when it gets there, and found_release to a commit on the way that is this run's release
+          # commit (tree ${tree}, the single parent ${SHA}, message ${message}), which a re-run finds.
+          walk() {
+            local c="$1" i info
+            reached=0
+            found_release=''
+            for ((i = 0; i < 1000; i++)); do
+              if [[ "$c" == "$SHA" ]]; then reached=1; return 0; fi
+              info="$(gh api "${api}/commits/${c}" \
+                --jq '[(.parents[0].sha // "-"), .tree.sha, ([.parents[].sha] | join(",")), .message] | join(" ")')"
+              if [[ -n "$tree" && "${info#* }" == "${tree} ${SHA} ${message}" ]]; then found_release="$c"; fi
+              c="${info%% *}"
+              [[ "$c" != - ]] || return 0
+            done
+          }
 
           # The version files as they are in the checked commit.
-          parent_tree="$(gh api "${api}/commits/${SHA}" --jq .tree.sha)"
-          gh api "${api}/trees/${parent_tree}?recursive=1" > "${tmp}/parent-tree.json"
-          [[ "$(jq -r .truncated "${tmp}/parent-tree.json")" == false ]] || fail "the checked commit's tree listing is truncated"
-          for p in "${paths[@]}"; do
-            read -r mode blob < <(jq -r --arg p "$p" '.tree[] | select(.path == $p and .type == "blob") | .mode + " " + .sha' \
-              "${tmp}/parent-tree.json") || true
-            [[ "${mode:-}" == 100644 ]] || fail "${p} in ${SHA} is not a regular file (mode ${mode:-missing})"
-            gh api "${api}/blobs/${blob}" --jq .content | base64 -d > "${tmp}/parent/${p}"
-          done
+          fetch_files "$SHA" parent "checked commit"
+          parent_tree="$fetched_tree"
 
           # The release version, worked out again from the checked commit instead of taken from the check job.
           current="$(jq -r '.version | strings' "${tmp}/parent/package.json")"
@@ -265,47 +372,23 @@ jobs:
           done <<<"$refs"
           [[ -z "$highest" ]] || greater "$VERSION" "$highest" || fail "${VERSION} is not greater than the highest release tag v${highest}"
 
+          # Merges after dispatch do not matter: the release is the checked commit, which must still be on main's
+          # first-parent history (release.yml requires that of the tagged commit).
+          message="chore: release v${VERSION}"
+          tree=''
           main="$(gh api "${api}/ref/heads/main" --jq .object.sha)"
-          if [[ "$BUMP" != current && "$main" == "$SHA" && "$tagged" == 1 ]]; then
-            fail "tag v${VERSION} already exists, but main does not have its release commit; check what it points at before you delete it"
-          fi
           if [[ "$BUMP" == current ]]; then
-            [[ "$main" == "$SHA" ]] || fail "main moved to ${main} after the checks ran on ${SHA}; nothing was changed. Run Cut release again."
+            walk "$main"
+            ((reached)) || fail "${SHA} is not on the first-parent history of main (${main}); nothing was changed. Run Cut release again."
             echo "commit=${SHA}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           # Rebuild the bumped files from the checked commit the way scripts/bump-version.sh writes them, and
           # require the check job's artifact to be the same bytes.
+          mkdir -p "${tmp}/want"
           cp -R "${tmp}/parent/." "${tmp}/want/"
-          for spec in package.json:1 package-lock.json:2 src-tauri/tauri.conf.json:1; do
-            node -e '
-              const fs = require("fs");
-              const [file, v, count] = process.argv.slice(1);
-              const text = fs.readFileSync(file, "utf8");
-              const want = JSON.parse(text);
-              want.version = v;
-              if (count === "2") want.packages[""].version = v;
-              let seen = 0;
-              const out = text.replace(/("version":\s*)"[^"]*"/g, (m, key) => (seen++ < Number(count) ? key + JSON.stringify(v) : m));
-              if (JSON.stringify(JSON.parse(out)) !== JSON.stringify(want)) process.exit(1);
-              fs.writeFileSync(file, out);
-            ' "${tmp}/want/${spec%:*}" "$VERSION" "${spec#*:}" || fail "${spec%:*}: the version fields are not where expected"
-          done
-          toml_line="$(awk '/^\[/ { section = $0 }
-            section == "[package]" && /^version = "/ { print NR; exit }' "${tmp}/want/src-tauri/Cargo.toml")"
-          lock_line="$(awk 'function check() { if (name == "margin" && !source && line) { print line; found = 1; exit } }
-            /^\[\[package\]\]$/ { check(); name = ""; source = 0; line = 0; next }
-            /^name = "/ { name = $0; sub(/^name = "/, "", name); sub(/"$/, "", name) }
-            /^version = "/ { line = NR }
-            /^source = / { source = 1 }
-            END { if (!found) check() }' "${tmp}/want/src-tauri/Cargo.lock")"
-          for spec in "src-tauri/Cargo.toml:${toml_line}" "src-tauri/Cargo.lock:${lock_line}"; do
-            [[ -n "${spec#*:}" ]] || fail "${spec%:*}: no version line"
-            awk -v n="${spec#*:}" -v v="$VERSION" 'NR == n { print "version = \"" v "\""; next } { print }' \
-              "${tmp}/want/${spec%:*}" > "${tmp}/new"
-            mv "${tmp}/new" "${tmp}/want/${spec%:*}"
-          done
+          bump_files "${tmp}/want" ""
           [[ -z "$(find files ! -type d ! -type f)" ]] || fail "the artifact holds something that is not a plain file"
           [[ "$(cd files && find . -type f | sed 's|^\./||' | LC_ALL=C sort)" == "$(printf '%s\n' "${paths[@]}")" ]] \
             || fail "the artifact does not hold exactly the five version files"
@@ -313,49 +396,68 @@ jobs:
             cmp -s "${tmp}/want/${p}" "files/${p}" || fail "${p} from the check job is not ${SHA}'s ${p} with the version set to ${VERSION}"
           done
 
-          entries='[]'
-          for p in "${paths[@]}"; do
-            new="$(base64 < "${tmp}/want/${p}" | tr -d '\n' | jq -Rs '{content: ., encoding: "base64"}' \
-              | gh api "${api}/blobs" --input - --jq .sha)"
-            [[ "$new" == "$(git hash-object --no-filters "${tmp}/want/${p}")" ]] || fail "GitHub stored ${p} as ${new}, not as sent"
-            entries="$(jq -c --arg p "$p" --arg s "$new" '. + [{path: $p, mode: "100644", type: "blob", sha: $s}]' <<<"$entries")"
-          done
-          tree="$(jq -n --arg base "$parent_tree" --argjson entries "$entries" '{base_tree: $base, tree: $entries}' \
-            | gh api "${api}/trees" --input - --jq .sha)"
-          gh api "${api}/trees/${tree}?recursive=1" > "${tmp}/new-tree.json"
-          [[ "$(jq -r .truncated "${tmp}/new-tree.json")" == false ]] || fail "the new tree listing is truncated"
-          changed="$(jq -rn --slurpfile a "${tmp}/parent-tree.json" --slurpfile b "${tmp}/new-tree.json" '
-            def index: .tree | map({key: .path, value: "\(.mode) \(.type) \(.sha)"}) | from_entries;
-            ($a[0] | index) as $x | ($b[0] | index) as $y
-            | [$x, $y] | map(keys) | add | unique | map(select($x[.] != $y[.])) | .[]' | LC_ALL=C sort)"
-          [[ "$changed" == "$(printf '%s\n' "${paths[@]}" src-tauri | LC_ALL=C sort)" ]] \
-            || fail "the new tree differs from ${SHA} in more than the five version files: ${changed}"
+          make_tree "$parent_tree" want parent "$SHA"
+          tree="$made_tree"
 
-          message="chore: release v${VERSION}"
-          if [[ "$main" != "$SHA" ]]; then
-            # A re-run of this job after a failed tag step finds its own release commit on main.
-            found="$(gh api "${api}/commits/${main}" --jq '[.tree.sha, ([.parents[].sha] | join(",")), .message] | join(" ")')"
-            [[ "$found" == "${tree} ${SHA} ${message}" ]] \
-              || fail "main moved to ${main} after the checks ran on ${SHA}; nothing was changed. Run Cut release again."
-            echo "commit=${main}" >> "$GITHUB_OUTPUT"
-            echo "main is already ${main} (${message}) on top of ${SHA}; tagging it"
+          # A re-run of this job after a failed tag step finds its own release commit on main's first-parent
+          # history, whether main is that commit, the merge on top of it, or has moved on since.
+          walk "$main"
+          if [[ -n "$found_release" ]]; then
+            echo "commit=${found_release}" >> "$GITHUB_OUTPUT"
+            echo "main already has ${found_release} (${message}) on top of ${SHA}; tagging it"
             exit 0
           fi
-          bot='{name: "github-actions[bot]", email: "41898282+github-actions[bot]@users.noreply.github.com"}'
-          commit="$(jq -n --arg msg "$message" --arg tree "$tree" --arg parent "$SHA" \
-            "{message: \$msg, tree: \$tree, parents: [\$parent], author: ${bot}, committer: ${bot}}" \
-            | gh api "${api}/commits" --input - --jq .sha)"
-          [[ "$(gh api "${api}/commits/${commit}" --jq '.tree.sha + " " + ([.parents[].sha] | join(","))')" == "${tree} ${SHA}" ]] \
-            || fail "commit ${commit} does not have tree ${tree} and the single parent ${SHA}"
-          # Narrows, but does not close, the window in which main can be reset between the read above and the
-          # update below. The update itself refuses anything that is not a fast-forward.
-          main="$(gh api "${api}/ref/heads/main" --jq .object.sha)"
-          [[ "$main" == "$SHA" ]] || fail "main moved to ${main} after the checks ran on ${SHA}; nothing was changed. Run Cut release again."
-          if ! gh api -X PATCH "${api}/refs/heads/main" -f sha="$commit" -F force=false >/dev/null; then
-            fail "could not move main to ${commit}; main moved or the push was refused (branch protection?). Nothing was tagged and main is unchanged. Run Cut release again."
-          fi
+          ((reached)) || fail "${SHA} is not on the first-parent history of main (${main}); nothing was changed. Run Cut release again."
+          [[ "$tagged" == 0 ]] \
+            || fail "tag v${VERSION} already exists, but main does not have its release commit; check what it points at before you delete it"
+
+          # The release commit: the checked commit plus the five version files. It is what gets tagged.
+          commit="$(make_commit "$message" "$tree" "$SHA")"
+
+          # Put it on main. main still at the checked commit: a fast-forward to the release commit. main moved:
+          # a merge commit (first parent the release commit, second main's tip) whose tree is main's tree with
+          # main's version files bumped, so the merges after dispatch stay and the release commit is on main's
+          # first-parent history. Each update is a fast-forward of the main read just before it; a main that
+          # moves again in between gets another try.
+          moved=0
+          for attempt in 1 2 3; do
+            if [[ "$main" == "$SHA" ]]; then
+              target="$commit"
+            else
+              walk "$main"
+              ((reached)) || fail "${SHA} is not on the first-parent history of main (${main}); main does not have ${commit} and nothing was tagged. Run Cut release again."
+              rm -rf "${tmp}/main" "${tmp}/main-new"
+              fetch_files "$main" main "main's tip"
+              main_tree="$fetched_tree"
+              main_version="$(jq -r '.version | strings' "${tmp}/main/package.json")"
+              [[ "$main_version" == "$current" ]] \
+                || fail "main (${main}) has package.json at '${main_version}', not ${current}: the version changed after ${SHA}. main does not have ${commit} and nothing was tagged. Make main's version files say ${current} again with a PR, or release main instead, then run Cut release again."
+              mkdir -p "${tmp}/main-new"
+              cp -R "${tmp}/main/." "${tmp}/main-new/"
+              bump_files "${tmp}/main-new" "main's "
+              make_tree "$main_tree" main-new main "$main"
+              target="$(make_commit "chore: merge main into release v${VERSION}" "$made_tree" "$commit" "$main")"
+            fi
+            # Narrows, but does not close, the window in which main can be reset between the read and the update.
+            # The update itself refuses anything that is not a fast-forward.
+            now="$(gh api "${api}/ref/heads/main" --jq .object.sha)"
+            if [[ "$now" == "$main" ]]; then
+              if gh api -X PATCH "${api}/refs/heads/main" -f sha="$target" -F force=false >/dev/null; then
+                moved=1
+                break
+              fi
+              now="$(gh api "${api}/ref/heads/main" --jq .object.sha)"
+            fi
+            echo "main moved to ${now} (attempt ${attempt})"
+            main="$now"
+          done
+          ((moved)) || fail "could not move main to ${commit} or a merge of it in 3 attempts; main kept moving or the update was refused (branch protection?). Nothing was tagged and main does not have ${commit}. Run Cut release again."
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
-          echo "main is now ${commit} (${message})"
+          if [[ "$target" == "$commit" ]]; then
+            echo "main is now ${commit} (${message})"
+          else
+            echo "main is now ${target}, a merge of ${main} into ${commit} (${message})"
+          fi
 
       - name: create the annotated tag on the release commit
         id: tag
@@ -443,9 +545,9 @@ jobs:
                 echo "main has the release commit ${COMMIT}, but tagging failed. Use Re-run failed jobs on this run, or run"
                 echo "Cut release with bump current. If tag v${VERSION} exists, check what it points at before you delete it."
               else
-                echo "No release commit was recorded. Check main on GitHub: if its tip is \"chore: release v${VERSION}\" on top of"
-                echo "${CHECKED}, use Re-run failed jobs on this run, or run Cut release with bump current. Otherwise main was not"
-                echo "changed: read the tag job's log, then run Cut release again."
+                echo "No release commit was recorded. Check main on GitHub: if its first-parent history has \"chore: release v${VERSION}\""
+                echo "on top of ${CHECKED}, use Re-run failed jobs on this run. Otherwise main does not have the release: read the"
+                echo "tag job's log, then run Cut release again."
               fi
             elif [[ "$RESULT" == success ]]; then
               echo "- Draft release: ${URL:-${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases}"
