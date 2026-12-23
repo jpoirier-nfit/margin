@@ -244,6 +244,26 @@ describe('guards before an operation', () => {
     expect(ops.getFileOps().clipboard?.paths).toEqual(['/r/docs'])
   })
 
+  it('trashing a row whose file is already gone removes the row without an error', async () => {
+    const store = await import('./store')
+    const changed = vi.spyOn(store, 'onFsChanged')
+    fs.nodes.delete('/r/b.md')
+    const record = await ops.perform('/r', { op: 'trash', paths: ['/r/b.md'] })
+    expect(record.items).toEqual([])
+    expect(fs.calls).not.toContain('file_ops_trash')
+    expect(ops.getFileOps().toast).toBeNull()
+    expect(changed).toHaveBeenCalledWith(['/r/b.md'])
+    expect(ops.getFileOps().undoLabel).toBeNull()
+  })
+
+  it('a trash of a gone file and a present one trashes only the present one', async () => {
+    fs.nodes.delete('/r/b.md')
+    await ops.perform('/r', { op: 'trash', paths: ['/r/a.md', '/r/b.md'] })
+    expect(fs.args.find((x) => 'paths' in x)?.paths).toEqual(['/r/a.md'])
+    expect(fs.list()).toEqual(['/T/1-a.md', '/r/docs', '/r/docs/old.md'])
+    expect(ops.getFileOps().toast).toMatchObject({ kind: 'done', text: 'Moved "a.md" to the Trash' })
+  })
+
   it('a second operation while one runs is refused', async () => {
     const first = ops.perform('/r', { op: 'move', sources: ['/r/a.md'], destDir: '/r/docs', conflict: 'skip' })
     await expect(ops.perform('/r', { op: 'trash', paths: ['/r/b.md'] })).rejects.toThrow('still running')
