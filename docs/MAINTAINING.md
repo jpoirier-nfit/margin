@@ -62,7 +62,7 @@ it in writing.
 | Markdown links and headings | `lib/mdLinks.ts` (pure resolver), `lib/headings.ts` (slugs, heading ids, scroll), `lib/followLink.ts` (root checks, then `openFile`) |
 | layout | `lib/dock.ts`, `lib/dockLayout.ts`, `lib/panes.ts`, `lib/treePanes.ts`, `PaneActions.tsx` |
 | state | `lib/store.ts` (app store), `lib/gitStore.ts`, `lib/fileOpsStore.ts`, `lib/settingsStore.ts`, `lib/hiddenStore.ts`; `lib/persisted.ts` validates every saved key |
-| tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `PinBar.tsx` |
+| tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts` |
 | bridge and AI presence | `lib/bridge.ts`, `lib/presence.ts`, `AiPresence.tsx` |
 | AI pane control | `lib/paneControl.ts` (pure reducer: apply, caps, clamping, reload drops, report), `lib/paneControlStore.ts` (models in memory, `handlePaneRequest`, reports), `panes/PaneOverlay.tsx` (measuring hook, layout, SVG), wired in `panes/SplitPane.tsx` and `lib/bridge.ts` |
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |

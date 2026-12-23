@@ -22,7 +22,7 @@ import { errorText } from '../lib/opText'
 import { useSettings } from '../lib/settingsStore'
 import type { FileOpsSettings } from '../lib/settings'
 import {
-  activatePane, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, useApp,
+  activatePane, clearRevealTo, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, treeMarks, useApp,
 } from '../lib/store'
 import { clipboardForTree, menuItems, treeKey, type MenuId, type MenuTarget } from '../lib/treeMenu'
 import {
@@ -207,12 +207,22 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
     }
   }, [open, entry.path, app.respectIgnore, app.tick])
 
+  // A path the owner revealed (a click on the preview header's path) scrolls its row into view once it is shown,
+  // in the active files pane only.
+  const rowRef = useRef<HTMLDivElement>(null)
+  const revealHere = app.revealTo?.path === entry.path && ctx.pane === app.activePane
+  useEffect(() => {
+    if (!revealHere) return
+    rowRef.current?.scrollIntoView?.({ block: 'nearest' })
+    clearRevealTo()
+  }, [revealHere, app.revealTo?.nonce])
+
   const ops = ctx.flags.master
   const git = app.git[entry.path]
   const dirty = entry.is_dir && app.dirtyDirs.has(entry.path)
   const selected = ops && ctx.sel.paths.length
     ? ctx.sel.paths.includes(entry.path)
-    : app.selected === entry.path || view.cursor === entry.path
+    : treeMarks(app, view.cursor, entry.path)
   const dim = entry.hidden || parentHidden
   const isRenaming = ops && renaming?.pane === ctx.pane && renaming.path === entry.path
   const classes = ['tree-row']
@@ -224,6 +234,7 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
   return (
     <>
       <div
+        ref={rowRef}
         className={classes.join(' ')}
         style={{ paddingLeft: 8 + depth * 14 }}
         data-path={entry.path}
@@ -328,11 +339,12 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     if (root) void api.registerRoot(root).catch(() => undefined)
   }, [root])
 
-  // A file opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of.
+  // A file the owner opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of; a file the
+  // AI opened leaves it alone.
   useEffect(() => {
     const s = selectionOf(getFileOps(), paneId)
-    if (app.selected && s.paths.length && !s.paths.includes(app.selected)) setSelection(paneId, emptySelection)
-  }, [app.selected, paneId])
+    if (app.selected && app.selectedBy === 'owner' && s.paths.length && !s.paths.includes(app.selected)) setSelection(paneId, emptySelection)
+  }, [app.selected, app.selectedBy, paneId])
 
   useEffect(() => {
     if (!menu) return

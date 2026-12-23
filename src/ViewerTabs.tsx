@@ -5,7 +5,7 @@ import { baseName } from './lib/pins'
 import { isClaudeTab, restoresScroll, visibleTabs } from './lib/tabs'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
-import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
+import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, pin, reorderTab, unpin, useApp } from './lib/store'
 
 const DRAG_PX = 5
 
@@ -72,15 +72,31 @@ export function closeFromTabX(path: string, e: { altKey: boolean; stopPropagatio
   return closeFileTab(path, e.altKey)
 }
 
+/** The entries of a tab's right-click menu. A pinned file's tab cannot be closed, so it has "Unpin" in place of
+ *  "Close": unpinning keeps the tab open and gives it back its X. An unpinned tab has "Close" and "Pin". */
+export function tabMenuItems(path: string, pinned: readonly string[]): { label: string; run: () => unknown }[] {
+  const isPinned = pinned.includes(path)
+  return [
+    ...(isPinned
+      ? [{ label: 'Unpin', run: () => unpin(path) }]
+      : [{ label: 'Close', run: () => closeFileTab(path) }, { label: 'Pin', run: () => pin(path) }]),
+    { label: 'Close others', run: () => closeOtherTabs(path) },
+    { label: 'Close all', run: () => closeAllTabs() },
+    { label: 'Copy path', run: () => navigator.clipboard.writeText(path) },
+    { label: 'Reveal', run: () => revealItemInDir(path) },
+  ]
+}
+
 interface Menu {
   x: number
   y: number
   path: string
 }
 
-/** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. Hidden tabs are chips in `AiHiddenStrip`. */
+/** One tab per open file, above the viewer; a pinned file's tab shows the pin and has no X, and is dimmed when its file
+ *  is missing. Italic is a preview tab. Hidden tabs are chips in `AiHiddenStrip`. */
 export function ViewerTabs() {
-  const { tabs, pinned, dirtyNotes, tabNotice, editPath } = useApp()
+  const { tabs, pinned, dirtyNotes, tabNotice, editPath, missingFiles } = useApp()
   const { kind } = usePresence()
   const shown = visibleTabs(tabs)
   const [menu, setMenu] = useState<Menu | null>(null)
@@ -130,12 +146,14 @@ export function ViewerTabs() {
       <div className="doc-tabs" ref={strip}>
         {shown.map((t, i) => {
           const dirty = dirtyNotes.includes(t.path)
+          const isPinned = pinned.includes(t.path)
+          const missing = missingFiles.includes(t.path)
           return (
             <div
               key={t.path}
               data-path={t.path}
-              className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}`}
-              title={isClaudeTab(t) ? `Opened by the AI\n${t.path}` : t.path}
+              className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}${missing ? ' missing' : ''}`}
+              title={`${isClaudeTab(t) ? `Opened by the AI\n${t.path}` : t.path}${missing ? '\nFile not found' : ''}`}
               onPointerDown={(e) => {
                 if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, moved: false }
               }}
@@ -155,7 +173,7 @@ export function ViewerTabs() {
                 setMenu({ x: e.clientX, y: e.clientY, path: t.path })
               }}
             >
-              {pinned.includes(t.path) && (
+              {isPinned && (
                 <svg className="doc-pin" viewBox="0 0 12 12" width="10" height="10" aria-label="Pinned">
                   <path d="M4 1h4v1l-1 1v3l2 2v1H6.5V11h-1V9H3V8l2-2V3L4 2z" fill="currentColor" />
                 </svg>
@@ -164,13 +182,15 @@ export function ViewerTabs() {
               {t.path === editPath && <Pencil />}
               <span className="doc-name">{label(t.path, i)}</span>
               {dirty && <span className="doc-dot" title="Unsaved changes" />}
-              <button
-                className="doc-close"
-                title={isClaudeTab(t) && kind === 'active' ? 'Hide while the AI is active (Option-click closes it)' : 'Close'}
-                onClick={(e) => closeFromTabX(t.path, e)}
-              >
-                x
-              </button>
+              {!isPinned && (
+                <button
+                  className="doc-close"
+                  title={isClaudeTab(t) && kind === 'active' ? 'Hide while the AI is active (Option-click closes it)' : 'Close'}
+                  onClick={(e) => closeFromTabX(t.path, e)}
+                >
+                  x
+                </button>
+              )}
             </div>
           )
         })}
@@ -181,11 +201,9 @@ export function ViewerTabs() {
         <>
           <div className="ctx-backdrop" onClick={() => setMenu(null)} onContextMenu={(e) => (e.preventDefault(), setMenu(null))} />
           <div className="ctx" style={{ left: menu.x, top: menu.y }} onClick={() => setMenu(null)}>
-            <button onClick={() => closeFileTab(menu.path)}>Close</button>
-            <button onClick={() => closeOtherTabs(menu.path)}>Close others</button>
-            <button onClick={closeAllTabs}>Close all</button>
-            <button onClick={() => navigator.clipboard.writeText(menu.path)}>Copy path</button>
-            <button onClick={() => revealItemInDir(menu.path)}>Reveal</button>
+            {tabMenuItems(menu.path, pinned).map((item) => (
+              <button key={item.label} onClick={() => void item.run()}>{item.label}</button>
+            ))}
           </div>
         </>,
         document.body,

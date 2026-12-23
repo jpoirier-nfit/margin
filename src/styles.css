@@ -130,15 +130,6 @@ label { color: var(--dim); white-space: nowrap; }
 .ctx button { display: block; width: 100%; text-align: left; border: 0; background: none; }
 .ctx button:hover { background: #243049; }
 
-.pinbar { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); overflow-x: auto; flex-shrink: 0; }
-.pin-tab { display: flex; align-items: center; gap: 6px; max-width: 220px; padding: 3px 6px 3px 8px; border: 1px solid var(--line); border-bottom: 0; border-radius: 5px 5px 0 0; color: var(--dim); cursor: pointer; white-space: nowrap; }
-.pin-tab:hover { color: var(--fg); }
-.pin-tab.on { color: var(--accent); border-color: var(--accent); background: var(--sel); }
-.pin-tab.missing { opacity: .45; }
-.pin-num { font-size: 10px; color: var(--dim); }
-.pin-name { overflow: hidden; text-overflow: ellipsis; }
-.pin-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; }
-.pin-close:hover { color: var(--del); }
 .doc-tabs-wrap { display: flex; align-items: flex-end; flex-shrink: 0; border-bottom: 1px solid var(--line); }
 .doc-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; padding: 4px 8px 0; gap: 1px; scrollbar-width: none; }
 .doc-tab { display: flex; align-items: center; gap: 6px; flex: 0 1 180px; min-width: 96px; padding: 4px 6px 4px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; color: var(--dim); cursor: pointer; white-space: nowrap; user-select: none; touch-action: none; }
@@ -179,7 +170,7 @@ label { color: var(--dim); white-space: nowrap; }
 [data-theme="light"] .gutter { color: #8a93a2; }
 [data-theme="light"] .media { background: repeating-conic-gradient(#eceff4 0% 25%, #f6f7f9 0% 50%) 50% / 20px 20px; }
 [data-theme="light"] .markdown pre, [data-theme="light"] .csv th { background: #eef1f5; }
-[data-theme="light"] .pinbar button, [data-theme="light"] .doc-tab button { background: none; }
+[data-theme="light"] .doc-tab button { background: none; }
 .dockview-theme-light { --dv-background-color: var(--bg); --dv-group-view-background-color: var(--panel); --dv-tabs-and-actions-container-background-color: #eceff4; }
 /* git compare */
 .changes, .gitpane, .diffview, .git-tabs { display: flex; flex-direction: column; height: 100%; min-height: 0; }
@@ -363,6 +354,10 @@ label { color: var(--dim); white-space: nowrap; }
 .viewer-head .viewer-title { min-width: 140px; }
 .viewer-head .viewer-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-head button, .viewer-head > .dim { white-space: nowrap; flex: none; }
+.viewer-head .path-part { border: 0; background: none; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; }
+.viewer-head .path-part:hover { color: var(--fg); text-decoration: underline; }
+.viewer-head .path-part:focus-visible { outline: 1px solid var(--accent); }
+.path-line .path-sep { padding: 0 1px; }
 /* git sign-in dialog */
 .modal-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); background: rgba(0,0,0,.4); }
 .modal { position: fixed; z-index: calc(var(--z-modal) + 1); top: 12%; left: 50%; transform: translateX(-50%); width: min(560px, 92vw); max-height: 80vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--ctx-bg, var(--panel)); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,.5); }

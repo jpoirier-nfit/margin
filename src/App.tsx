@@ -23,7 +23,8 @@ import { components, PANES } from './paneComponents'
 import { WebPaneMenu } from './WebPaneSettings'
 import { getSettings } from './lib/settingsStore'
 import {
-  addFilesPane, balanceAtSash, balanceLayout, dockAllFloating, followActiveTab, lostLockedNotice, resetLayout, restoreLayout, setDock, snapFloatingDrag, togglePane,
+  addFilesPane, balanceAtSash, balanceLayout, bindTreePin, dockAllFloating, followActiveTab, lostLockedNotice, pinTreeWidth, resetLayout, restoreLayout, setDock,
+  snapFloatingDrag, togglePane,
 } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
@@ -44,6 +45,39 @@ export default function App() {
   const app = useApp()
   const dock = useRef<DockviewApi | null>(null)
   const dockEl = useRef<HTMLDivElement>(null)
+  /** Stops the files pane width pin and its listeners; set by startTreePin. */
+  const unpinTree = useRef<(() => void) | null>(null)
+
+  /**
+   * The files pane keeps the width the owner set; the panes to its right absorb every other change. Without the
+   * dock element no drag is seen, so the pin would undo the owner's drags: it is not started then, and the owner hears.
+   */
+  const startTreePin = (api: DockviewApi) => {
+    unpinTree.current?.()
+    unpinTree.current = null
+    const el = dockEl.current
+    if (!el) {
+      console.error('Margin: the dock element was missing when the dock was ready, so the files pane width is not kept')
+      setTabNotice('The files pane width could not be kept this session: restart Margin to try again.')
+      return
+    }
+    const pin = pinTreeWidth(api)
+    const unbind = bindTreePin(el, pin)
+    unpinTree.current = () => {
+      unbind()
+      pin.dispose()
+    }
+  }
+
+  // Unmounting stops the pin. A remount that keeps the dock (React StrictMode replays effects, and dockview keeps
+  // its instance without calling onReady again) starts it once more.
+  useEffect(() => {
+    if (!unpinTree.current && dock.current) startTreePin(dock.current)
+    return () => {
+      unpinTree.current?.()
+      unpinTree.current = null
+    }
+  }, [])
   const [, force] = useState(0)
   const [viewOpen, setViewOpen] = useState(false)
   const theme = useTheme()
@@ -107,6 +141,7 @@ export default function App() {
     setDock(e.api)
     const lost = lostLockedNotice(restoreLayout(e.api, () => localStorage.getItem(LAYOUT_KEY), REMOVED_PANES, getSettings().webBookmarks))
     if (lost) setTabNotice(lost)
+    startTreePin(e.api)
     bindFolderDrop(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     followActiveTab(e.api)

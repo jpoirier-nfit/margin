@@ -298,6 +298,116 @@ describe('preview tabs', () => {
   })
 })
 
+describe('pinned files live in the one tab strip', () => {
+  const paths = () => s.getApp().tabs.tabs.map((t) => t.path)
+
+  it('pinning an open file marks its tab and adds no second one', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.pin('/a/one.md')
+    expect(paths()).toEqual(['/a/one.md'])
+    expect(s.getApp().pinned).toEqual(['/a/one.md'])
+  })
+
+  it('pinning a file with no tab gives it a permanent tab', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.pin('/a/two.md')
+    expect(s.getApp().tabs.tabs).toEqual([
+      { path: '/a/one.md', permanent: true },
+      { path: '/a/two.md', permanent: true },
+    ])
+    expect(s.getApp().selected).toBe('/a/one.md')
+  })
+
+  it('old saved pins with no saved tabs still load, each as a tab', async () => {
+    storage.set('margin.state.v1', JSON.stringify({ root: '/a', pinsByRoot: { '/a': ['/a/p1.md', '/a/p2.md'], '/b': ['/b/q.md'] } }))
+    vi.resetModules()
+    const again = await import('./store')
+    expect(again.getApp().pinned).toEqual(['/a/p1.md', '/a/p2.md'])
+    expect(again.getApp().tabs.tabs.map((t) => t.path)).toEqual(['/a/p1.md', '/a/p2.md'])
+    await again.setRoot('/b')
+    expect(again.getApp().tabs.tabs.map((t) => t.path)).toEqual(['/b/q.md'])
+  })
+
+  it('a pinned tab is not closed (middle-click, Cmd-W and the menu all go through closeFileTab), even when forced', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    s.pin('/a/one.md')
+    await s.closeFileTab('/a/one.md')
+    await s.closeFileTab('/a/one.md', true)
+    expect(paths()).toEqual(['/a/one.md', '/a/two.md'])
+    expect(s.getApp().pinned).toEqual(['/a/one.md'])
+  })
+
+  it('Close others and Close all leave pinned tabs in place', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    s.openFile('/a/three.md', true)
+    s.pin('/a/one.md')
+    s.closeOtherTabs('/a/three.md')
+    expect(paths()).toEqual(['/a/one.md', '/a/three.md'])
+    s.closeAllTabs()
+    expect(paths()).toEqual(['/a/one.md'])
+  })
+
+  it('unpin takes the pin off and leaves the tab open; then the tab closes as usual', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.pin('/a/one.md')
+    s.unpin('/a/one.md')
+    expect(s.getApp().pinned).toEqual([])
+    expect(paths()).toEqual(['/a/one.md'])
+    await s.closeFileTab('/a/one.md')
+    expect(paths()).toEqual([])
+  })
+
+  it('a pinned file that is missing keeps a tab, marked missing, and Unpin removes the pin', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.openFile('/a/two.md', true)
+    s.pin('/a/one.md')
+    gone.add('/a/one.md')
+    gone.add('/a/two.md')
+    await s.pruneMissingTabs()
+    expect(paths()).toEqual(['/a/one.md'])
+    expect(s.getApp().missingFiles).toEqual(['/a/one.md'])
+    expect(s.getApp().pinned).toEqual(['/a/one.md'])
+    s.unpin('/a/one.md')
+    expect(s.getApp().pinned).toEqual([])
+    expect(paths()).toEqual(['/a/one.md'])
+  })
+
+  it('a missing pinned file found again is no longer marked missing', async () => {
+    await s.setRoot('/a')
+    s.pin('/a/one.md')
+    gone.add('/a/one.md')
+    await s.pruneMissingTabs()
+    expect(s.getApp().missingFiles).toEqual(['/a/one.md'])
+    gone.clear()
+    await s.pruneMissingTabs()
+    expect(s.getApp().missingFiles).toEqual([])
+  })
+
+  it('pinned tabs are never closed to make room: with 20 pinned files a new file is refused and the notice says to unpin', async () => {
+    await s.setRoot('/a')
+    for (let i = 0; i < 20; i++) s.pin(`/a/p${i}.md`)
+    s.openFile('/a/new.md', true)
+    expect(paths()).not.toContain('/a/new.md')
+    expect(s.getApp().tabNotice).toBe('Too many open tabs: unpin or close one to open another.')
+  })
+
+  it('the missing marks are not saved', async () => {
+    await s.setRoot('/a')
+    s.pin('/a/one.md')
+    gone.add('/a/one.md')
+    await s.pruneMissingTabs()
+    expect(storage.get('margin.state.v1')).not.toContain('missingFiles')
+  })
+})
+
 describe('repositories list and moves', () => {
   const paths = () => s.getApp().tabs.tabs.map((t) => t.path)
 
@@ -325,6 +435,67 @@ describe('repositories list and moves', () => {
     s.revealFolder('/elsewhere')
     s.revealFolder('/ab')
     expect(s.getApp().cursor).toBe('/a')
+  })
+
+  it('a click on a path part reveals a folder in the tree, opening it and the folders above it', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/one.md', true)
+    s.revealInTree('/a/x/docs', true)
+    const app = s.getApp()
+    expect(app.expanded).toEqual(expect.arrayContaining(['/a/x', '/a/x/docs']))
+    expect(app.cursor).toBe('/a/x/docs')
+    expect(app.revealTo?.path).toBe('/a/x/docs')
+    expect(app.selected).toBe('/a/one.md')
+    expect(paths()).toEqual(['/a/one.md'])
+  })
+
+  it('a click on the file part reveals the file: the folders above it open, the file itself is not added as a folder', async () => {
+    await s.setRoot('/a')
+    s.openFile('/a/x/deep/plan.md', true)
+    s.revealInTree('/a/x/deep/plan.md', false)
+    const app = s.getApp()
+    expect(app.expanded).toEqual(expect.arrayContaining(['/a/x', '/a/x/deep']))
+    expect(app.expanded).not.toContain('/a/x/deep/plan.md')
+    expect(app.cursor).toBe('/a/x/deep/plan.md')
+  })
+
+  it('each reveal is a new scroll request, cleared once the row has scrolled; paths outside the open folder are ignored', async () => {
+    await s.setRoot('/a')
+    s.revealInTree('/a/x', true)
+    const first = s.getApp().revealTo
+    s.revealInTree('/a/x', true)
+    expect(s.getApp().revealTo?.nonce).not.toBe(first?.nonce)
+    s.clearRevealTo()
+    expect(s.getApp().revealTo).toBeNull()
+    s.revealInTree('/elsewhere/y', true)
+    s.revealInTree('/ab', true)
+    expect(s.getApp().revealTo).toBeNull()
+    expect(s.getApp().cursor).toBe('/a/x')
+  })
+
+  it('a reveal whose row never appears is dropped after a short wait; a newer reveal is not', async () => {
+    await s.setRoot('/a')
+    vi.useFakeTimers()
+    try {
+      s.revealInTree('/a/x', true)
+      vi.advanceTimersByTime(s.REVEAL_WAIT_MS - 1)
+      s.revealInTree('/a/y', true)
+      vi.advanceTimersByTime(1)
+      expect(s.getApp().revealTo?.path).toBe('/a/y')
+      vi.advanceTimersByTime(s.REVEAL_WAIT_MS)
+      expect(s.getApp().revealTo).toBeNull()
+      expect(s.getApp().cursor).toBe('/a/y')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the open folder part puts the cursor on the root without opening anything', async () => {
+    await s.setRoot('/a')
+    const before = [...s.getApp().expanded]
+    s.revealInTree('/a', true)
+    expect(s.getApp().cursor).toBe('/a')
+    expect(s.getApp().expanded).toEqual(before)
   })
 
   it('a move onto the path of another open tab leaves one tab per path', async () => {

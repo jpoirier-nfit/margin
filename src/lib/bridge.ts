@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
-  closeAiTab, editingNote, expand, getApp, isAiTab, openFile, setTabNotice, type AppState,
+  closeAiTab, editingNote, getApp, isAiTab, openFile, setTabNotice, type AppState,
 } from './store'
 import { noteActivity, type Activity } from './presence'
 import type { BridgeStatus } from './bridgeNotice'
@@ -93,18 +93,9 @@ export function bridgeSnapshot(editorDirty = noteIsDirty()) {
   }
 }
 
-/** Shows `path` in a tab marked as the AI's. In front, it is also selected in the tree with every folder above it
- *  expanded; `background` only adds the tab. */
+/** Shows `path` in a tab marked as the AI's; `background` only adds the tab. The tree is left where the owner is
+ *  browsing: its marked row, cursor, open folders and scroll stay as they were. */
 export function openFromBridge(path: string, background = false) {
-  const root = getApp().root
-  if (!background && root && path.startsWith(root + '/')) {
-    const parts = path.slice(root.length + 1).split('/')
-    let dir = root
-    for (const part of parts.slice(0, -1)) {
-      dir = `${dir}/${part}`
-      expand(dir)
-    }
-  }
   openFile(path, true, 'claude', background)
 }
 

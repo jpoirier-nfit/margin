@@ -20,7 +20,7 @@ import {
 import { nextTreePaneId, TREE_PANE } from './panes'
 import {
   claimTab, closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, isClaudeTab, isHiddenTab, isUnder, moveTab, openTab, openTabInBackground,
-  promoteTab, restoreTabs, toSaved, unmarkTab, type OpenResult, type SavedTabs, type Tabs,
+  promoteTab, restoreTabs, toSaved, unmarkTab, withPinnedTabs, type OpenResult, type SavedTabs, type Tabs,
 } from './tabs'
 import { aiActive } from './presence'
 
@@ -28,6 +28,8 @@ export interface AppState {
   root: string | null
   recents: string[]
   selected: string | null
+  /** Who put `selected` in front: 'ai' for a bridge open, else 'owner'. The tree marks only the owner's choice. */
+  selectedBy: 'owner' | 'ai'
   respectIgnore: boolean
   expanded: string[]
   /** The repository git panes read: the one holding the selection, else the one holding the root. */
@@ -50,6 +52,8 @@ export interface AppState {
   tabsByRoot: Record<string, SavedTabs>
   /** Notes whose edits are not saved to disk yet. */
   dirtyNotes: string[]
+  /** Tabs whose file was not found at the last check, kept because the file is pinned; shown dimmed. Not persisted. */
+  missingFiles: string[]
   /** A short message about tabs (the cap was reached); not persisted. */
   tabNotice: string | null
   /** The note open in the editor, if any. */
@@ -72,6 +76,8 @@ export interface AppState {
   panes: PaneViews
   /** A line the viewer should scroll to and flash once; set by search, not persisted. */
   jumpTo: { path: string; line: number } | null
+  /** A row the active files pane should scroll into view once; set when the owner reveals a path, not persisted. */
+  revealTo: { path: string; nonce: number } | null
   /** A heading the Markdown preview of `path` should scroll to once; set by a link, not persisted. */
   anchorTo: { path: string; fragment: string } | null
   /** A request to focus the toolbar search box, optionally switching mode or filling the query; not persisted. */
@@ -98,6 +104,7 @@ let state: AppState = {
   root: null,
   recents: [],
   selected: null,
+  selectedBy: 'owner',
   respectIgnore: true,
   expanded: [],
   repo: null,
@@ -116,19 +123,21 @@ let state: AppState = {
   tabs: emptyTabs,
   tabsByRoot: {},
   dirtyNotes: [],
+  missingFiles: [],
   tabNotice: null,
   history: emptyHistory,
   cursor: null,
   activePane: TREE_PANE,
   panes: {},
   jumpTo: null,
+  revealTo: null,
   anchorTo: null,
   searchIntent: null,
   home: null,
   ...initial,
 }
 state.pinned = pinsFor(state.pinsByRoot, state.root)
-state.tabs = restoreTabs(state.tabsByRoot[state.root ?? ''], state.root)
+state.tabs = withPinnedTabs(restoreTabs(state.tabsByRoot[state.root ?? ''], state.root), state.pinned, state.root)
 if (state.tabs.active) state.selected = state.tabs.active
 else if (state.selected) state.tabs = openTab(state.tabs, state.selected, false, noProtection).tabs
 
@@ -149,7 +158,7 @@ function withTabs(before: AppState, patch: Partial<AppState>): Partial<AppState>
   const rootChanged = patch.root !== undefined && patch.root !== before.root
   if (!rootChanged && (patch.selected === undefined || patch.selected === before.selected)) return patch
   const root = rootChanged ? (patch.root ?? null) : before.root
-  let tabs = rootChanged ? restoreTabs(before.tabsByRoot[root ?? ''], root) : before.tabs
+  let tabs = rootChanged ? withPinnedTabs(restoreTabs(before.tabsByRoot[root ?? ''], root), pinsFor(before.pinsByRoot, root), root) : before.tabs
   let selected = patch.selected === undefined ? before.selected : patch.selected
   if (rootChanged && tabs.active) selected = tabs.active
   if (selected !== null && tabs.active !== selected) {
@@ -165,6 +174,8 @@ function set(patch: Partial<AppState>) {
     patch = { pinned: pinsFor(state.pinsByRoot, patch.root), ...patch }
   }
   patch = withTabs(state, patch)
+  // Any change of the shown file is the owner's unless the change says otherwise (a bridge open does).
+  if (patch.selected !== undefined && patch.selected !== state.selected && patch.selectedBy === undefined) patch = { ...patch, selectedBy: 'owner' }
   state = { ...state, ...patch }
   if (patch.tabs && state.root) {
     const { [state.root]: _old, ...others } = state.tabsByRoot
@@ -324,7 +335,7 @@ export async function resumeRoot() {
   }
 }
 
-const REFUSED_NOTICE = 'Too many open tabs: close one to open another.'
+const REFUSED_NOTICE = 'Too many open tabs: unpin or close one to open another.'
 
 /** The tab notice for a tab the cap closed to make room, if any. */
 function roomNotice({ closedClaudeTab, closedHiddenTab }: OpenResult): string | null {
@@ -338,16 +349,28 @@ function roomNotice({ closedClaudeTab, closedHiddenTab }: OpenResult): string | 
  * Shows a file in the viewer and records the visit. A single click opens it in the preview tab; `permanent`
  * (double click, bridge, pin) keeps it open. A file that already has a tab only activates it. `background` (a bridge
  * open while the owner types in an unsaved note) adds the tab and leaves the shown file, the tree and history alone.
+ * An open from the AI (`source` 'claude') shows the file but leaves the tree's cursor and marked row where the owner
+ * left them.
  */
 export function openFile(path: string, permanent = false, source?: 'claude', background = false) {
-  if (!state.root) return background ? undefined : set({ selected: path })
+  const byAi = source === 'claude'
+  const selectedBy = byAi && path !== state.selected ? 'ai' : byAi ? state.selectedBy : 'owner'
+  if (!state.root) return background ? undefined : set({ selected: path, selectedBy })
   const opened = background ? openTabInBackground(state.tabs, path, protection(), source) : openTab(state.tabs, path, permanent, protection(), source)
   if (opened.refused)
-    return set({ tabNotice: source === 'claude' ? `The AI asked to open "${path.slice(path.lastIndexOf('/') + 1)}", but your tabs fill every place and Margin never closes them for the AI.` : REFUSED_NOTICE })
+    return set({ tabNotice: byAi ? `The AI asked to open "${path.slice(path.lastIndexOf('/') + 1)}", but your tabs fill every place and Margin never closes them for the AI.` : REFUSED_NOTICE })
   const tabNotice = roomNotice(opened)
   if (background) return set({ tabs: opened.tabs, tabNotice })
-  set({ tabs: opened.tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
+  set({
+    tabs: opened.tabs, selected: path, selectedBy, ...(!byAi && { cursor: path }), tabNotice,
+    history: visitPlace(state.history, { root: state.root, path }),
+  })
 }
+
+/** Whether the tree marks the row at `path`: the owner's cursor, or the shown file when the owner chose it (never a
+ *  file the AI put in front). */
+export const treeMarks = (app: Pick<AppState, 'selected' | 'selectedBy'>, cursor: string | null, path: string) =>
+  cursor === path || (app.selected === path && app.selectedBy === 'owner')
 
 /** Whether the owner has a note open in the editor: the shown file is the note being edited, saved or not (autosave
  *  saves a second after typing stops). Bridge display actions then open in the background. */
@@ -397,8 +420,10 @@ function setTabs(tabs: Tabs) {
 }
 /** Closes a tab. A tab Claude opened is hidden instead while the AI is active (it shows as a chip), unless `force`
  * (a chip's x, Option-click on a tab's x). A note with unsaved edits is saved first; when that is refused, the owner
- * is asked. */
+ * is asked. A pinned file's tab is not closed (its X is not drawn; middle-click, Cmd-W and the menu are ignored): the
+ * owner unpins it from the tab menu first, so the pin is never lost by accident. */
 export async function closeFileTab(path: string, force = false) {
+  if (state.pinned.includes(path)) return
   if (!force && aiActive() && state.tabs.tabs.some((t) => t.path === path && isClaudeTab(t))) return setTabs(hideTab(state.tabs, path))
   if (unsavedNotes().includes(path)) {
     const left = await flushNotes([path])
@@ -414,14 +439,18 @@ export const closeOtherTabs = (path: string) => setTabs(closeOthers(state.tabs, 
 export const closeAllTabs = () => setTabs(closeAll(state.tabs, protection()))
 export const reorderTab = (from: string, to: string) => set({ tabs: moveTab(state.tabs, from, to) })
 
-/** Drops tabs whose file is gone, without a message. Called once the root is attached. */
+/** Drops tabs whose file is gone, without a message. A pinned file's tab stays, listed in `missingFiles` (shown
+ *  dimmed), so its pin can still be removed from the tab menu and is not lost to an unmounted drive. Called once the
+ *  root is attached. */
 export async function pruneMissingTabs() {
   const root = state.root
   const paths = state.tabs.tabs.map((t) => t.path)
-  const missing = new Set(
-    (await Promise.all(paths.map((p) => api.stat(p).then(() => null, () => p)))).filter((p): p is string => p !== null),
-  )
-  if (state.root === root && missing.size) setTabs(dropTabs(state.tabs, missing))
+  const missing = (await Promise.all(paths.map((p) => api.stat(p).then(() => null, () => p)))).filter((p): p is string => p !== null)
+  if (state.root !== root) return
+  const missingFiles = missing.filter((p) => state.pinned.includes(p))
+  const drop = new Set(missing.filter((p) => !state.pinned.includes(p)))
+  if (drop.size) setTabs(dropTabs(state.tabs, drop))
+  if (missingFiles.join('\n') !== state.missingFiles.join('\n')) set({ missingFiles })
 }
 
 /** The note editor reports unsaved edits here: the tab shows a dot and stays open, and editing keeps the tab. */
@@ -435,10 +464,11 @@ function setPins(pinned: string[]) {
   if (!state.root) return
   set({ pinned, pinsByRoot: { ...state.pinsByRoot, [state.root]: pinned } })
 }
-/** Pins a file. Pinning a tab Claude opened takes its mark off: the close protection no longer applies to it. */
+/** Pins a file: its tab (added when it has none) shows the pin. Pinning a tab Claude opened takes its mark off: the
+ *  close protection no longer applies to it. */
 export const pin = (path: string) => {
   setPins(withPin(state.pinned, path))
-  const tabs = unmarkTab(state.tabs, path)
+  const tabs = withPinnedTabs(unmarkTab(state.tabs, path), state.pinned, state.root)
   if (tabs !== state.tabs) set({ tabs })
   keepTab(path)
 }
@@ -568,6 +598,30 @@ export function revealFolder(path: string) {
   const folders = path === root ? [] : [...foldersBetween(root, path), path]
   set({ expanded: withFolders(state.expanded, folders), cursor: path })
 }
+
+let revealNonce = 0
+let revealTimer: ReturnType<typeof setTimeout> | undefined
+/** How long a reveal waits for its row to appear before it gives up, so a late scroll cannot fight the owner. */
+export const REVEAL_WAIT_MS = 2000
+
+/**
+ * Reveals `path` in the active files pane, for the owner's click on a part of the preview header's path: opens the
+ * folders down to it (and a folder itself), puts the cursor on it and asks its row to scroll into view. The shown
+ * file and the tabs stay. A path outside the open folder is ignored. A new reveal replaces the previous one, and a
+ * reveal whose row has not appeared within `REVEAL_WAIT_MS` (a hidden file, a folder that failed to list) is dropped.
+ */
+export function revealInTree(path: string, isDir: boolean) {
+  const root = state.root
+  if (!root || (path !== root && !isUnder(root, path))) return
+  const folders = path === root ? [] : [...foldersBetween(root, path), ...(isDir ? [path] : [])]
+  const nonce = ++revealNonce
+  clearTimeout(revealTimer)
+  revealTimer = setTimeout(() => state.revealTo?.nonce === nonce && set({ revealTo: null }), REVEAL_WAIT_MS)
+  set({ expanded: withFolders(state.expanded, folders), cursor: path, revealTo: { path, nonce } })
+}
+
+/** The row asked for by `revealInTree` has scrolled into view. */
+export const clearRevealTo = () => state.revealTo && set({ revealTo: null })
 
 /** Points the selection, tabs, pins, open folders and the note being edited at where a move or rename
  *  put them (`pairs` of from and to); a path inside a moved folder moves with it. */

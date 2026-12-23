@@ -14,7 +14,7 @@
 /* The tab bar is always shown; with no open file it is a slim bar with a hint. */
 .doc-hint { padding: 5px 12px; font-size: 11px; }
 
-/* One style for every tab strip: pane tabs (dockview), the pinned bar and the open-file bar. */
+/* One style for every tab strip: pane tabs (dockview) and the open-file bar. */
 .shell .dock {
   --dv-tabs-and-actions-container-height: 30px;
   --dv-tabs-and-actions-container-font-size: 12px;
@@ -47,20 +47,19 @@
 .pane-actions button { border: 0; border-radius: 4px; width: 22px; height: 22px; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--dim); opacity: .75; }
 .pane-actions button:hover { background: var(--sel); color: var(--fg); opacity: 1; }
 
-.pinbar, .doc-tabs-wrap { min-height: 30px; align-items: stretch; }
-.pinbar { padding: 0 8px; gap: 0; background: var(--panel); }
+.doc-tabs-wrap { min-height: 30px; align-items: stretch; }
 .doc-tabs { padding: 0 8px; gap: 0; align-items: stretch; }
-.pin-tab, .doc-tab { height: 30px; padding: 0 10px; gap: 6px; border: 0; border-radius: 0; background: none; font-size: 12px; box-shadow: none; }
-.pin-tab { max-width: 220px; }
-.pin-tab.on, .doc-tab.on { background: none; color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
-.pin-num { font-size: 10px; color: var(--dim); font-variant-numeric: tabular-nums; min-width: 8px; text-align: center; }
-.pin-close, .doc-close { padding: 0 2px; font-size: 12px; opacity: .55; }
-.pin-tab:hover .pin-close, .pin-tab.on .pin-close, .doc-tab:hover .doc-close, .doc-tab.on .doc-close { opacity: 1; }
+.doc-tab { height: 30px; padding: 0 10px; gap: 6px; border: 0; border-radius: 0; background: none; font-size: 12px; box-shadow: none; }
+.doc-tab.on { background: none; color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+.doc-close { padding: 0 2px; font-size: 12px; opacity: .55; }
+.doc-tab:hover .doc-close, .doc-tab.on .doc-close { opacity: 1; }
 .doc-close { visibility: visible; opacity: 0; }
 .doc-tab.claude, .doc-tab.claude.on { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .doc-tab.editing { box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 55%, transparent); }
 .doc-tab.editing.on { box-shadow: inset 0 -2px 0 var(--accent); }
 .doc-dot { background: var(--mod); }
+/* A pinned file that was not found: its tab stays so the pin can be removed. */
+.doc-tab.missing { opacity: .5; }
 .doc-tabs-wrap .doc-notice, .doc-hint { align-self: center; padding: 0 12px; }
 .doc-tab { min-width: 124px; }
 /* Floating windows sit outside the themed element, so the tab colors are set directly. */

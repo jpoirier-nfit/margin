@@ -1,9 +1,11 @@
 import type { DockviewApi, DockviewGroupPanel, DockviewOptions, IDockviewPanel } from 'dockview-react'
-import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox, type Box } from './dockLayout'
+import {
+  balancePlan, balanceSizes, clampBox, leftEdgeGroup, minimumsFor, nextTreeWidth, savedTreeWidth, snapBox, TREE_WIDTH_KEY, type Box, type TreeWidth,
+} from './dockLayout'
 import { api as backend } from './api'
 import {
   type Direction, homePosition, isBrokenLayout, isLockedPane, isSplitPane, isTreePane, isWebPane, MAX_SPLIT_PANES, MAX_WEB_PANES, missingLockedPanes,
-  nextSplitPaneId, nextWebPaneId, orderTreePanes, PANE_TITLES, PANE_WIDTHS, savedTreePanes, SPLIT_PANE, WEB_PANE, withoutPanels,
+  nextSplitPaneId, nextWebPaneId, orderTreePanes, PANE_TITLES, PANE_WIDTHS, savedTreePanes, SPLIT_PANE, TREE_PANE, WEB_PANE, withoutPanels,
 } from './panes'
 import { baseName } from './pins'
 import { activatePane, addTreePane, getApp, paneView, showError } from './store'
@@ -76,11 +78,159 @@ export function restoreLayout(api: DockviewApi, read: () => string | null, remov
 export const lostLockedNotice = (names: readonly string[]) =>
   names.length ? `Margin keeps at most ${MAX_WEB_PANES} web panes, so these locked ones were not restored: ${names.join(', ')}.` : null
 
-/** Reset layout: the default panes, plus every locked web pane that was open. */
+/** Reset layout: the default panes, plus every locked web pane that was open. The files pane's new width is the pin. */
 export function resetLayout(api: DockviewApi, bookmarks: readonly WebBookmark[]) {
-  const locked = api.panels.map((p) => lockedBookmark(p.params, bookmarks)).filter((b): b is WebBookmark => b !== null)
-  defaultLayout(api)
-  locked.forEach((b) => addWebPane(api, b, true))
+  deliberately(() => {
+    const locked = api.panels.map((p) => lockedBookmark(p.params, bookmarks)).filter((b): b is WebBookmark => b !== null)
+    defaultLayout(api)
+    locked.forEach((b) => addWebPane(api, b, true))
+  })
+}
+
+/** The dock surface `pinTreeWidth` needs. */
+export type TreePinDock = Pick<DockviewApi, 'toJSON' | 'getGroup' | 'onDidLayoutChange'>
+
+/** The files pane's width pin: `pinTreeWidth` returns it. */
+export interface TreePin {
+  /** Re-applies the pin, as after a window resize. */
+  refit(): void
+  /** A sash drag started; widths seen until `dragEnd` are the owner's. */
+  dragStart(): void
+  /** The drag ended; the files pane's width now is the pin. */
+  dragEnd(): void
+  /** Runs `change` and takes the files pane's width after it as the pin. */
+  deliberately(change: () => void): void
+  dispose(): void
+}
+
+let treePin: TreePin | null = null
+
+/** Runs a change the owner asked for (Balance, Reset layout); the files pane's width after it becomes the pin. */
+export const deliberately = (change: () => void) => (treePin ? treePin.deliberately(change) : change())
+
+/** Where the pinned width is kept between launches: `TREE_WIDTH_KEY` in localStorage by default. */
+export interface TreeWidthStore {
+  read(): string | null
+  write(value: string): void
+}
+
+const localTreeWidth: TreeWidthStore = {
+  read: () => {
+    try {
+      return localStorage.getItem(TREE_WIDTH_KEY)
+    } catch {
+      return null
+    }
+  },
+  write: (value) => {
+    try {
+      localStorage.setItem(TREE_WIDTH_KEY, value)
+    } catch {
+      // Storage full or unavailable: the width is not saved this time.
+    }
+  },
+}
+
+/**
+ * Keeps the files pane at the left edge at the width the owner set. Opening, closing or moving other panes and
+ * resizing the window leave it alone: the panes to its right take the difference (dockview's resize takes space
+ * from the rightmost pane first). Only a sash drag or a `deliberately` change sets a new width, and that width is
+ * saved in `store`. A floating or moved files pane is left alone, and only the first files pane (`tree`) is pinned.
+ * The first pin is the saved width (at least the files pane's minimum), or when there is no valid one, the width
+ * after `restoreLayout`.
+ */
+export function pinTreeWidth(api: TreePinDock, store: TreeWidthStore = localTreeWidth): TreePin {
+  const saved = savedTreeWidth(store.read(), minimumsFor(TREE_PANE).minimumWidth)
+  let state: TreeWidth = { pinned: saved, settled: null }
+  let dragging = false
+  const apply = (taking: boolean) => {
+    const id = leftEdgeGroup(api.toJSON(), TREE_PANE)
+    const group = id ? api.getGroup(id) : undefined
+    const next = nextTreeWidth(state, group ? group.width : null, taking || dragging)
+    state = next.state
+    if (group && next.resizeTo !== undefined) {
+      group.api.setSize({ width: next.resizeTo })
+      state = { ...state, settled: group.width }
+    }
+  }
+  /** Takes the width now as the owner's and saves it. */
+  const take = () => {
+    apply(true)
+    if (state.pinned !== null) store.write(String(state.pinned))
+  }
+  const subscription = api.onDidLayoutChange(() => apply(false))
+  apply(saved === null)
+  const pin: TreePin = {
+    refit: () => apply(false),
+    dragStart: () => {
+      dragging = true
+    },
+    dragEnd: () => {
+      dragging = false
+      take()
+    },
+    deliberately: (change) => {
+      change()
+      take()
+    },
+    dispose: () => {
+      subscription.dispose()
+      if (treePin === pin) treePin = null
+    },
+  }
+  treePin = pin
+  return pin
+}
+
+/** The parts of the dock element `bindTreePin` uses. */
+export interface TreePinElement {
+  addEventListener: EventTarget['addEventListener']
+  removeEventListener: EventTarget['removeEventListener']
+  ownerDocument: Pick<Document, 'addEventListener' | 'removeEventListener'> & { defaultView: Pick<Window, 'addEventListener' | 'removeEventListener'> | null }
+}
+
+/** Every way a sash drag can end: a release, a cancel, lost pointer capture, or the window losing focus. */
+const DRAG_ENDS = ['pointerup', 'pointercancel', 'lostpointercapture'] as const
+
+/**
+ * Wires a pin to the dock element `el`: a pointer press on a sash (seen in the capture phase, so nothing inside
+ * can swallow it) starts a drag; a release, cancel, lost pointer capture or window blur ends it, so a drag never
+ * stays open when the release is lost. A change in the element's size (the window resizing) re-applies the pin on
+ * the next frame, after dockview's own proportional relayout. Returns the unbinding.
+ */
+export function bindTreePin(el: TreePinElement, pin: TreePin): () => void {
+  const doc = el.ownerDocument
+  const win = doc.defaultView
+  let dragging = false
+  const end = () => {
+    if (!dragging) return
+    dragging = false
+    pin.dragEnd()
+  }
+  const onPointerDown = (e: Event) => {
+    const target = e.target as Partial<Element> | null
+    if (typeof target?.closest !== 'function' || !target.closest('.dv-sash')) return
+    dragging = true
+    pin.dragStart()
+  }
+  el.addEventListener('pointerdown', onPointerDown, { capture: true })
+  DRAG_ENDS.forEach((type) => doc.addEventListener(type, end, { capture: true }))
+  win?.addEventListener('blur', end)
+  let frame = 0
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => pin.refit())
+  })
+  observer?.observe(el as unknown as Element)
+  return () => {
+    el.removeEventListener('pointerdown', onPointerDown, { capture: true })
+    DRAG_ENDS.forEach((type) => doc.removeEventListener(type, end, { capture: true }))
+    win?.removeEventListener('blur', end)
+    if (observer) {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }
 }
 
 /** Puts back any locked pane a saved layout lacks, at its home position. */
@@ -288,12 +438,14 @@ export function dockAllFloating(api: DockviewApi) {
 
 /** Evens out the sizes of the current layout without moving any pane; minimums win. */
 export function balanceLayout(api: DockviewApi) {
-  if (api.hasMaximizedGroup()) api.exitMaximizedGroup()
-  const minimumOf = (id: string, axis: 'width' | 'height') => {
-    const g = api.getGroup(id)
-    return (axis === 'width' ? g?.minimumWidth : g?.minimumHeight) ?? 0
-  }
-  for (const { groupId, axis, size } of balancePlan(api.toJSON(), minimumOf)) api.getGroup(groupId)?.api.setSize({ [axis]: size })
+  deliberately(() => {
+    if (api.hasMaximizedGroup()) api.exitMaximizedGroup()
+    const minimumOf = (id: string, axis: 'width' | 'height') => {
+      const g = api.getGroup(id)
+      return (axis === 'width' ? g?.minimumWidth : g?.minimumHeight) ?? 0
+    }
+    for (const { groupId, axis, size } of balancePlan(api.toJSON(), minimumOf)) api.getGroup(groupId)?.api.setSize({ [axis]: size })
+  })
 }
 
 /** Double-clicking a divider gives the two panes beside it an even share of the space they have together. */
@@ -313,5 +465,5 @@ export function balanceAtSash(api: DockviewApi, target: EventTarget | null) {
   if (inside.some((groups) => groups.length === 0)) return
   const mins = inside.map((groups) => Math.max(...groups.map((g) => (axis === 'width' ? g.minimumWidth : g.minimumHeight))))
   const total = pair.reduce((sum, v) => sum + v.getBoundingClientRect()[axis], 0)
-  inside[0][0].api.setSize({ [axis]: balanceSizes(total, mins)[0] })
+  deliberately(() => inside[0][0].api.setSize({ [axis]: balanceSizes(total, mins)[0] }))
 }

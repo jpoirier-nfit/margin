@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox } from './dockLayout'
+import { balancePlan, balanceSizes, clampBox, leftEdgeGroup, minimumsFor, nextTreeWidth, savedTreeWidth, snapBox } from './dockLayout'
 
 describe('minimumsFor', () => {
   it('gives each pane its own minimum and extra files panes the files minimum', () => {
@@ -130,5 +130,68 @@ describe('balancePlan', () => {
   it('pins every pane at its minimum when the window is too small', () => {
     const layout = { grid: { orientation: 'HORIZONTAL', root: branch(300, leaf('a', 100), leaf('b', 100), leaf('c', 100)) } }
     expect(balancePlan(layout, minimumOf).map((r) => r.size)).toEqual([200, 200])
+  })
+})
+
+describe('leftEdgeGroup', () => {
+  const leaf = (views: string[], id: string) => ({ type: 'leaf', data: { views, id }, size: 100 })
+  const layout = (data: unknown[], orientation = 'HORIZONTAL') => ({ grid: { root: { type: 'branch', data }, orientation } })
+
+  it('finds the group at the left edge that shows the pane', () => {
+    expect(leftEdgeGroup(layout([leaf(['tree', 'tree:2'], '1'), leaf(['viewer'], '2')]), 'tree')).toBe('1')
+  })
+
+  it('is null when the pane was moved off the left edge', () => {
+    expect(leftEdgeGroup(layout([leaf(['viewer'], '2'), leaf(['tree'], '1')]), 'tree')).toBeNull()
+  })
+
+  it('is null when the left edge is split into rows, the layout is rows, or the pane is alone', () => {
+    expect(leftEdgeGroup(layout([{ type: 'branch', data: [leaf(['tree'], '1'), leaf(['git'], '3')] }, leaf(['viewer'], '2')]), 'tree')).toBeNull()
+    expect(leftEdgeGroup(layout([leaf(['tree'], '1'), leaf(['viewer'], '2')], 'VERTICAL'), 'tree')).toBeNull()
+    expect(leftEdgeGroup(layout([leaf(['tree'], '1')]), 'tree')).toBeNull()
+    expect(leftEdgeGroup(null, 'tree')).toBeNull()
+  })
+})
+
+describe('savedTreeWidth', () => {
+  it('reads a saved width, never below the minimum', () => {
+    expect(savedTreeWidth('300', 180)).toBe(300)
+    expect(savedTreeWidth('312.5', 180)).toBe(312.5)
+    expect(savedTreeWidth('40', 180)).toBe(180)
+  })
+
+  it('is null for a missing, empty, non-numeric, zero, negative or infinite value', () => {
+    for (const raw of [null, '', '  ', 'wide', '0', '-40', 'Infinity', 'NaN', '300px']) expect(savedTreeWidth(raw, 180)).toBeNull()
+  })
+})
+
+describe('nextTreeWidth', () => {
+  const pinned = (n: number) => ({ pinned: n, settled: null })
+
+  it('takes the first width it sees as the pin', () => {
+    expect(nextTreeWidth({ pinned: null, settled: null }, 280, false)).toEqual({ state: pinned(280) })
+  })
+
+  it('takes a width the owner set on purpose', () => {
+    expect(nextTreeWidth(pinned(280), 340, true)).toEqual({ state: pinned(340) })
+  })
+
+  it('puts any other change back to the pin', () => {
+    expect(nextTreeWidth(pinned(280), 190, false)).toEqual({ state: pinned(280), resizeTo: 280 })
+    expect(nextTreeWidth(pinned(280), 410, false)).toEqual({ state: pinned(280), resizeTo: 280 })
+  })
+
+  it('does nothing at the pin, within half a pixel', () => {
+    expect(nextTreeWidth(pinned(280), 280.4, false)).toEqual({ state: pinned(280) })
+  })
+
+  it('does not retry a resize the minimums would not let fit until the width moves again', () => {
+    const squeezed = { pinned: 280, settled: 220 }
+    expect(nextTreeWidth(squeezed, 220, false)).toEqual({ state: squeezed })
+    expect(nextTreeWidth(squeezed, 200, false)).toEqual({ state: squeezed, resizeTo: 280 })
+  })
+
+  it('leaves the pin alone while the pane is not at the left edge', () => {
+    expect(nextTreeWidth(pinned(280), null, true)).toEqual({ state: pinned(280) })
   })
 })

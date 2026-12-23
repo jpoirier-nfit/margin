@@ -4,8 +4,8 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { dropLinkRequests } from '../lib/followLink'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
-import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
-import { PinBar } from '../PinBar'
+import { revealInTree, setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
+import { pathParts } from '../lib/pathParts'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
 import { checkPdf, pdfWrapper, useMediaPath, type PdfCheck } from '../lib/previewAccess'
@@ -237,6 +237,27 @@ export function Body({ path, rev, zoom = false, onText, onMedia }: { path: strin
   }
 }
 
+/** The shown file's path under its title. Each part at or under the open folder is a button that reveals it in the
+ *  files pane; parts above the open folder are not in the tree and stay plain text. */
+function PathLine({ path, root }: { path: string; root: string | null }) {
+  return (
+    <span className="dim ellipsis path-line" title={path}>
+      {pathParts(path, root).map((part) => (
+        <span key={part.path}>
+          <span className="path-sep">/</span>
+          {part.inTree ? (
+            <button type="button" className="path-part" title={`Show ${part.path} in the files pane`} onClick={() => revealInTree(part.path, part.isDir)}>
+              {part.name}
+            </button>
+          ) : (
+            part.name
+          )}
+        </span>
+      ))}
+    </span>
+  )
+}
+
 export function ViewerPane() {
   const app = useApp()
   const path = app.selected
@@ -262,14 +283,12 @@ export function ViewerPane() {
   if (!path)
     return (
       <div className="viewer">
-        <PinBar />
         <ViewerTabs />
         <div className="empty">Pick a file from the tree or the recent list.</div>
       </div>
     )
   return (
     <div className="viewer" onKeyDown={(e) => previewZoomKey(e.nativeEvent, path, zoomTarget) && e.preventDefault()}>
-      <PinBar />
       <ViewerTabs />
       <div className="viewer-head">
         <div className="viewer-title">
@@ -277,7 +296,7 @@ export function ViewerPane() {
             <strong>{path.split('/').pop()}</strong>
             {editing && <span className="editing-pill" title="This note is open in the editor">Editing</span>}
           </div>
-          <span className="dim ellipsis">{path}</span>
+          <PathLine path={path} root={app.root} />
         </div>
         <span className="dim">{meta && formatSize(meta.size)}</span>
         <ZoomControls path={path} target={zoomTarget} />

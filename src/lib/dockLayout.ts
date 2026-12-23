@@ -135,3 +135,47 @@ export function balancePlan(layout: unknown, minimumOf: (groupId: string, axis: 
   visit(grid.root, grid.orientation ?? 'HORIZONTAL')
   return plan
 }
+
+/**
+ * The group at the left edge of a saved layout when it shows `paneId`, else null: the whole layout must be columns
+ * and its first column a single group. A pane that is floating, moved or alone in the dock has no left-edge group.
+ */
+export function leftEdgeGroup(layout: unknown, paneId: string): string | null {
+  const grid = (layout as { grid?: { root?: GridNode; orientation?: string } })?.grid
+  const root = grid?.root
+  if (!root || root.type !== 'branch' || (grid.orientation ?? 'HORIZONTAL') !== 'HORIZONTAL') return null
+  const first = (root.data as GridNode[])[0]
+  if (!first || first.type === 'branch' || (root.data as GridNode[]).length < 2) return null
+  const leaf = first.data as { id: string; views?: string[] }
+  return leaf.views?.includes(paneId) ? leaf.id : null
+}
+
+/** Where the files pane's pinned width is kept between launches. */
+export const TREE_WIDTH_KEY = 'margin.treeWidth.v1'
+
+/** A saved files pane width, or null when there is none or it is not a finite width above 0; never below `minimum`. */
+export function savedTreeWidth(raw: string | null, minimum: number): number | null {
+  if (raw === null || raw.trim() === '') return null
+  const width = Number(raw)
+  return Number.isFinite(width) && width > 0 ? Math.max(width, minimum) : null
+}
+
+/** The files pane's pinned width, and the width it last settled at when a resize to the pin could not fit. */
+export interface TreeWidth {
+  pinned: number | null
+  settled: number | null
+}
+
+/**
+ * Keeps the left files pane at the width the owner set. `current` is its width now (null when it is not at the left
+ * edge); `taking` says the owner set that width on purpose (a sash drag, Balance, Reset layout), so it becomes the
+ * pin. Any other change gets `resizeTo` the pin, so the panes to its right absorb the difference; a resize the
+ * minimums would not let fit is not retried until the width moves again.
+ */
+export function nextTreeWidth(state: TreeWidth, current: number | null, taking: boolean): { state: TreeWidth; resizeTo?: number } {
+  if (current === null) return { state }
+  if (taking || state.pinned === null) return { state: { pinned: current, settled: null } }
+  if (Math.abs(current - state.pinned) <= 0.5) return { state: { pinned: state.pinned, settled: null } }
+  if (state.settled !== null && Math.abs(current - state.settled) <= 0.5) return { state }
+  return { state, resizeTo: state.pinned }
+}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   closeAll, closeOthers, closeTab, dropTabs, emptyTabs, hideTab, MAX_TABS, moveTab, openTab, openTabInBackground, promoteTab, restoresScroll, restoreTabs,
-  toSaved, unmarkTab, visibleTabs,
+  toSaved, unmarkTab, visibleTabs, withPinnedTabs,
   type Protected, type Tabs,
 } from './tabs'
 
@@ -328,5 +328,21 @@ describe('restoresScroll', () => {
     expect(restoresScroll({ ...none, jumpTo: { path: '/a.md' } }, '/a.md')).toBe(false)
     expect(restoresScroll({ ...none, anchorTo: { path: '/a.md' } }, '/a.md')).toBe(false)
     expect(restoresScroll({ jumpTo: { path: '/b.md' }, anchorTo: { path: '/b.md' } }, '/a.md')).toBe(true)
+  })
+})
+
+describe('pinned tabs', () => {
+  it('adds a permanent tab for each pinned file with none, after the open tabs, leaving the active one', () => {
+    const t = openAll([f(1), f(2)], true)
+    const r = withPinnedTabs(t, [f(2), f(3), f(3), '/elsewhere/x.md'], R)
+    expect(r.tabs).toEqual([...t.tabs, { path: f(3), permanent: true }])
+    expect(r.active).toBe(t.active)
+    expect(r.recent).toEqual([f(3), ...t.recent])
+  })
+
+  it('returns the same tabs when every pinned file already has a tab or there is no root', () => {
+    const t = openAll([f(1)], false)
+    expect(withPinnedTabs(t, [f(1)], R)).toBe(t)
+    expect(withPinnedTabs(t, [f(2)], null)).toBe(t)
   })
 })

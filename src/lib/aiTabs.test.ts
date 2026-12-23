@@ -73,11 +73,14 @@ describe('the AI-opened mark', () => {
     expect(tab(USER)).toEqual({ path: USER, permanent: true })
   })
 
-  it('clears when the owner pins the tab, and the tab then closes like any other', async () => {
+  it('clears when the owner pins the tab; once unpinned, the tab closes like any other', async () => {
     b.openFromBridge(AI)
     s.pin(AI)
     expect(tab(AI)).toEqual({ path: AI, permanent: true })
     lastCall(1)
+    await s.closeFileTab(AI)
+    expect(tab(AI)).toEqual({ path: AI, permanent: true })
+    s.unpin(AI)
     await s.closeFileTab(AI)
     expect(tab(AI)).toBeUndefined()
   })

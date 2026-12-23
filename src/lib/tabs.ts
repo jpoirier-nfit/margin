@@ -204,3 +204,12 @@ export function restoreTabs(saved: SavedTabs | undefined, root: string | null): 
   const recent = tabs.filter((x) => !isHiddenTab(x)).map((x) => x.path).filter((p) => p !== active)
   return { tabs, active, recent: active ? [...recent, active] : recent }
 }
+
+/** Gives every pinned file under `root` that has no tab a permanent one, after the open tabs and least recent, so
+ *  pinned files show in the one tab strip. The active tab is left as it is. */
+export function withPinnedTabs(t: Tabs, pinned: readonly string[], root: string | null): Tabs {
+  if (!root) return t
+  const add = pinned.filter((p, i) => pinned.indexOf(p) === i && isUnder(root, p) && !t.tabs.some((x) => x.path === p))
+  if (add.length === 0) return t
+  return { ...t, tabs: [...t.tabs, ...add.map((path) => ({ path, permanent: true }))], recent: [...add, ...t.recent] }
+}
