@@ -29,7 +29,7 @@ permissions: {}
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 60
     permissions:
       contents: read

@@ -90,7 +90,7 @@ it in writing.
 
 | tool | version used by CI |
 |---|---|
-| macOS with Xcode command line tools | macOS 15 runner |
+| macOS with Xcode command line tools | self-hosted macOS ARM64 runner |
 | Rust (with clippy) | 1.100.1, edition 2024 |
 | Node.js and npm | 24 |
 | [Task](https://taskfile.dev) | any v3 |
