@@ -4,10 +4,13 @@ import {
   aiMayCheck,
   errorText,
   isBusy,
+  LOCAL_CHECK_STARTED,
+  modeFrom,
   releaseLabel,
   restart,
   runCheck,
   runInstall,
+  runLocalCheck,
   withPhase,
   type ReleaseCheck,
   type ReleaseDeps,
@@ -97,6 +100,40 @@ describe('runCheck', () => {
     await runCheck(deps({ check: () => Promise.reject('No release of Margin has been published yet.') }).d, r.set)
     expect(last(r.states)).toEqual({ kind: 'failed', message: 'No release of Margin has been published yet.' })
     expect(releaseLabel(last(r.states))).toBe('Update failed: No release of Margin has been published yet.')
+  })
+})
+
+describe('update mode', () => {
+  it('follows a checkout only on an explicit "local"; a failed or odd answer checks releases', () => {
+    expect(modeFrom('local')).toBe('local')
+    expect(modeFrom('release')).toBe('release')
+    expect(modeFrom(null)).toBe('release')
+    expect(modeFrom(undefined)).toBe('release')
+    expect(modeFrom('Local')).toBe('release')
+  })
+  it('a release copy on 0.4.1 is offered 0.4.3', async () => {
+    const r = recorder()
+    const c = { ...newer, current: '0.4.1', latest: '0.4.3', tag: 'v0.4.3' }
+    await runCheck(deps({ check: async () => c }).d, r.set)
+    expect(releaseLabel(last(r.states))).toBe('Update available: 0.4.3')
+  })
+})
+
+describe('runLocalCheck', () => {
+  it('says the check started when the updater accepts it', async () => {
+    const shown: string[] = []
+    await runLocalCheck(async () => {}, (m) => void shown.push(m))
+    expect(shown).toEqual([LOCAL_CHECK_STARTED])
+  })
+  it('shows the backend message when the updater refuses', async () => {
+    const shown: string[] = []
+    await runLocalCheck(() => Promise.reject('This copy of Margin was not built from a local checkout.'), (m) => void shown.push(m))
+    expect(shown).toEqual(['This copy of Margin was not built from a local checkout.'])
+  })
+  it('never shows an empty message', async () => {
+    const shown: string[] = []
+    await runLocalCheck(() => Promise.reject(new Error('')), (m) => void shown.push(m))
+    expect(shown).toEqual(['Check for update failed.'])
   })
 })
 

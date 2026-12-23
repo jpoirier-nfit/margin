@@ -8,14 +8,17 @@ import {
   aiMayCheck,
   IDLE,
   isBusy,
+  modeFrom,
   releaseLabel,
   restart,
   runCheck,
   runInstall,
+  runLocalCheck,
   withPhase,
   type ReleaseCheck,
   type ReleaseDeps,
   type ReleaseState,
+  type UpdateMode,
 } from './lib/releaseUpdate'
 import { confirmUnsaved } from './lib/unsavedPrompt'
 import { LOCAL_CHECK_REFUSED, onUpdateCheckRequest } from './lib/updateRequest'
@@ -44,7 +47,8 @@ export function UpdateBar() {
   const [status, setStatus] = useState<UpdateStatus | null>(null)
   const [dismissedFailure, setDismissedFailure] = useState<number | null>(null)
   const [checkError, setCheckError] = useState<string | null>(null)
-  const [mode, setMode] = useState<'local' | 'release'>('local')
+  // null until `update_mode` answers; a failed answer checks releases rather than starting a silent local check.
+  const [mode, setMode] = useState<UpdateMode | null>(null)
   const [release, setRelease] = useState<ReleaseState>(IDLE)
 
   useEffect(() => {
@@ -52,7 +56,7 @@ export function UpdateBar() {
     const poll = () => api.updateStatus().then(setStatus).catch(() => setStatus(null))
     poll()
     const id = setInterval(poll, 3000)
-    api.updateMode().then((m) => setMode(m === 'release' ? 'release' : 'local'), () => undefined)
+    api.updateMode().then((m) => setMode(modeFrom(m)), () => setMode(modeFrom(null)))
     return () => clearInterval(id)
   }, [])
 
@@ -128,7 +132,8 @@ export function UpdateBar() {
     <>
       {label && <span className="update-note">{label}</span>}
       <button
-        onClick={() => api.checkForUpdate().then(() => setCheckError(null), (e) => setCheckError(String(e)))}
+        disabled={mode === null}
+        onClick={() => void runLocalCheck(api.checkForUpdate, setCheckError)}
         title={checkError ?? 'Build and install main if it changed'}
       >
         Check for update
