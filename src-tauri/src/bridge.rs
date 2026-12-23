@@ -3198,6 +3198,18 @@ mod tests {
         }
     }
 
+    /// Like `settled`, but waits until every flag (a JSON pointer such as `/git/stale`) is not true.
+    fn settled_all(ui: &Shared, tool: &str, args: Value, flags: &[&str], limit: Duration) -> Value {
+        let started = Instant::now();
+        loop {
+            let out = structured(call(ui, tool, args.clone()));
+            if flags.iter().all(|f| out.pointer(f) != Some(&json!(true))) || started.elapsed() > limit {
+                return out;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn paths(list: &Value) -> Vec<String> {
         list.as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap().to_string()).collect()
     }
@@ -3221,7 +3233,11 @@ mod tests {
         let root = tree.root().to_string_lossy().into_owned();
         let ui = large_ui();
         let hide = crate::hidden::current();
-        let state = settled(&ui, "margin_get_state", json!({}), "recent_stale", Duration::from_secs(60));
+        // The branch comes from the shared cache: on a busy machine git can miss `git_timeout`, or
+        // other tests can hold every `max_git_checks` slot, and the answer is `branch: null,
+        // stale: true` until a check finishes. Wait for both the listing and the branch.
+        let state = settled_all(&ui, "margin_get_state", json!({}), &["/recent_stale", "/git/stale"], Duration::from_secs(60));
+        assert_eq!(state["git"]["stale"], false, "the branch settled within 60 s: {}", state["git"]);
         let want: Vec<String> = fs_ops::recent_files(&root, 10, true, 0.0, &hide, false).unwrap().files.into_iter().map(|e| e.path).collect();
         assert_eq!(paths(&state["recent_changed"]), want, "the 10 newest, newest first");
         let first = &state["recent_changed"][0];
