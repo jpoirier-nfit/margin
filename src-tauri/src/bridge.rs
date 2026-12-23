@@ -1151,8 +1151,13 @@ pub struct Started {
 /// or the one `bridge.json` named, the token is replaced: a token already given to Claude Code,
 /// and to whatever now holds that old port, stops working.
 pub fn start(dir: &Path, preferred: u16) -> Result<Started, String> {
-    let (saved_token, saved_port) = saved_config(dir);
     let (server, port) = bind(preferred)?;
+    settle(dir, preferred, server, port)
+}
+
+/// `start` once `server` is bound on `port`: picks the token and saves `bridge.json`.
+fn settle(dir: &Path, preferred: u16, server: tiny_http::Server, port: u16) -> Result<Started, String> {
+    let (saved_token, saved_port) = saved_config(dir);
     let previous = saved_port.unwrap_or(preferred);
     let moved_from = if port != previous {
         Some(previous)
@@ -1949,21 +1954,11 @@ mod tests {
         assert_ne!(random_token().unwrap(), token);
     }
 
-    /// A port nothing listens on right now, and a different one on every call. It is taken below
-    /// the OS ephemeral range (49152 and up), so no `bind(0)` or outgoing connection made by a test
-    /// running in parallel can be handed it between this check and the test binding it.
-    fn free_port() -> u16 {
-        use std::sync::atomic::{AtomicU16, Ordering};
-        // Spread by process id so two test binaries running at once start far apart.
-        static NEXT: AtomicU16 = AtomicU16::new(0);
-        let base = 20_000 + (std::process::id() % 500) as u16 * 40;
-        loop {
-            let port = base + NEXT.fetch_add(1, Ordering::SeqCst);
-            assert!(port < 49_152, "no free test port below the ephemeral range");
-            if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-                return port;
-            }
-        }
+    /// A server already listening on an OS-assigned port, and that port. Tests hand it to `settle`
+    /// so none depends on some fixed port staying free (a running Margin, or anything else, may
+    /// hold it).
+    fn bound() -> (tiny_http::Server, u16) {
+        bind(0).unwrap()
     }
 
     fn saved(dir: &Path) -> Value {
@@ -1993,19 +1988,19 @@ mod tests {
     #[test]
     fn start_on_the_saved_free_port_keeps_the_token() {
         let d = tempdir().unwrap();
-        let port = free_port();
+        let (server, port) = bound();
         write_config(d.path(), &Config { token: TOKEN.into(), port }).unwrap();
-        let started = start(d.path(), port).unwrap();
+        let started = settle(d.path(), port, server, port).unwrap();
         assert_eq!((started.cfg.port, started.cfg.token.as_str(), started.moved_from), (port, TOKEN, None));
     }
 
     #[test]
     fn start_back_on_the_preferred_port_after_a_move_replaces_the_token() {
         let d = tempdir().unwrap();
-        let preferred = free_port();
-        let elsewhere = free_port();
+        let (server, preferred) = bound();
+        let (_other, elsewhere) = bound();
         write_config(d.path(), &Config { token: TOKEN.into(), port: elsewhere }).unwrap();
-        let started = start(d.path(), preferred).unwrap();
+        let started = settle(d.path(), preferred, server, preferred).unwrap();
         assert_eq!((started.cfg.port, started.moved_from), (preferred, Some(elsewhere)));
         assert_ne!(started.cfg.token, TOKEN);
     }
@@ -2013,8 +2008,8 @@ mod tests {
     #[test]
     fn start_without_a_saved_config_creates_one_and_reports_no_move() {
         let d = tempdir().unwrap();
-        let port = free_port();
-        let started = start(d.path(), port).unwrap();
+        let (server, port) = bound();
+        let started = settle(d.path(), port, server, port).unwrap();
         assert_eq!((started.cfg.port, started.moved_from), (port, None));
         assert_eq!(saved(d.path())["token"], started.cfg.token.as_str());
     }
