@@ -33,7 +33,9 @@ One check decides this: `checkWebUrl` in `src/lib/webUrl.ts`. The backend applie
 
 ## What the page can and cannot do
 
-The page runs in a sandboxed frame (`sandbox="allow-scripts allow-same-origin allow-forms"`, no referrer).
+The page runs in a sandboxed frame (`sandbox="allow-scripts allow-same-origin allow-forms"`,
+`referrerpolicy="same-origin"`). Margin's address is never sent to the page as a referrer. The policy is not
+`no-referrer`, because under it a form POST carries `Origin: null` and a server that checks Origin refuses it.
 
 It can:
 

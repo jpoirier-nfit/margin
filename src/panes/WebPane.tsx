@@ -18,6 +18,13 @@ import { checkWebUrl } from '../lib/webUrl'
  */
 export const WEB_FRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms'
 
+/**
+ * The frame's referrer policy. `same-origin` sends no referrer to any other origin, so Margin's address
+ * (`tauri://localhost`) never reaches the page, as `no-referrer` did. It is not `no-referrer` because under that policy
+ * the Fetch standard sends `Origin: null` on a POST, so a page's own form posts failed an origin check (A-0338).
+ */
+export const WEB_FRAME_REFERRER_POLICY = 'same-origin'
+
 export function LockMark() {
   return (
     <svg className="doc-spark" viewBox="0 0 12 12" width="11" height="11" role="img" aria-label="Locked">
@@ -101,7 +108,7 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
               src={url}
               title={bookmark.name}
               sandbox={WEB_FRAME_SANDBOX}
-              referrerPolicy="no-referrer"
+              referrerPolicy={WEB_FRAME_REFERRER_POLICY}
               onLoad={() => onLoad(view.attempt)}
             />
           </>
