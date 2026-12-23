@@ -22,7 +22,7 @@ import { errorText } from '../lib/opText'
 import { useSettings } from '../lib/settingsStore'
 import type { FileOpsSettings } from '../lib/settings'
 import {
-  activatePane, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, useApp,
+  activatePane, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, shownByAi, useApp,
 } from '../lib/store'
 import { clipboardForTree, menuItems, treeKey, type MenuId, type MenuTarget } from '../lib/treeMenu'
 import {
@@ -212,7 +212,7 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
   const dirty = entry.is_dir && app.dirtyDirs.has(entry.path)
   const selected = ops && ctx.sel.paths.length
     ? ctx.sel.paths.includes(entry.path)
-    : app.selected === entry.path || view.cursor === entry.path
+    : (app.selected === entry.path && !shownByAi(app)) || view.cursor === entry.path
   const dim = entry.hidden || parentHidden
   const isRenaming = ops && renaming?.pane === ctx.pane && renaming.path === entry.path
   const classes = ['tree-row']
@@ -328,11 +328,13 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     if (root) void api.registerRoot(root).catch(() => undefined)
   }, [root])
 
-  // A file opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of.
+  // A file opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of. One the AI opened
+  // leaves the selection alone.
+  const aiShown = shownByAi(app)
   useEffect(() => {
     const s = selectionOf(getFileOps(), paneId)
-    if (app.selected && s.paths.length && !s.paths.includes(app.selected)) setSelection(paneId, emptySelection)
-  }, [app.selected, paneId])
+    if (app.selected && !aiShown && s.paths.length && !s.paths.includes(app.selected)) setSelection(paneId, emptySelection)
+  }, [app.selected, aiShown, paneId])
 
   useEffect(() => {
     if (!menu) return

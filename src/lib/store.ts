@@ -346,8 +346,14 @@ export function openFile(path: string, permanent = false, source?: 'claude', bac
     return set({ tabNotice: source === 'claude' ? `The AI asked to open "${path.slice(path.lastIndexOf('/') + 1)}", but your tabs fill every place and Margin never closes them for the AI.` : REFUSED_NOTICE })
   const tabNotice = roomNotice(opened)
   if (background) return set({ tabs: opened.tabs, tabNotice })
-  set({ tabs: opened.tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
+  // An AI open leaves the tree's cursor where the owner put it.
+  const cursor = source === 'claude' ? state.cursor : path
+  set({ tabs: opened.tabs, selected: path, cursor, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
 }
+
+/** Whether the shown file is in a tab the AI opened: the tree then does not mark it as its selection. */
+export const shownByAi = (app: Pick<AppState, 'selected' | 'tabs'>) =>
+  app.selected !== null && app.tabs.tabs.some((t) => t.path === app.selected && t.source === 'claude')
 
 /** Whether the owner has a note open in the editor: the shown file is the note being edited, saved or not (autosave
  *  saves a second after typing stops). Bridge display actions then open in the background. */

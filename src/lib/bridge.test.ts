@@ -30,9 +30,21 @@ describe('the bridge and preview tabs', () => {
   it('margin_open_file opens a permanent tab that the next single click does not replace', () => {
     b.openFromBridge('/a/docs/plan.md')
     expect(s.getApp().tabs.tabs).toEqual([{ path: '/a/docs/plan.md', permanent: true, source: 'claude' }])
-    expect(s.getApp().expanded).toContain('/a/docs')
     s.select('/a/other.md')
     expect(s.getApp().tabs.tabs.map((t) => t.path)).toEqual(['/a/docs/plan.md', '/a/other.md'])
+  })
+
+  it('a file the AI opens leaves the tree where the owner put it: open folders, cursor and selection', () => {
+    s.openDir('/a/notes')
+    s.openFile('/a/notes/mine.md')
+    const before = { expanded: s.getApp().expanded, cursor: s.getApp().cursor }
+    b.openFromBridge('/a/deep/src/plan.md')
+    expect(s.getApp().selected).toBe('/a/deep/src/plan.md')
+    expect(s.getApp().expanded).toEqual(before.expanded)
+    expect(s.getApp().cursor).toBe('/a/notes/mine.md')
+    expect(s.shownByAi(s.getApp())).toBe(true)
+    s.openFile('/a/notes/mine.md')
+    expect(s.shownByAi(s.getApp())).toBe(false)
   })
 
   it('opening a file from Claude keeps the tab of a note with unsaved edits, and it still counts as unsaved', () => {
