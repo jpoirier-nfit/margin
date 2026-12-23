@@ -438,7 +438,7 @@ static RELEASE: release_update::Session = release_update::Session::new();
 /// Compares the latest published GitHub release with this build, or reports an install waiting for a restart.
 #[tauri::command]
 async fn check_release() -> Result<release_update::Check, String> {
-    blocking(|| release_update::check(&RELEASE, &release_sys::Http::new(), running_version()?)).await
+    blocking(|| release_update::check(&RELEASE, &release_sys::github(), running_version()?)).await
 }
 
 /// Downloads, verifies and installs the release `tag` the owner confirmed over the running bundle. It
@@ -452,7 +452,7 @@ async fn install_release(app: AppHandle, tag: String) -> Result<String, String> 
     }
     let ticket = RELEASE.begin()?;
     blocking(move || {
-        let net = release_sys::Http::new();
+        let net = release_sys::github();
         let release = release_update::confirmed_release(&net, running_version()?, &tag)?;
         let exe = std::env::current_exe().map_err(|e| format!("Could not find the running app: {e}."))?;
         let paths = release_update::Paths {
