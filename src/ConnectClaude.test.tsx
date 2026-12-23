@@ -48,7 +48,7 @@ vi.stubGlobal('document', {
   },
 })
 
-const { AGENT_PROMPT_HELP, AgentPromptSection } = await import('./ConnectClaude')
+const { AGENT_PROMPT_HELP, WEB_PANE_AGENT_HELP, AgentPromptSection } = await import('./ConnectClaude')
 const { SettingsMenu } = await import('./SettingsMenu')
 const { copyAgentPrompt } = await import('./lib/bridge')
 
@@ -96,6 +96,16 @@ describe('For AI agents in Settings', () => {
     expect(AGENT_PROMPT_HELP).toMatch(/Connect Claude/)
     expect(AGENT_PROMPT_HELP).not.toMatch(/[/~\\]/)
     expect(AGENT_PROMPT_HELP.length).toBeLessThan(300)
+  })
+
+  it('says under the prompt how an agent can serve a page for a web pane, with no path or token', () => {
+    const html = render(<SettingsMenu onShowHidden={() => {}} />)
+    expect(html).toContain(WEB_PANE_AGENT_HELP)
+    expect(html.indexOf(WEB_PANE_AGENT_HELP)).toBeGreaterThan(html.indexOf('Copy agent prompt'))
+    expect(WEB_PANE_AGENT_HELP).toMatch(/127\.0\.0\.1/)
+    expect(WEB_PANE_AGENT_HELP).toMatch(/Web panes/)
+    expect(WEB_PANE_AGENT_HELP).not.toMatch(/[/~\\]/)
+    expect(WEB_PANE_AGENT_HELP.length).toBeLessThan(300)
   })
 
   it('the button copies the backend agent prompt, never the connect command', async () => {

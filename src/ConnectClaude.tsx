@@ -52,6 +52,10 @@ export function ConnectClaude() {
 export const AGENT_PROMPT_HELP =
   'Copies a prompt for an AI agent: how to use Margin as its display (show files and diffs here instead of in the chat, read what you have selected) and its limits. It holds no token and no path; the agent still needs Connect Claude.'
 
+/** What the "For AI agents" section says under the agent prompt: an agent's own page in a web pane. */
+export const WEB_PANE_AGENT_HELP =
+  'An agent can also build a small page for you, served on 127.0.0.1 (for example python3 -m http.server 8080 --bind 127.0.0.1 in a folder it made). Add its address once under Web panes to open it beside your files.'
+
 /** The Settings section with the copyable agent prompt. The prompt comes from the backend and is never rendered. */
 export function AgentPromptSection() {
   const [note, setNote] = useState<string | null>(null)
@@ -77,6 +81,7 @@ export function AgentPromptSection() {
       <div className="dim settings-help settings-note">{AGENT_PROMPT_HELP}</div>
       <button className="settings-link" onClick={() => void copy()}>Copy agent prompt</button>
       {note && <span className="dim settings-help">{note}</span>}
+      <div className="dim settings-help settings-note">{WEB_PANE_AGENT_HELP}</div>
     </section>
   )
 }

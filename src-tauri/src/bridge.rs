@@ -566,10 +566,15 @@ connect you. For Claude Code, they click Connect Claude in Margin, paste the com
 start a new session; another agent that can add an MCP server needs the address and header that command holds. \
 Until then, name the files to look at and let the owner open them.
 
-{}",
+{}
+
+{WEB_PANE_NOTE}",
         instructions()
     )
 }
+
+/// The agent prompt's last paragraph: how an agent gets a page it serves into a web pane. No tool opens one.
+const WEB_PANE_NOTE: &str = "To show the owner a page, serve it on 127.0.0.1 on a port from 8000 to 8999 from a folder you made for it, tell them the address, and ask them to add it under Settings, Web panes. You have no tool that opens a web pane.";
 
 /// When a display action opens in the background, in the instructions and every display description.
 const BACKGROUND_NOTE: &str = "While the note in the editor is the file the owner is looking at, what you open goes to the background (the result says background: true).";
@@ -1709,10 +1714,12 @@ mod tests {
     fn the_agent_prompt_is_how_to_connect_then_the_instructions_with_no_path_port_or_token() {
         let prompt = bridge_agent_prompt();
         assert!(prompt.starts_with("You can use Margin"));
-        assert!(prompt.ends_with(&format!("\n\n{}", instructions())));
+        assert!(prompt.ends_with(&format!("\n\n{}\n\n{WEB_PANE_NOTE}", instructions())));
         assert!(prompt.contains("click Connect Claude in Margin"));
         assert!(!prompt.contains('/') && !prompt.contains('~') && !prompt.contains('\\'), "a path in the prompt");
-        assert!(!prompt.contains("127.0.0.1") && !prompt.contains(&PREFERRED_PORT.to_string()) && !prompt.contains("Bearer"));
+        // 127.0.0.1 appears only in the web pane note, never with the bridge's port.
+        assert_eq!(prompt.matches("127.0.0.1").count(), WEB_PANE_NOTE.matches("127.0.0.1").count());
+        assert!(!prompt.contains(&PREFERRED_PORT.to_string()) && !prompt.contains("Bearer"));
         let longest = prompt.split(|c: char| !c.is_ascii_alphanumeric()).map(str::len).max().unwrap_or(0);
         assert!(longest < 20, "a token-like run of {longest} characters");
     }
