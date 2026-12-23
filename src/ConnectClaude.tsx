@@ -41,7 +41,7 @@ export function ConnectClaude() {
         onClick={() => void connect()}
         title="After you paste the copied command in a terminal, Claude Code can see what you have open here, read any text file in the open folder (including files such as .env), and open a file for you. It cannot change anything."
       >
-        Connect Claude
+        Connect AI agent
       </button>
       {note && <span className="dim">{note}</span>}
     </>
@@ -50,7 +50,7 @@ export function ConnectClaude() {
 
 /** What the "For AI agents" section in Settings says above its Copy button. */
 export const AGENT_PROMPT_HELP =
-  'Copies a prompt for an AI agent: how to use Margin as its display (show files and diffs here instead of in the chat, read what you have selected) and its limits. It holds no token and no path; the agent still needs Connect Claude.'
+  'Copies a prompt for an AI agent: how to use Margin as its display (show files and diffs here instead of in the chat, read what you have selected) and its limits. It holds no token and no path; the agent still needs Connect AI agent.'
 
 /** What the "For AI agents" section says under the agent prompt: an agent's own page in a web pane. */
 export const WEB_PANE_AGENT_HELP =
