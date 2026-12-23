@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { listen } from '@tauri-apps/api/event'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { api, type UpdateStatus } from './lib/api'
 import { flushNotes, unsavedNotes } from './lib/noteSaver'
 import {
+  aiMayCheck,
   IDLE,
   isBusy,
   releaseLabel,
@@ -17,6 +18,7 @@ import {
   type ReleaseState,
 } from './lib/releaseUpdate'
 import { confirmUnsaved } from './lib/unsavedPrompt'
+import { LOCAL_CHECK_REFUSED, onUpdateCheckRequest } from './lib/updateRequest'
 
 const SEEN_KEY = 'margin.seenUpdateTime'
 
@@ -53,6 +55,17 @@ export function UpdateBar() {
     api.updateMode().then((m) => setMode(m === 'release' ? 'release' : 'local'), () => undefined)
     return () => clearInterval(id)
   }, [])
+
+  // margin_check_for_updates: the same check as the button, read through a ref so the request sees the current state.
+  const releaseNow = useRef(release)
+  releaseNow.current = release
+  useEffect(() => {
+    if (import.meta.env.DEV) return
+    return onUpdateCheckRequest(() => {
+      if (mode !== 'release') setCheckError(LOCAL_CHECK_REFUSED)
+      else if (aiMayCheck(releaseNow.current)) void runCheck(releaseDeps, setRelease)
+    })
+  }, [mode])
 
   useEffect(() => {
     if (mode !== 'release') return

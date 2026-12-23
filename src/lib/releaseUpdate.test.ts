@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   IDLE,
+  aiMayCheck,
   errorText,
   isBusy,
   releaseLabel,
@@ -46,6 +47,26 @@ function deps(over: Partial<ReleaseDeps> = {}) {
   }
   return { d, calls }
 }
+
+describe('aiMayCheck (margin_check_for_updates)', () => {
+  it('starts a check only from a resting state, never over the dialog, a running install or a pending restart', () => {
+    expect(aiMayCheck(IDLE)).toBe(true)
+    expect(aiMayCheck({ kind: 'upToDate', current: '0.3.0' })).toBe(true)
+    expect(aiMayCheck({ kind: 'failed', message: 'x' })).toBe(true)
+    expect(aiMayCheck({ kind: 'checking' })).toBe(false)
+    expect(aiMayCheck({ kind: 'available', check: newer })).toBe(false)
+    expect(aiMayCheck({ kind: 'working', phase: 'downloading', version: '0.3.0' })).toBe(false)
+    expect(aiMayCheck({ kind: 'installed', version: '0.3.0' })).toBe(false)
+  })
+
+  it('a check it starts ends at the Install dialog and installs nothing', async () => {
+    const { d, calls } = deps()
+    const r = recorder()
+    await runCheck(d, r.set)
+    expect(last(r.states)).toEqual({ kind: 'available', check: newer })
+    expect(calls).toEqual([])
+  })
+})
 
 describe('runCheck', () => {
   it('shows checking, then an update with its version', async () => {

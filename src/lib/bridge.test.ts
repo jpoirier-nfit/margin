@@ -26,6 +26,21 @@ beforeEach(async () => {
   await s.setRoot('/a')
 })
 
+describe('margin_check_for_updates', () => {
+  it('passes check_update to the toolbar request and opens, closes or selects nothing', async () => {
+    const u = await import('./updateRequest')
+    let asked = 0
+    const off = u.onUpdateCheckRequest(() => void asked++)
+    const before = JSON.stringify(s.getApp())
+    b.handleDisplay({ action: 'check_update' })
+    expect(asked).toBe(1)
+    expect(JSON.stringify(s.getApp())).toBe(before)
+    off()
+    b.handleDisplay({ action: 'check_update' })
+    expect(asked).toBe(1)
+  })
+})
+
 describe('the bridge and preview tabs', () => {
   it('margin_open_file opens a permanent tab that the next single click does not replace', () => {
     b.openFromBridge('/a/docs/plan.md')
