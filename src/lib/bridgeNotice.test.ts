@@ -5,7 +5,7 @@ describe('bridgeMovedNotice', () => {
   it('names both ports and asks to connect again after a move', () => {
     const text = bridgeMovedNotice({ port: 50123, movedFrom: 47821, moves: 1 }, 0)
     expect(text).toContain('from port 47821 to port 50123')
-    expect(text).toContain('Connect Claude')
+    expect(text).toContain('Connect AI agent')
   })
 
   it.each([

@@ -93,7 +93,7 @@ describe('For AI agents in Settings', () => {
 
   it('the explanation says what the prompt is for and holds no path or token', () => {
     expect(AGENT_PROMPT_HELP).toMatch(/display/)
-    expect(AGENT_PROMPT_HELP).toMatch(/Connect Claude/)
+    expect(AGENT_PROMPT_HELP).toMatch(/Connect AI agent/)
     expect(AGENT_PROMPT_HELP).not.toMatch(/[/~\\]/)
     expect(AGENT_PROMPT_HELP.length).toBeLessThan(300)
   })

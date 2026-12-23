@@ -71,7 +71,7 @@ it off in *Settings*. Margin changes files only inside a folder you open, never 
 folder as the root.
 
 **Works with Claude.**
-One click on *Connect Claude* gives Claude Code a way to see what you have open and selected, read any text
+One click on *Connect AI agent* gives Claude Code a way to see what you have open and selected, read any text
 file in the open folder (files like `.env` included), and bring up a file, a diff or a side-by-side pane for you. It
 can change what Margin shows, never a file. When it connects, Margin tells it to show you files and diffs here
 instead of pasting them into the chat, unless you ask otherwise, and *Settings > For AI agents* copies the same
@@ -121,11 +121,11 @@ or another disk under `/Volumes/`. If macOS refuses the replacement, allow Margi
 Privacy & Security > App Management**, or install the new .dmg by hand. Releases are not notarized by Apple,
 and the checksum only proves the download arrived whole, not who made it.
 
-### Connect Claude (optional)
+### Connect an AI agent (optional)
 
-Click **Connect Claude** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
+Click **Connect AI agent** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
 what you have open in Margin, read text files in the open folder, and ask it to show you a file or a diff. The connection stays on your Mac and needs the
-token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect Claude**
+token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect AI agent**
 and paste again.
 
 *Settings > For AI agents > Copy agent prompt* copies a prompt to paste to an AI agent: how to connect, and how to
@@ -134,7 +134,7 @@ ask you to connect it.
 
 ### Working with an AI
 
-- **The indicator.** Next to *Connect Claude* the toolbar says *AI active* (Claude called Margin in the last minute),
+- **The indicator.** Next to *Connect AI agent* the toolbar says *AI active* (Claude called Margin in the last minute),
   *AI connected* (in the last five minutes), *AI idle* (longer ago) or *AI not connected* (no call since Margin
   started), with how long ago the last command was. Click it for the bridge address, the last command, its time and
   the number of calls this session. It shows calls to Margin's bridge and nothing else: it cannot know whether the AI

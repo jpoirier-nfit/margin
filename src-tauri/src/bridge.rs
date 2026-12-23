@@ -558,7 +558,7 @@ fn agent_prompt() -> String {
     format!(
         "You can use Margin, a read-only review app on this Mac, as your display through its MCP server named margin \
 (its tools start with margin_). If you do not have those tools, you cannot reach Margin: say so and ask the owner to \
-connect you. For Claude Code, they click Connect Claude in Margin, paste the command it copies into a terminal and \
+connect you. For Claude Code, they click Connect AI agent in Margin, paste the command it copies into a terminal and \
 start a new session; another agent that can add an MCP server needs the address and header that command holds. \
 Until then, name the files to look at and let the owner open them.
 
@@ -1688,7 +1688,7 @@ mod tests {
         let prompt = bridge_agent_prompt();
         assert!(prompt.starts_with("You can use Margin"));
         assert!(prompt.ends_with(&format!("\n\n{}", instructions())));
-        assert!(prompt.contains("click Connect Claude in Margin"));
+        assert!(prompt.contains("click Connect AI agent in Margin"));
         assert!(!prompt.contains('/') && !prompt.contains('~') && !prompt.contains('\\'), "a path in the prompt");
         assert!(!prompt.contains("127.0.0.1") && !prompt.contains(&PREFERRED_PORT.to_string()) && !prompt.contains("Bearer"));
         let longest = prompt.split(|c: char| !c.is_ascii_alphanumeric()).map(str::len).max().unwrap_or(0);

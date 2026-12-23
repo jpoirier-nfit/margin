@@ -10,6 +10,6 @@ export function bridgeMovedNotice(status: BridgeStatus | null, dismissedMoves: n
   if (!status || status.port === null || status.movedFrom === null || status.moves <= dismissedMoves) return null
   return (
     `The Claude bridge moved from port ${status.movedFrom} to port ${status.port}. ` +
-    'The old Claude Code connection no longer works: click Connect Claude and paste the command again.'
+    'The old Claude Code connection no longer works: click Connect AI agent and paste the command again.'
   )
 }
