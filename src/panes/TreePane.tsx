@@ -22,7 +22,7 @@ import { errorText } from '../lib/opText'
 import { useSettings } from '../lib/settingsStore'
 import type { FileOpsSettings } from '../lib/settings'
 import {
-  activatePane, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, shownByAi, useApp,
+  activatePane, clearRevealTo, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, shownByAi, useApp,
 } from '../lib/store'
 import { clipboardForTree, menuItems, treeKey, type MenuId, type MenuTarget } from '../lib/treeMenu'
 import {
@@ -194,6 +194,14 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
   const { renaming } = useFileOps()
   const open = entry.is_dir && view.expanded.includes(entry.path)
   const [children, setChildren] = useState<Entry[]>([])
+  const row = useRef<HTMLDivElement>(null)
+
+  // A click on the preview's path: the row it asked for comes into view in the active pane, once its folder has loaded.
+  useEffect(() => {
+    if (app.revealTo !== entry.path || ctx.pane !== app.activePane) return
+    row.current?.scrollIntoView({ block: 'nearest' })
+    clearRevealTo()
+  }, [app.revealTo, app.activePane, ctx.pane, entry.path])
 
   useEffect(() => {
     if (!open) return
@@ -224,6 +232,7 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
   return (
     <>
       <div
+        ref={row}
         className={classes.join(' ')}
         style={{ paddingLeft: 8 + depth * 14 }}
         data-path={entry.path}
