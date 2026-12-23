@@ -57,6 +57,8 @@ label { color: var(--dim); white-space: nowrap; }
 .viewer { display: flex; flex-direction: column; height: 100%; }
 .viewer-head { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
 .viewer-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.viewer-head .path-part { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+.viewer-head .path-part:hover { color: var(--fg); text-decoration: underline; }
 .viewer-body { flex: 1; overflow: auto; min-height: 0; }
 .note, .subbar { padding: 6px 10px; color: var(--dim); border-bottom: 1px solid var(--line); }
 .code { display: flex; font: var(--preview-font, 12px)/1.5 ui-monospace, 'SF Mono', Menlo, monospace; min-width: max-content; }

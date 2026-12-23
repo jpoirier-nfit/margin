@@ -78,6 +78,8 @@ export interface AppState {
   searchIntent: { mode?: SearchMode; query?: string; nonce: number } | null
   /** The home folder from the backend, for showing paths in `~` form; null until it is known. Not persisted. */
   home: string | null
+  /** A row the active files pane should scroll into view once (a click on the preview's path); not persisted. */
+  revealTo: string | null
 }
 
 const KEY = 'margin.state.v1'
@@ -125,6 +127,7 @@ let state: AppState = {
   anchorTo: null,
   searchIntent: null,
   home: null,
+  revealTo: null,
   ...initial,
 }
 state.pinned = pinsFor(state.pinsByRoot, state.root)
@@ -346,8 +349,14 @@ export function openFile(path: string, permanent = false, source?: 'claude', bac
     return set({ tabNotice: source === 'claude' ? `The AI asked to open "${path.slice(path.lastIndexOf('/') + 1)}", but your tabs fill every place and Margin never closes them for the AI.` : REFUSED_NOTICE })
   const tabNotice = roomNotice(opened)
   if (background) return set({ tabs: opened.tabs, tabNotice })
-  set({ tabs: opened.tabs, selected: path, cursor: path, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
+  // An AI open leaves the tree's cursor where the owner put it.
+  const cursor = source === 'claude' ? state.cursor : path
+  set({ tabs: opened.tabs, selected: path, cursor, tabNotice, history: visitPlace(state.history, { root: state.root, path }) })
 }
+
+/** Whether the shown file is in a tab the AI opened: the tree then does not mark it as its selection. */
+export const shownByAi = (app: Pick<AppState, 'selected' | 'tabs'>) =>
+  app.selected !== null && app.tabs.tabs.some((t) => t.path === app.selected && t.source === 'claude')
 
 /** Whether the owner has a note open in the editor: the shown file is the note being edited, saved or not (autosave
  *  saves a second after typing stops). Bridge display actions then open in the background. */
@@ -568,6 +577,22 @@ export function revealFolder(path: string) {
   const folders = path === root ? [] : [...foldersBetween(root, path), path]
   set({ expanded: withFolders(state.expanded, folders), cursor: path })
 }
+
+/**
+ * The owner's click on the preview's path: shows `path` in the active files pane by opening the folders above it (and
+ * a clicked folder itself), putting the cursor on it and asking its row to scroll into view. The shown file and the
+ * tabs stay. False, and nothing changes, when `path` is outside the pane's root.
+ */
+export function revealInTree(path: string, isDir = false): boolean {
+  const root = state.root
+  if (!root || (path !== root && !isUnder(root, path))) return false
+  const folders = path === root ? [] : [...foldersBetween(root, path), ...(isDir ? [path] : [])]
+  set({ expanded: withFolders(state.expanded, folders), cursor: path, revealTo: path })
+  return true
+}
+
+/** The row asked for by `revealTo` is in view: the request is done. */
+export const clearRevealTo = () => set({ revealTo: null })
 
 /** Points the selection, tabs, pins, open folders and the note being edited at where a move or rename
  *  put them (`pairs` of from and to); a path inside a moved folder moves with it. */

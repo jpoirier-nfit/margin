@@ -22,7 +22,7 @@ import { errorText } from '../lib/opText'
 import { useSettings } from '../lib/settingsStore'
 import type { FileOpsSettings } from '../lib/settings'
 import {
-  activatePane, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, useApp,
+  activatePane, clearRevealTo, expand, onFsChanged, openDir, openFile, paneView, select, setCreating, setEditPath, setRoot, shownByAi, useApp,
 } from '../lib/store'
 import { clipboardForTree, menuItems, treeKey, type MenuId, type MenuTarget } from '../lib/treeMenu'
 import {
@@ -194,6 +194,14 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
   const { renaming } = useFileOps()
   const open = entry.is_dir && view.expanded.includes(entry.path)
   const [children, setChildren] = useState<Entry[]>([])
+  const row = useRef<HTMLDivElement>(null)
+
+  // A click on the preview's path: the row it asked for comes into view in the active pane, once its folder has loaded.
+  useEffect(() => {
+    if (app.revealTo !== entry.path || ctx.pane !== app.activePane) return
+    row.current?.scrollIntoView({ block: 'nearest' })
+    clearRevealTo()
+  }, [app.revealTo, app.activePane, ctx.pane, entry.path])
 
   useEffect(() => {
     if (!open) return
@@ -212,7 +220,7 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
   const dirty = entry.is_dir && app.dirtyDirs.has(entry.path)
   const selected = ops && ctx.sel.paths.length
     ? ctx.sel.paths.includes(entry.path)
-    : app.selected === entry.path || view.cursor === entry.path
+    : (app.selected === entry.path && !shownByAi(app)) || view.cursor === entry.path
   const dim = entry.hidden || parentHidden
   const isRenaming = ops && renaming?.pane === ctx.pane && renaming.path === entry.path
   const classes = ['tree-row']
@@ -224,6 +232,7 @@ function Node({ entry, depth, view, ctx, parentHidden = false }: {
   return (
     <>
       <div
+        ref={row}
         className={classes.join(' ')}
         style={{ paddingLeft: 8 + depth * 14 }}
         data-path={entry.path}
@@ -328,11 +337,13 @@ export function TreePane({ api: panel }: IDockviewPanelProps) {
     if (root) void api.registerRoot(root).catch(() => undefined)
   }, [root])
 
-  // A file opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of.
+  // A file opened from elsewhere (search, Recent, a tab) replaces a selection it is not part of. One the AI opened
+  // leaves the selection alone.
+  const aiShown = shownByAi(app)
   useEffect(() => {
     const s = selectionOf(getFileOps(), paneId)
-    if (app.selected && s.paths.length && !s.paths.includes(app.selected)) setSelection(paneId, emptySelection)
-  }, [app.selected, paneId])
+    if (app.selected && !aiShown && s.paths.length && !s.paths.includes(app.selected)) setSelection(paneId, emptySelection)
+  }, [app.selected, aiShown, paneId])
 
   useEffect(() => {
     if (!menu) return

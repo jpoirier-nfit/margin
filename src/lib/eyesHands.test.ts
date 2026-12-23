@@ -343,7 +343,7 @@ describe('the display actions', () => {
     s.setEditPath(null)
     b.handleDisplay({ action: 'open', path: OTHER })
     expect(s.getApp().selected).toBe(OTHER)
-    expect(s.getApp().expanded).toContain('/a/src')
+    expect(s.getApp().expanded).not.toContain('/a/src') // the front open leaves the tree's folders alone too
   })
 
   it('at the tab cap an AI open never closes the owner\'s tabs: it is refused with a notice', () => {

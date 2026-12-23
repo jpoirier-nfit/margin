@@ -12,6 +12,7 @@ import { checkPdf, pdfWrapper, useMediaPath, type PdfCheck } from '../lib/previe
 import { GitTabs, useDiffShown } from './DiffView'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
+import { PreviewPath } from './PreviewPath'
 import { previewZoomKey, TextZoom, useKeepReadingPosition, useTextZoomWheel, viewerZoomTarget, ZoomControls, ZoomMedia } from './PreviewZoom'
 
 const MAX_TEXT = 2 * 1024 * 1024
@@ -277,7 +278,7 @@ export function ViewerPane() {
             <strong>{path.split('/').pop()}</strong>
             {editing && <span className="editing-pill" title="This note is open in the editor">Editing</span>}
           </div>
-          <span className="dim ellipsis">{path}</span>
+          <PreviewPath path={path} root={app.root} />
         </div>
         <span className="dim">{meta && formatSize(meta.size)}</span>
         <ZoomControls path={path} target={zoomTarget} />
