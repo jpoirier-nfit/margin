@@ -125,8 +125,13 @@ not run clippy, the script tests or a build; `task check` stays the gate for eve
 
 Runners come from the repository variable `MARGIN_RUNNER` (Settings > Secrets and variables > Actions >
 Variables), the label of a self-hosted runner. Set: `node`, `changes` and `rust` in `pr-checks.yml` use it
-for pull requests from a branch in this repository, but a pull request from a fork always runs on GitHub-hosted
-(`macos-15`, `ubuntu-24.04`); `check` and `summary` in `cut-release.yml` and `build` in `release.yml` use it.
+for pull requests from a branch in this repository that Dependabot did not open; a pull request from a fork or
+from Dependabot runs on GitHub-hosted (`macos-15`, `ubuntu-24.04`) as the unedited workflow is written. That
+is not a barrier against a fork: a `pull_request` run uses the workflow file from the pull request, so a fork
+can edit `pr-checks.yml` to pick the self-hosted runner. The barrier is the repository setting that requires
+approval before workflows run for outside contributors (Settings > Actions > General); keep it on and read a
+fork's changes under `.github/` before approving its run. `check` and `summary` in `cut-release.yml` and
+`build` in `release.yml` use the variable.
 Unset: every job runs where it did before (`check` and `build` on `[self-hosted, macOS, ARM64]`). `tag` in
 `cut-release.yml` and `release` in `release.yml` always stay on `ubuntu-24.04`: they hold a write token,
 which stays off the machine that ran project code.
