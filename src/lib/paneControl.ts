@@ -102,6 +102,55 @@ export interface Geometry {
   scrollTop: number
 }
 
+export interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Where a snapshot of a pane is cut from the window, and where the pane's image or video is drawn in it. */
+export interface SnapshotFrame {
+  /** The pane's client box in CSS pixels from the window's top left: the box pane-anchored points are fractions of. */
+  pane: Box
+  /** The part of `pane` inside the window, in the same units: what the snapshot shows. */
+  shown: Box
+  /** The drawn image or video in CSS pixels from the pane's top left, and as fractions of the pane (the units of a
+   *  pane-anchored point); it may reach past the pane when zoomed. Null when the pane shows none. */
+  image: (Box & { fraction: Box }) | null
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100
+const r4 = (n: number) => Math.round(n * 10000) / 10000
+const finite = (b: Box) => [b.x, b.y, b.width, b.height].every(Number.isFinite)
+
+/**
+ * The snapshot frame of a pane whose client box is `pane` (window CSS pixels) in a window of `viewport`, with its media
+ * element's box `media` (window CSS pixels, or null). Null when the pane has no size or none of it is in the window.
+ */
+export function snapshotFrame(pane: Box, viewport: { width: number; height: number }, media: Box | null): SnapshotFrame | null {
+  if (!finite(pane) || pane.width <= 0 || pane.height <= 0) return null
+  const left = Math.max(0, pane.x)
+  const top = Math.max(0, pane.y)
+  const right = Math.min(viewport.width, pane.x + pane.width)
+  const bottom = Math.min(viewport.height, pane.y + pane.height)
+  if (right <= left || bottom <= top) return null
+  const shown = { x: r2(left), y: r2(top), width: r2(right - left), height: r2(bottom - top) }
+  let image: SnapshotFrame['image'] = null
+  if (media && finite(media) && media.width > 0 && media.height > 0) {
+    const x = media.x - pane.x
+    const y = media.y - pane.y
+    image = {
+      x: r2(x),
+      y: r2(y),
+      width: r2(media.width),
+      height: r2(media.height),
+      fraction: { x: r4(x / pane.width), y: r4(y / pane.height), width: r4(media.width / pane.width), height: r4(media.height / pane.height) },
+    }
+  }
+  return { pane: { x: r2(pane.x), y: r2(pane.y), width: r2(pane.width), height: r2(pane.height) }, shown, image }
+}
+
 export type Status = 'applied' | 'replaced' | 'cleared' | 'clamped' | 'not_shown' | 'refused' | 'skipped'
 export interface OpResult {
   status: Status

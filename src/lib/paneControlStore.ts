@@ -1,25 +1,29 @@
 import { invoke } from '@tauri-apps/api/core'
 import { kindOf } from './fileKind'
-import { applyOps, emptyPane, expectedView, loadedOf, ownerScroll, paneReport, reload, told, type Geometry, type OpResult, type PaneModel, type PaneOp, type PaneReport } from './paneControl'
+import { applyOps, emptyPane, expectedView, loadedOf, ownerScroll, paneReport, reload, told, type Geometry, type OpResult, type PaneModel, type PaneOp, type PaneReport, type SnapshotFrame } from './paneControl'
 
-/** A mounted split pane, as `usePaneControl` registers it: measure it, scroll it. */
+/** A mounted split pane, as `usePaneControl` registers it: measure it, scroll it, say where a snapshot of it is cut. */
 export interface PaneHandle {
   geometry(): Geometry | null
   scrollTo(top: number, smooth: boolean): void
+  frame?(): SnapshotFrame | null
 }
 
-/** The `bridge-pane` event. */
+/** The `bridge-pane` event. With `snapshot` it carries no operations and asks where the pane is (`frame`). */
 export interface PaneRequest {
   id: number
   path: string
   ops: PaneOp[]
   stopOnError: boolean
+  snapshot?: boolean
 }
 
 export interface PaneReply {
   error?: string
   model?: PaneReport
   results?: OpResult[]
+  /** For a snapshot request: where the pane is, or null when it is not on screen. */
+  frame?: SnapshotFrame | null
 }
 
 /** The overlay models of the AI's split panes, by file, in memory only: never saved with the layout or anywhere else. */
@@ -98,6 +102,11 @@ export const paneReports = (): PaneReport[] =>
  */
 export function handlePaneRequest(req: PaneRequest, isAiPane: (path: string) => boolean): PaneReply {
   const ok = req && typeof req.id === 'number' && typeof req.path === 'string' && Array.isArray(req.ops) && isAiPane(req.path)
+  if (ok && req.snapshot === true) {
+    const reply = locate(req.path)
+    void invoke<boolean>('bridge_pane_reply', { id: req.id, reply }).catch(() => {})
+    return reply
+  }
   const ran = ok ? run(req) : null
   const reply: PaneReply = ran?.reply ?? { error: 'the pane is closed' }
   if (req && typeof req.id === 'number')
@@ -113,6 +122,13 @@ export function handlePaneRequest(req: PaneRequest, isAiPane: (path: string) => 
       })
       .catch(() => {})
   return reply
+}
+
+/** A snapshot request: the pane's frame and its model as it is, changing nothing (no notice counts as told). */
+function locate(path: string): PaneReply {
+  const handle = handles.get(path)
+  const model = paneReport(path, models.get(path) ?? emptyPane(), handle?.geometry() ?? null, seqs.get(path) ?? 0, undefined, carried.get(path) ?? 0)
+  return { model, results: [], frame: handle?.frame?.() ?? null }
 }
 
 function run(req: PaneRequest): { reply: PaneReply; from: number; upTo: number } {
