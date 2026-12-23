@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
+import { localImageUrl } from '../lib/localImage'
 import { remoteImageUrl } from '../lib/remoteImage'
 import { useApp } from '../lib/store'
 
@@ -16,6 +17,19 @@ function RemoteImage({ url, alt, title }: { url: string; alt?: string; title?: s
       Remote image blocked - click to load{alt ? `: ${alt}` : ''}
     </button>
   )
+}
+
+/** An image on disk: its src resolves against the viewed file and loads through the asset protocol only when
+ *  `localImageUrl` allows it; until then, and when refused, the img has no src (alt text only). */
+function LocalImage({ src, from, root, alt, title }: { src?: string; from: string | null; root: string | null; alt?: string; title?: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    setUrl(null)
+    void localImageUrl(src, from, root).then((u) => { if (live) setUrl(u) })
+    return () => { live = false }
+  }, [src, from, root])
+  return url ? <img src={url} alt={alt} title={title} /> : <img alt={alt} title={title} />
 }
 
 /** The default URL safety, except that a link may keep a `file:` href for `resolveLink` to check; an image never
@@ -113,7 +127,8 @@ export function MarkdownView({ text, path, root, className = 'markdown' }: { tex
         a: ({ href, id, children }) => <MdLink href={href} id={id} from={path} root={root} container={box}>{children}</MdLink>,
         img: ({ src, alt, title }) => {
           const url = remoteImageUrl(typeof src === 'string' ? src : undefined)
-          return url ? <RemoteImage key={url} url={url} alt={alt} title={title} /> : <img src={src} alt={alt} title={title} />
+          if (url) return <RemoteImage key={url} url={url} alt={alt} title={title} />
+          return <LocalImage src={typeof src === 'string' ? src : undefined} from={path} root={root} alt={alt} title={title} />
         },
       }}
     >
