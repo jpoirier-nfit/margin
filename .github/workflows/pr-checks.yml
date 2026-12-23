@@ -3,6 +3,8 @@ name: pr checks
 # Minimal checks for a pull request: when it is opened, reopened, and on every push to its branch.
 # node: npm ci from the lock file, the TypeScript type check, and npm test.
 # rust: cargo test, only when the pull request changes a file under src-tauri/ or this workflow.
+# app: a debug Margin-dev.app build and the 30-second start test, only when the pull request changes the
+# app's code or build config (see the changes job) or this workflow.
 # Every job is read-only, gets no secrets, and checks out with persist-credentials: false. The full gate
 # (clippy, script tests, the release build) stays in cut-release.yml and release.yml.
 # Runner: the repository variable MARGIN_RUNNER (a self-hosted runner label) when it is set AND the pull
@@ -46,6 +48,7 @@ jobs:
       contents: read
     outputs:
       rust: ${{ steps.paths.outputs.rust }}
+      app: ${{ steps.paths.outputs.app }}
     steps:
       # The pull_request checkout is the test merge commit; its first parent is the base branch, so
       # HEAD^1..HEAD is everything the pull request changes, whichever push this run is for.
@@ -54,7 +57,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: does the pull request touch src-tauri or this workflow
+      # rust: src-tauri or this workflow. app: the app's code or build config (frontend, src-tauri, npm
+      # manifests, Vite and TypeScript config, the start script) or this workflow.
+      - name: does the pull request touch src-tauri, the app's build, or this workflow
         id: paths
         shell: bash
         run: |
@@ -65,6 +70,12 @@ jobs:
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"
+          fi
+          app_re='^(src-tauri/|src/|public/|index\.html$|package(-lock)?\.json$|vite\.config\.[a-z]+$|tsconfig[^/]*\.json$|scripts/start-test\.sh$|\.github/workflows/pr-checks\.yml$)'
+          if grep -Eq "$app_re" <<<"$changed"; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
           fi
 
   rust:
@@ -88,3 +99,43 @@ jobs:
           workspaces: src-tauri
 
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+  # Builds the app as Margin-dev.app (product name Margin-dev, identifier com.jpoirier.margin.dev, from
+  # src-tauri/tauri.dev-app.conf.json; debug profile, .app only) and runs the release's start test on it:
+  # running after 30 seconds, then stopped. A pull request that breaks packaging or startup fails here.
+  # Its own name and identifier, and the temporary HOME start-test.sh gives it, keep it apart from a
+  # Margin installed on the runner's machine. Nothing is uploaded.
+  app:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'macos-15' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.100.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+      - run: npx tauri build --debug --bundles app --config src-tauri/tauri.dev-app.conf.json
+
+      - name: Margin-dev.app starts and stays up for 30 seconds
+        id: start
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/start-test.sh src-tauri/target/debug/bundle/macos/Margin-dev.app

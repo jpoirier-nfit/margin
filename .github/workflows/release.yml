@@ -97,39 +97,20 @@ jobs:
       - run: npm test
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
-      - run: npx tauri build --target universal-apple-darwin --bundles dmg
+      # `app` as well as `dmg`: with `dmg` alone Tauri deletes bundle/macos/Margin.app once the .dmg is made
+      # ("Cleaning .../Margin.app"), and the start test below needs it. Only the .dmg is uploaded.
+      - run: npx tauri build --target universal-apple-darwin --bundles app,dmg
 
       # The built app must start and still be running 30 seconds later; then it is stopped. A crash at start
       # fails the build job, so nothing is uploaded and the release job never runs. This proves the app
-      # launches on the runner, not that any feature works.
+      # launches on the runner, not that any feature works. scripts/start-test.sh runs it with a temporary
+      # HOME, so it never reads or writes the state of a Margin installed on the runner's machine.
       - name: the built app starts and stays up for 30 seconds
         id: smoke
         shell: bash
         run: |
           set -euo pipefail
-          fail() { echo "$1" >&2; exit 1; }
-          alive() { local s; s="$(ps -o stat= -p "$1" 2>/dev/null)" || return 1; [[ -n "$s" && "$s" != Z* ]]; }
-          app=src-tauri/target/universal-apple-darwin/release/bundle/macos/Margin.app
-          [[ -d "$app" ]] || fail "no ${app} after the build"
-          exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${app}/Contents/Info.plist")" \
-            || fail "cannot read CFBundleExecutable from ${app}"
-          bin="${app}/Contents/MacOS/${exe}"
-          [[ -x "$bin" ]] || fail "${bin} is not an executable"
-          log="${RUNNER_TEMP}/margin-start.log"
-          "$bin" >"$log" 2>&1 &
-          pid=$!
-          sleep 30
-          if ! alive "$pid"; then
-            rc=0; wait "$pid" || rc=$?
-            cat "$log"
-            fail "Margin exited within 30 seconds of starting (exit ${rc})"
-          fi
-          echo "Margin (pid ${pid}) is still running after 30 seconds; stopping it"
-          kill -TERM "$pid" || true
-          for _ in 1 2 3 4 5 6 7 8 9 10; do alive "$pid" || break; sleep 1; done
-          if alive "$pid"; then kill -KILL "$pid" || true; fi
-          wait "$pid" 2>/dev/null || true
-          cat "$log"
+          bash scripts/start-test.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Margin.app
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

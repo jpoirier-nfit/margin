@@ -1,0 +1,7 @@
+{
+  "productName": "Margin-dev",
+  "identifier": "com.jpoirier.margin.dev",
+  "bundle": {
+    "targets": ["app"]
+  }
+}
