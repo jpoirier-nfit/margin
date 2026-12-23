@@ -5,6 +5,10 @@ name: pr checks
 # rust: cargo test, only when the pull request changes a file under src-tauri/ or this workflow.
 # Every job is read-only, gets no secrets, and checks out with persist-credentials: false. The full gate
 # (clippy, script tests, the release build) stays in cut-release.yml and release.yml.
+# Runner: the repository variable MARGIN_RUNNER (a self-hosted runner label) when it is set AND the pull
+# request's head branch is in this repository. A pull request from a fork, or one whose fork was deleted
+# (head.repo is null), always gets the GitHub-hosted runner named in each job, whatever the variable says,
+# so a stranger's code never runs on the owner's machine. Unset or empty: every job runs where it did before.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -17,7 +21,7 @@ concurrency:
 
 jobs:
   node:
-    runs-on: macos-15
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'macos-15' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -36,7 +40,7 @@ jobs:
       - run: npm test
 
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -66,7 +70,7 @@ jobs:
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-15
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'macos-15' }}
     timeout-minutes: 40
     permissions:
       contents: read
