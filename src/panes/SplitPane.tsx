@@ -1,7 +1,8 @@
 import type { IDockviewPanelProps } from 'dockview-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { AiMark } from '../AiPresence'
 import { api, type TextFile } from '../lib/api'
+import { useFileRev } from '../lib/fileRev'
 import { baseName } from '../lib/pins'
 import { paneLoaded, paneMedia } from '../lib/paneControlStore'
 import { useApp } from '../lib/store'
@@ -20,7 +21,7 @@ const MEDIA = ['image', 'video', 'audio']
 export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
   const app = useApp()
   const path = typeof params.path === 'string' ? params.path : null
-  const [rev, setRev] = useState(0)
+  const rev = useFileRev(path, app.tick, app.changed)
   const body = useRef<HTMLDivElement>(null)
   useKeepReadingPosition(body)
   const { model, measured } = usePaneControl(path, body)
@@ -37,10 +38,6 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown }>) {
   const onMedia = useCallback(() => {
     if (path) api.stat(path).then((e) => shown.current === path && paneMedia(path, e.size, Math.round(e.mtime * 1000))).catch(() => {})
   }, [path])
-
-  useEffect(() => {
-    if (path && app.changed.includes(path)) setRev((r) => r + 1)
-  }, [app.tick]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!path || !MEDIA.includes(kindOf(path))) return
