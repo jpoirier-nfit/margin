@@ -608,8 +608,30 @@ async fn register_root(root: String) -> Result<(), String> {
     file_ops::OPEN_ROOTS.register(&root)
 }
 
-/// Watches `root` and emits `fs-changed` with the changed paths, batched over 300 ms. The root is
-/// recorded as open (see `register_root`).
+/// Waits for a change and collects the ones after it until none comes for `quiet`, or for `longest` in all: in a
+/// folder that never goes quiet the batch must still be sent. Cut at 500 paths (`BATCH_CAP` in `gitCache.ts`). None
+/// once the watcher is gone.
+fn next_batch(rx: &mpsc::Receiver<String>, quiet: Duration, longest: Duration) -> Option<Vec<String>> {
+    let mut paths = vec![rx.recv().ok()?];
+    let start = std::time::Instant::now();
+    loop {
+        let left = longest.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(quiet.min(left)) {
+            Ok(p) => paths.push(p),
+            Err(_) => break,
+        }
+    }
+    paths.sort();
+    paths.dedup();
+    paths.truncate(500);
+    Some(paths)
+}
+
+/// Watches `root` and emits `fs-changed` with the changed paths, batched until 300 ms pass without a change and for
+/// 2 s at most (see `next_batch`). The root is recorded as open (see `register_root`).
 #[tauri::command]
 fn watch_root(app: AppHandle, state: State<WatchState>, root: String) -> Result<(), String> {
     file_ops::OPEN_ROOTS.register(&root)?;
@@ -631,14 +653,7 @@ fn watch_root(app: AppHandle, state: State<WatchState>, root: String) -> Result<
 
     // The thread exits when the watcher (and with it `tx`) is dropped.
     std::thread::spawn(move || {
-        while let Ok(first) = rx.recv() {
-            let mut paths = vec![first];
-            while let Ok(p) = rx.recv_timeout(Duration::from_millis(300)) {
-                paths.push(p);
-            }
-            paths.sort();
-            paths.dedup();
-            paths.truncate(500);
+        while let Some(paths) = next_batch(&rx, Duration::from_millis(300), Duration::from_secs(2)) {
             let _ = app.emit("fs-changed", paths);
         }
     });
@@ -949,6 +964,25 @@ mod tests {
     fn a_blocked_notice_is_cut_to_its_cap() {
         let long = format!("https://example.com/{}", "a".repeat(1000));
         assert_eq!(blocked_notice(&tauri::Url::parse(&long).unwrap()).len(), super::BLOCKED_URL_CHARS);
+    }
+
+    #[test]
+    fn a_batch_is_sent_while_changes_keep_coming() {
+        use std::{sync::mpsc, time::{Duration, Instant}};
+        let (tx, rx) = mpsc::channel::<String>();
+        let writer = std::thread::spawn(move || {
+            let start = Instant::now();
+            // Never quiet for 200 ms; stops by itself after 5 s, or once the receiver is gone.
+            while start.elapsed() < Duration::from_secs(5) && tx.send("/r/busy.log".into()).is_ok() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let start = Instant::now();
+        let batch = super::next_batch(&rx, Duration::from_millis(200), Duration::from_millis(400));
+        assert_eq!(batch, Some(vec!["/r/busy.log".to_string()]));
+        assert!(start.elapsed() < Duration::from_secs(3), "sent before the changes stopped");
+        drop(rx);
+        writer.join().unwrap();
     }
 
     #[test]
