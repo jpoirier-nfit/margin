@@ -144,6 +144,18 @@ describe('rendered Markdown headings', () => {
   })
 })
 
+describe('rendered Markdown images', () => {
+  // styles.css sizes them with `.markdown > :not(table) img`; Vitest blanks CSS imports, so this checks the markup it relies on.
+  it('sit unwrapped and unsized in their paragraph, alone or in a line of text', () => {
+    expect(render('![i](a.png)')).toBe('<div class="markdown"><p><img alt="i"/></p></div>')
+    expect(render('a ![i](a.png) b')).toBe('<div class="markdown"><p>a <img alt="i"/> b</p></div>')
+  })
+
+  it('in a table sit under the table, which that rule leaves out', () => {
+    expect(render('| h |\n| - |\n| ![i](a.png) |')).toMatch(/^<div class="markdown"><table>.*<td><img alt="i"\/><\/td>/s)
+  })
+})
+
 describe('clicking a link', () => {
   it('a file link stops the window navigating and opens the resolved path in the app', async () => {
     const e = click()

@@ -349,13 +349,15 @@ label { color: var(--dim); white-space: nowrap; }
 .tree-hidden-note { display: block; padding: 4px 8px; }
 .tree-row.hidden-file .name, .tree-row.hidden-file .caret, .recent-row.hidden-file, .change-row.hidden-file { opacity: 0.45; }
 
-/* Markdown reading layout: prose keeps a readable measure and is centered; code blocks, tables and images
-   grow with their content up to the full pane width, so a wide pane is used instead of left empty. */
+/* Markdown reading layout: prose keeps a readable measure and is centered; code blocks and tables grow with
+   their content up to the full pane width, so a wide pane is used instead of left empty. An image wider than
+   the prose column shrinks to fill it, so it sits centered; a smaller one keeps its size and place in the line.
+   Table images are left out: a percentage max-width would let their cells collapse. */
 .markdown { --prose: 860px; font-size: calc(var(--preview-font, 12px) * 14.5 / 12); line-height: 1.65; }
 .markdown > * { max-width: var(--prose); margin-inline: auto; }
-.markdown > pre, .markdown > table, .markdown > img { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
+.markdown > pre, .markdown > table { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
 .markdown > pre { overflow: auto; }
-.markdown > img { display: block; height: auto; }
+.markdown > :not(table) img { max-width: 100%; height: auto; }
 .markdown pre code { font-size: calc(var(--preview-font, 12px) * 12.5 / 12); line-height: 1.55; }
 .markdown th { text-align: left; }
 .markdown > blockquote { margin-inline: auto; }
