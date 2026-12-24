@@ -56,6 +56,29 @@ describe('a bridge-pane request', () => {
     expect(store.handlePaneRequest({ id: 8, path: 42 as never, ops: [], stopOnError: true }, () => true)).toEqual({ error: 'the pane is closed' })
   })
 
+  it('answers a snapshot request with the frame and the model as it is, changing nothing', async () => {
+    const frame = { pane: { x: 1, y: 2, width: 3, height: 4 }, shown: { x: 1, y: 2, width: 3, height: 4 }, image: null }
+    const off = store.registerPane(PATH, { geometry: () => geo, scrollTo: () => {}, frame: () => frame })
+    store.paneLoaded(PATH, TEXT, TEXT.length, false, false)
+    ask([hl('h', 2)])
+    const before = store.getPane(PATH)
+    const reply = store.handlePaneRequest({ id: 5, path: PATH, ops: [hl('x', 1)], stopOnError: true, snapshot: true }, () => true)
+    expect(reply.frame).toEqual(frame)
+    expect(reply.results).toEqual([])
+    expect(reply.model?.highlights.map((h) => h.id)).toEqual(['h'])
+    expect(store.getPane(PATH)).toBe(before)
+    await vi.waitFor(() => expect(replies().find((r) => r.id === 5)).toEqual({ id: 5, reply }))
+    off()
+    expect(store.handlePaneRequest({ id: 6, path: PATH, ops: [], stopOnError: true, snapshot: true }, () => true).frame).toBeNull()
+  })
+
+  it('refuses a snapshot of a pane that is not one of the AI split panes, with no frame', async () => {
+    store.registerPane(PATH, { geometry: () => geo, scrollTo: () => {}, frame: () => ({ pane: { x: 0, y: 0, width: 1, height: 1 }, shown: { x: 0, y: 0, width: 1, height: 1 }, image: null }) })
+    const reply = store.handlePaneRequest({ id: 9, path: PATH, ops: [], stopOnError: true, snapshot: true }, () => false)
+    expect(reply).toEqual({ error: 'the pane is closed' })
+    await vi.waitFor(() => expect(replies()).toEqual([{ id: 9, reply: { error: 'the pane is closed' } }]))
+  })
+
   it('tells the AI once about lines dropped on reload and about the owner scrolling, then starts over', async () => {
     mount()
     ask([hl('keep', 2), hl('gone', 15)])

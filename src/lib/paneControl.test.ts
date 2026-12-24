@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  AI_SCROLL_WINDOW_MS, applyOp, expectedView, OWNER_SCROLL_NOTICE, applyOps, ownerScrolledBy, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, told, visibleLines,
+  AI_SCROLL_WINDOW_MS, applyOp, expectedView, OWNER_SCROLL_NOTICE, applyOps, ownerScrolledBy, emptyPane, fnv1a32, loadedOf, ownerScroll, PANE_CAPS, paneReport, reload, snapshotFrame, told, visibleLines,
   type Geometry, type PaneModel, type PaneOp, type ScrollWatch,
 } from './paneControl'
 
@@ -21,6 +21,33 @@ const poly = (id: string, n: number): PaneOp => ({
 })
 const texts = (m: PaneModel) => m.notices.map((n) => n.text)
 const scroll = (target: Extract<PaneOp, { op: 'scroll' }>['target'], smooth = false): PaneOp => ({ op: 'scroll', target, smooth })
+
+describe('snapshotFrame', () => {
+  const win = { width: 1200, height: 800 }
+  const pane = { x: 600, y: 40, width: 400, height: 300 }
+
+  it('places the drawn image in the pane in pixels and in the fractions a pane-anchored point uses', () => {
+    const f = snapshotFrame(pane, win, { x: 700, y: 115, width: 200, height: 150 })
+    expect(f).toEqual({
+      pane,
+      shown: pane,
+      image: { x: 100, y: 75, width: 200, height: 150, fraction: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 } },
+    })
+  })
+
+  it('has no image for a pane without one, and keeps a zoomed image that reaches past the pane', () => {
+    expect(snapshotFrame(pane, win, null)?.image).toBeNull()
+    expect(snapshotFrame(pane, win, { x: 0, y: 0, width: 0, height: 10 })?.image).toBeNull()
+    expect(snapshotFrame(pane, win, { x: 500, y: 40, width: 800, height: 300 })?.image?.fraction).toEqual({ x: -0.25, y: 0, width: 2, height: 1 })
+  })
+
+  it('cuts the shown part to the window and is null for a pane with no size or off screen', () => {
+    expect(snapshotFrame({ ...pane, x: 1000 }, win, null)?.shown).toEqual({ x: 1000, y: 40, width: 200, height: 300 })
+    expect(snapshotFrame({ ...pane, width: 0 }, win, null)).toBeNull()
+    expect(snapshotFrame({ ...pane, x: 1300 }, win, null)).toBeNull()
+    expect(snapshotFrame({ ...pane, y: NaN }, win, null)).toBeNull()
+  })
+})
 
 describe('fnv1a32', () => {
   it('matches the reference values pane_control.rs tests', () => {

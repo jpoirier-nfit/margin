@@ -45,7 +45,8 @@ it in writing.
 | `notes_ops.rs` | write path 1: create folder, create note, save note |
 | `file_ops.rs` | write path 2: move, copy, duplicate, rename, new folder/file, Trash, put back, `OpenRoots` |
 | `bridge.rs` | the local MCP server: auth, tools, `bridge.json`, the activity record |
-| `pane_control.rs` | the pane tools for the AI's own split pane: argument checks, the AI-pane check, the 600-a-minute pane budget, the `bridge-pane` / `bridge_pane_reply` round trip, pane models, fingerprints and `stale`, `margin_pane_read` |
+| `pane_control.rs` | the pane tools for the AI's own split pane: argument checks, the AI-pane check, the 600-a-minute pane budget, the `bridge-pane` / `bridge_pane_reply` round trip, pane models, fingerprints and `stale`, `margin_pane_read`, `margin_pane_snapshot` (checks and result) |
+| `pane_snapshot.rs` | macOS only: `margin_pane_snapshot`'s image, a WebKit snapshot of Margin's own web view cut to the box the UI reports for the AI's split pane, as PNG; no Screen Recording permission |
 | `release_update.rs` | release check and install logic behind the `Net` and `Tools` traits |
 | `release_sys.rs` | the real HTTPS client and system tools (`hdiutil`, `ditto`, `codesign`, `xattr`) |
 | `preview.rs` | the asset scope for previewed media and the `margin-pdf:` handler |

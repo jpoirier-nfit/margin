@@ -70,7 +70,17 @@ fn column_note() -> String {
     )
 }
 
-const TOOL_NAMES: [&str; 5] = ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch", "margin_pane_read"];
+const TOOL_NAMES: [&str; 6] = ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch", "margin_pane_read", "margin_pane_snapshot"];
+
+/// The widest snapshot WebKit is asked for, in points; a wider pane is scaled down to it.
+pub const MAX_SNAPSHOT_WIDTH: f64 = 1600.0;
+/// The largest PNG a snapshot result carries.
+pub const MAX_SNAPSHOT_BYTES: usize = 8 * 1024 * 1024;
+/// The largest coordinate or size a pane frame may report, in CSS pixels.
+const MAX_FRAME: f64 = 16384.0;
+/// How long a snapshot call waits for WebKit's image.
+pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
+const SNAPSHOT_NOTE: &str = "The image is what your split pane shows inside Margin's window (shown), overlays included, cut from Margin's own page; nothing outside that page is captured. pane and shown are CSS pixels from the window's top left; image is CSS pixels from the pane's top left and, as fraction, the units of a pane-anchored point. scale is image pixels per CSS pixel.";
 
 pub fn is_pane_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
@@ -441,9 +451,17 @@ pub struct PaneRequest {
     pub path: String,
     pub ops: Vec<PaneOp>,
     pub stop_on_error: bool,
+    /// A `margin_pane_snapshot` request: no operations, the UI answers with where the pane is (`frame`). Left out of the
+    /// event when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub snapshot: bool,
 }
 
 pub type Sender = Arc<dyn Fn(&PaneRequest) + Send + Sync>;
+
+/// Takes a PNG of `rect` (CSS pixels from the top left of Margin's own page) at most `width` points wide, from Margin's
+/// own web view only; set on macOS by `pane_snapshot::capturer`.
+pub type Capturer = Arc<dyn Fn(Rect, f64) -> Result<Vec<u8>, String> + Send + Sync>;
 
 const NOT_READY: &str = "Margin's window is not ready for pane actions";
 
@@ -464,11 +482,11 @@ impl PaneChannel {
         self.ui_ready.load(Ordering::SeqCst) && self.sender.lock().is_ok_and(|s| s.is_some())
     }
 
-    fn ask(&self, path: &str, ops: Vec<PaneOp>, stop_on_error: bool, timeout: Duration) -> Result<PaneReply, String> {
+    fn ask(&self, path: &str, ops: Vec<PaneOp>, stop_on_error: bool, snapshot: bool, timeout: Duration) -> Result<PaneReply, String> {
         let sender = self.sender.lock().ok().and_then(|s| s.clone()).ok_or(NOT_READY)?;
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         self.pending.lock().map_err(|e| e.to_string())?.insert(id, None);
-        sender(&PaneRequest { id, path: path.to_string(), ops, stop_on_error });
+        sender(&PaneRequest { id, path: path.to_string(), ops, stop_on_error, snapshot });
         let deadline = Instant::now() + timeout;
         let mut pending = self.pending.lock().map_err(|e| e.to_string())?;
         loop {
@@ -619,6 +637,89 @@ pub struct PaneReply {
     pub error: Option<String>,
     pub model: Option<PaneModel>,
     pub results: Vec<OpResult>,
+    /// For a snapshot request: where the pane is in the window, or none when it is not on screen.
+    pub frame: Option<SnapshotFrame>,
+}
+
+/// A box in CSS pixels (`Box` in `paneControl.ts`).
+#[derive(Deserialize, Serialize, Default, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    /// Finite, inside `MAX_FRAME`, and with a size.
+    fn sane(&self) -> bool {
+        [self.x, self.y, self.width, self.height].iter().all(|n| n.is_finite() && n.abs() <= MAX_FRAME) && self.width > 0.0 && self.height > 0.0
+    }
+}
+
+/// The drawn image or video of a pane, in CSS pixels from the pane's top left, and as fractions of the pane.
+#[derive(Deserialize, Serialize, Default, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct ImageBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub fraction: Rect,
+}
+
+/// Where a snapshot of a pane is cut from the window (`SnapshotFrame` in `paneControl.ts`).
+#[derive(Deserialize, Default, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct SnapshotFrame {
+    /// The pane's client box, CSS pixels from the window's top left.
+    pub pane: Rect,
+    /// The part of `pane` inside the window: what the snapshot shows.
+    pub shown: Rect,
+    pub image: Option<ImageBox>,
+}
+
+impl SnapshotFrame {
+    /// Both boxes sane and `shown` inside the window's top left and inside `pane` (half a pixel for rounding).
+    fn checked(self) -> Result<Self, String> {
+        let (p, s) = (self.pane, self.shown);
+        let inside = s.x >= 0.0
+            && s.y >= 0.0
+            && s.x >= p.x - 0.5
+            && s.y >= p.y - 0.5
+            && s.x + s.width <= p.x + p.width + 0.5
+            && s.y + s.height <= p.y + p.height + 0.5;
+        let image = self.image.is_none_or(|i| {
+            [i.x, i.y, i.width, i.height].iter().all(|n| n.is_finite() && n.abs() <= MAX_FRAME) && i.fraction.sane()
+        });
+        if p.sane() && s.sane() && inside && image { Ok(self) } else { Err("Margin reported a pane frame that is not a box inside the pane, so nothing was captured".into()) }
+    }
+}
+
+/// Width and height from a PNG's header, or none when `png` does not start like a PNG.
+pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if png.len() < 24 || png[..8] != SIGNATURE || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(png[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(png[20..24].try_into().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
+/// Standard base64 with padding, for an MCP image content block.
+pub fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let at = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (at(0) << 16) | (at(1) << 8) | at(2);
+        for i in 0..4 {
+            out.push(if i <= chunk.len() { TABLE[((n >> (18 - 6 * i)) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
 }
 
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
@@ -640,6 +741,8 @@ pub struct PaneState {
     models: Mutex<HashMap<String, PaneModel>>,
     /// The last fingerprint of each pane's file, by path, with the size and modification time it was read at.
     fingerprints: Mutex<HashMap<String, (FileStamp, Fingerprint)>>,
+    /// Takes `margin_pane_snapshot`'s image; none outside macOS, where the tool says snapshots are not available.
+    capturer: Mutex<Option<Capturer>>,
 }
 
 /// Size, modification time, inode and change time: a file replaced by a rename keeps none of the last two.
@@ -650,6 +753,13 @@ impl PaneState {
     pub fn connect(&self, sender: Sender) {
         if let Ok(mut s) = self.channel.sender.lock() {
             *s = Some(sender);
+        }
+    }
+
+    /// Sets how `margin_pane_snapshot` takes its image.
+    pub fn set_capturer(&self, capturer: Capturer) {
+        if let Ok(mut c) = self.capturer.lock() {
+            *c = Some(capturer);
         }
     }
 
@@ -853,6 +963,9 @@ pub fn call(name: &str, args: &Value, ui: &UiState, shared: &Shared) -> Result<V
     if name == "margin_pane_read" {
         return if gone { Err(FILE_GONE.into()) } else { read(&root, &path, args, shared) };
     }
+    if name == "margin_pane_snapshot" {
+        return Err("margin_pane_snapshot returns an image; the bridge calls snapshot for it".into());
+    }
     let (mut planned, stop_on_error) = plan(name, args)?;
     if gone {
         let mut stopped = false;
@@ -881,7 +994,7 @@ pub fn call(name: &str, args: &Value, ui: &UiState, shared: &Shared) -> Result<V
         }
         shared.panes.budget.lock().map_err(|e| e.to_string())?.take(send.len(), Instant::now())?;
         let n = send.len();
-        shared.panes.channel.ask(&path, send, stop_on_error, REPLY_TIMEOUT).inspect_err(|_| {
+        shared.panes.channel.ask(&path, send, stop_on_error, false, REPLY_TIMEOUT).inspect_err(|_| {
             if let Ok(mut budget) = shared.panes.budget.lock() {
                 budget.refund(n);
             }
@@ -915,6 +1028,67 @@ pub fn call(name: &str, args: &Value, ui: &UiState, shared: &Shared) -> Result<V
         "results": results,
         "pane_actions_left": shared.panes.actions_left(),
     }))
+}
+
+/// `margin_pane_snapshot`: a PNG of what a split pane the AI opened shows, overlays included, and the result without
+/// the image. The pane is checked like every pane tool (`owned_pane`), the UI checks again that it is one of its AI
+/// split panes and says where it is, and the image is cut from Margin's own web view to that box: never another window
+/// or the screen. Counts one pane action, given back when no image comes of it.
+pub fn snapshot(args: &Value, ui: &UiState, shared: &Shared) -> Result<(Value, Vec<u8>), String> {
+    let root = bridge::require_root(ui)?;
+    let (path, gone) = owned_pane(&root, args, ui)?;
+    only_keys(as_obj(args, "arguments")?, &["path"])?;
+    if gone {
+        return Err("file gone: the pane's file no longer exists, so there is nothing to snapshot; close the pane with margin_close_my_tab".into());
+    }
+    let capturer = shared.panes.capturer.lock().ok().and_then(|c| c.clone()).ok_or("snapshots are not available in this build of Margin")?;
+    if !shared.panes.channel.connected() {
+        return Err(NOT_READY.into());
+    }
+    shared.panes.budget.lock().map_err(|e| e.to_string())?.take(1, Instant::now())?;
+    type Taken = (Option<PaneModel>, SnapshotFrame, Vec<u8>, (u32, u32));
+    let taken = (|| -> Result<Taken, String> {
+        let reply = shared.panes.channel.ask(&path, vec![], true, true, REPLY_TIMEOUT)?;
+        if let Some(e) = reply.error {
+            return Err(format!("pane closed: {}", clip(&e, MAX_REASON_CHARS)));
+        }
+        let frame = reply
+            .frame
+            .ok_or("not shown: the pane is not on screen (hidden, collapsed or outside the window), so there is nothing to snapshot")?
+            .checked()?;
+        let width = frame.shown.width.min(MAX_SNAPSHOT_WIDTH);
+        let png = capturer(frame.shown, width)?;
+        if png.len() > MAX_SNAPSHOT_BYTES {
+            return Err(format!("the snapshot is {} bytes, more than the {MAX_SNAPSHOT_BYTES} a result carries", png.len()));
+        }
+        let size = png_size(&png).ok_or("WebKit's snapshot is not a PNG")?;
+        Ok((reply.model, frame, png, size))
+    })();
+    let (model, frame, png, (px_w, px_h)) = taken.inspect_err(|_| {
+        if let Ok(mut budget) = shared.panes.budget.lock() {
+            budget.refund(1);
+        }
+    })?;
+    let model = model.map(PaneModel::bounded).filter(|m| m.path == path);
+    if let Some(m) = &model {
+        shared.panes.store(m.clone());
+    }
+    let fp = shared.panes.fingerprint(&root, &path);
+    let scale = (f64::from(px_w) / frame.shown.width * 1000.0).round() / 1000.0;
+    Ok((
+        json!({
+            "path": path,
+            "png": {"width": px_w, "height": px_h, "bytes": png.len()},
+            "pane": frame.pane,
+            "shown": frame.shown,
+            "image": frame.image,
+            "scale": scale,
+            "pane_model": model_json(&path, model.as_ref(), fp.as_ref()),
+            "pane_actions_left": shared.panes.actions_left(),
+            "note": SNAPSHOT_NOTE,
+        }),
+        png,
+    ))
 }
 
 /// `margin_pane_read`: the lines the pane shows (or `from_line`..`to_line`), read from disk the way `margin_read_file`
@@ -1088,6 +1262,17 @@ pub fn tool_definitions() -> Vec<Value> {
             },
             "annotations": {"readOnlyHint": true}
         }),
+        json!({
+            "name": "margin_pane_snapshot",
+            "title": "See the AI's pane",
+            "description": format!("Read-only. Use it to see what your split pane shows, such as an image or rendered Markdown, and where your overlays landed. Returns a PNG of the pane as Margin draws it, overlays included, at most {MAX_SNAPSHOT_WIDTH} points wide, with where the pane sits in the window, the part of it inside the window (shown, what the image covers) and the drawn image's or video's box in the pane, also as fractions of the pane for pane-anchored points. Only a split pane the AI opened; never another pane, tab, window or the screen. Refused when the pane is not on screen. Counts one pane action of {PANE_ACTIONS_PER_MINUTE} a minute. Returns the pane model too."),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": path},
+                "required": ["path"]
+            },
+            "annotations": {"readOnlyHint": true}
+        }),
     ]
 }
 
@@ -1135,6 +1320,8 @@ mod tests {
         root: PathBuf,
         shared: Arc<Shared>,
         ui: Arc<FakeUi>,
+        /// Every box and width the fake capturer was asked for.
+        captured: Arc<Mutex<Vec<(Rect, f64)>>>,
     }
 
 
@@ -1172,7 +1359,22 @@ mod tests {
             error: None,
             model: Some(model_for(&req.path, req.id + 100, req.ops.len())),
             results: req.ops.iter().map(|_| OpResult { status: "applied".into(), reason: None }).collect(),
+            frame: req.snapshot.then_some(FRAME),
         }
+    }
+
+    const PANE_BOX: Rect = Rect { x: 600.0, y: 40.0, width: 400.0, height: 300.0 };
+    /// Where the fake UI says a pane is for a snapshot request.
+    const FRAME: SnapshotFrame = SnapshotFrame { pane: PANE_BOX, shown: PANE_BOX, image: None };
+
+    /// A PNG's signature and header, `w` by `h`: all `png_size` reads.
+    fn png_head(w: u32, h: u32) -> Vec<u8> {
+        let mut v = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
+        v.extend_from_slice(b"IHDR");
+        v.extend_from_slice(&w.to_be_bytes());
+        v.extend_from_slice(&h.to_be_bytes());
+        v.extend_from_slice(&[8, 6, 0, 0, 0]);
+        v
     }
 
     /// A root with a 10-line text file split by the AI (`a.txt`), a second AI split (`b.md`), a file the owner has open
@@ -1219,7 +1421,13 @@ mod tests {
             }
         }));
         shared.panes.set_ui_ready(true);
-        Rig { _dir: d, _outside: outside, root, shared, ui }
+        let captured = Arc::new(Mutex::new(vec![]));
+        let c = captured.clone();
+        shared.panes.set_capturer(Arc::new(move |rect: Rect, width: f64| {
+            c.lock().unwrap().push((rect, width));
+            Ok(png_head(800, 600))
+        }));
+        Rig { _dir: d, _outside: outside, root, shared, ui, captured }
     }
 
     fn raw_call(shared: &Shared, tool: &str, args: Value) -> (Value, String) {
@@ -1440,6 +1648,127 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_is_a_png_of_the_ai_pane_cut_to_the_box_the_ui_reports() {
+        let rig = rig();
+        let a = rig.at("a.txt");
+        let reply = call(&rig, "margin_pane_snapshot", json!({"path": "a.txt"}));
+        assert!(!is_error(&reply), "{reply}");
+        let content = &reply["result"]["content"];
+        assert_eq!(content[0], json!({"type": "image", "data": base64(&png_head(800, 600)), "mimeType": "image/png"}));
+        assert_eq!(content[1]["type"], "text");
+        let r = out(&reply);
+        assert_eq!(serde_json::from_str::<Value>(content[1]["text"].as_str().unwrap()).unwrap(), r, "the text is the result without the image");
+        assert_eq!(r["path"], json!(a));
+        assert_eq!(r["png"], json!({"width": 800, "height": 600, "bytes": png_head(800, 600).len()}));
+        assert_eq!(r["pane"], json!({"x": 600.0, "y": 40.0, "width": 400.0, "height": 300.0}));
+        assert_eq!(r["shown"], r["pane"]);
+        assert_eq!(r["image"], Value::Null);
+        assert_eq!(r["scale"], 2.0);
+        assert_eq!(r["note"], SNAPSHOT_NOTE);
+        assert_eq!(r["pane_model"]["path"], json!(a));
+        assert_eq!(r["pane_actions_left"], PANE_ACTIONS_PER_MINUTE - 1, "one pane action");
+        assert_eq!(*rig.captured.lock().unwrap(), vec![(PANE_BOX, 400.0)], "cut to the pane, at its own width");
+        let sent = rig.sent();
+        assert_eq!((sent.len(), sent[0].path.as_str(), sent[0].ops.len(), sent[0].snapshot), (1, a.as_str(), 0, true));
+        assert_eq!(serde_json::to_value(&sent[0]).unwrap()["snapshot"], true);
+
+        // A drive request's event carries no snapshot key, as before.
+        call(&rig, "margin_pane_scroll", json!({"path": a, "edge": "top"}));
+        assert!(serde_json::to_value(rig.sent().last().unwrap()).unwrap().get("snapshot").is_none());
+
+        // A zoomed image and a pane wider than the cap: the image box is passed on, WebKit is asked for at most the cap.
+        let wide = Rect { x: 0.0, y: 0.0, width: 3000.0, height: 900.0 };
+        let image = ImageBox { x: -50.0, y: 0.0, width: 3100.0, height: 900.0, fraction: Rect { x: -0.0167, y: 0.0, width: 1.0333, height: 1.0 } };
+        rig.answer(move |r| Some(PaneReply { frame: Some(SnapshotFrame { pane: wide, shown: wide, image: Some(image) }), ..applied(r) }));
+        let r = out(&call(&rig, "margin_pane_snapshot", json!({"path": a})));
+        assert_eq!(r["image"], json!({"x": -50.0, "y": 0.0, "width": 3100.0, "height": 900.0, "fraction": {"x": -0.0167, "y": 0.0, "width": 1.0333, "height": 1.0}}));
+        assert_eq!(rig.captured.lock().unwrap().last().unwrap().1, MAX_SNAPSHOT_WIDTH);
+        assert_eq!(r["scale"], 0.267);
+    }
+
+    #[test]
+    fn a_snapshot_of_any_pane_but_an_ai_split_pane_is_refused_before_anything_is_captured() {
+        let rig = rig();
+        let outside = rig._outside.path().join("secret.txt").to_string_lossy().into_owned();
+        let refused = [
+            (rig.at("own.txt"), "pane closed: no split pane the AI opened shows"),
+            ("own.txt".to_string(), "pane closed"),
+            (rig.at("missing.txt"), "No such file"),
+            (outside, "outside the open folder"),
+            (rig.at(".git/config"), ".git internals are not exposed"),
+            ("link.txt".to_string(), "outside the open folder"),
+            (rig.root.to_string_lossy().into_owned(), "not a file"),
+            ("http://127.0.0.1:8000/".to_string(), ""),
+        ];
+        for (path, want) in &refused {
+            let reply = call(&rig, "margin_pane_snapshot", json!({"path": path}));
+            assert!(is_error(&reply) && error_text(&reply).contains(want), "{path}: {reply}");
+        }
+        let reply = call(&rig, "margin_pane_snapshot", json!({}));
+        assert!(error_text(&reply).contains("Missing string argument: path"));
+        let reply = call(&rig, "margin_pane_snapshot", json!({"path": "a.txt", "window": "all"}));
+        assert!(error_text(&reply).contains("window: not an argument here"), "{reply}");
+        assert!(rig.sent().is_empty(), "a refused snapshot never reaches the UI");
+        assert!(rig.captured.lock().unwrap().is_empty(), "nothing was captured");
+        assert_eq!(rig.left(), PANE_ACTIONS_PER_MINUTE);
+
+        // The UI refuses too (not one of its AI split panes), or says the pane is not on screen, or reports a box that
+        // is not inside the pane: nothing is captured and the pane action is given back.
+        fn ans(f: impl Fn(&PaneRequest) -> Option<PaneReply> + Send + 'static) -> Answer {
+            Box::new(f)
+        }
+        let cases: Vec<(Answer, &str)> = vec![
+            (ans(|_| Some(PaneReply { error: Some("the pane is closed".into()), ..Default::default() })), "pane closed: the pane is closed"),
+            (ans(|r| Some(PaneReply { frame: None, ..applied(r) })), "not shown: the pane is not on screen"),
+            (ans(|r| Some(PaneReply { frame: Some(SnapshotFrame { shown: Rect { x: 0.0, y: 0.0, width: 1200.0, height: 800.0 }, ..FRAME }), ..applied(r) })), "not a box inside the pane"),
+            (ans(|r| Some(PaneReply { frame: Some(SnapshotFrame { shown: Rect { width: 0.0, ..PANE_BOX }, ..FRAME }), ..applied(r) })), "not a box inside the pane"),
+            (ans(|r| Some(PaneReply { frame: Some(SnapshotFrame { pane: Rect { x: -1e9, ..PANE_BOX }, ..FRAME }), ..applied(r) })), "not a box inside the pane"),
+            (ans(|_| None), "did not answer"),
+        ];
+        for (answer, want) in cases {
+            *rig.ui.answer.lock().unwrap() = answer;
+            let reply = call(&rig, "margin_pane_snapshot", json!({"path": "a.txt"}));
+            assert!(is_error(&reply) && error_text(&reply).contains(want), "{want}: {reply}");
+            assert!(rig.captured.lock().unwrap().is_empty(), "{want}: nothing was captured");
+            assert_eq!(rig.left(), PANE_ACTIONS_PER_MINUTE, "{want}: the pane action was given back");
+        }
+
+        // An image that is not a PNG, or too large, is not returned.
+        rig.answer(|r| Some(applied(r)));
+        rig.shared.panes.set_capturer(Arc::new(|_: Rect, _: f64| Ok(b"GIF89a".to_vec())));
+        assert!(error_text(&call(&rig, "margin_pane_snapshot", json!({"path": "a.txt"}))).contains("not a PNG"));
+        rig.shared.panes.set_capturer(Arc::new(|_: Rect, _: f64| Ok([png_head(1, 1), vec![0; MAX_SNAPSHOT_BYTES]].concat())));
+        assert!(error_text(&call(&rig, "margin_pane_snapshot", json!({"path": "a.txt"}))).contains("more than the"));
+        rig.shared.panes.set_capturer(Arc::new(|_: Rect, _: f64| Err("WebKit returned no snapshot".to_string())));
+        assert!(error_text(&call(&rig, "margin_pane_snapshot", json!({"path": "a.txt"}))).contains("WebKit returned no snapshot"));
+        assert_eq!(rig.left(), PANE_ACTIONS_PER_MINUTE);
+
+        // A pane whose file is gone, a build with no capturer, a window that is not ready.
+        fs::remove_file(rig.at("b.md")).unwrap();
+        assert!(error_text(&call(&rig, "margin_pane_snapshot", json!({"path": rig.at("b.md")}))).starts_with("file gone"));
+        let bare = Shared::with_ui(rig.shared.ui.lock().unwrap().clone());
+        bare.panes.connect(Arc::new(|_: &PaneRequest| {}));
+        bare.panes.set_ui_ready(true);
+        assert!(error_text(&raw_call(&bare, "margin_pane_snapshot", json!({"path": "a.txt"})).0).contains("not available in this build"));
+        rig.shared.panes.set_ui_ready(false);
+        assert!(error_text(&call(&rig, "margin_pane_snapshot", json!({"path": "a.txt"}))).contains(NOT_READY));
+    }
+
+    #[test]
+    fn base64_and_png_size_match_their_references() {
+        for (raw, want) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+            assert_eq!(base64(raw.as_bytes()), want, "{raw:?}");
+        }
+        assert_eq!(base64(&[0xff, 0xfe, 0xfd]), "//79");
+        assert_eq!(png_size(&png_head(1280, 7)), Some((1280, 7)));
+        assert_eq!(png_size(&png_head(0, 7)), None);
+        assert_eq!(png_size(&png_head(3, 3)[..23]), None);
+        let mut not_ihdr = png_head(3, 3);
+        not_ihdr[12] = b'X';
+        assert_eq!(png_size(&not_ihdr), None);
+    }
+
+    #[test]
     fn the_ui_answer_is_the_result_with_the_model_after_the_operations() {
         let rig = rig();
         let a = rig.at("a.txt");
@@ -1503,7 +1832,7 @@ mod tests {
         let asked = Arc::new(Mutex::new(0u64));
         let seen = asked.clone();
         *channel.sender.lock().unwrap() = Some(Arc::new(move |r: &PaneRequest| *seen.lock().unwrap() = r.id));
-        let err = channel.ask(&a, vec![], true, Duration::from_millis(60)).unwrap_err();
+        let err = channel.ask(&a, vec![], true, false, Duration::from_millis(60)).unwrap_err();
         assert!(err.contains("did not answer within"), "{err}");
         assert!(started.elapsed() >= Duration::from_millis(60));
         let id = *asked.lock().unwrap();
@@ -1519,7 +1848,7 @@ mod tests {
             assert!(c.deliver(r.id, first));
             assert!(!c.deliver(r.id, PaneReply { error: Some("second".into()), ..Default::default() }));
         }));
-        let reply = twice.ask(&a, vec![], true, Duration::from_secs(1)).unwrap();
+        let reply = twice.ask(&a, vec![], true, false, Duration::from_secs(1)).unwrap();
         assert_eq!((reply.error, reply.results.len()), (None, 1));
     }
 

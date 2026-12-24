@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
-import { AI_SCROLL_WINDOW_MS, ownerScrolledBy, PALETTE, TAB_SIZE, type Colour, type Geometry, type Highlight, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type ScrollWatch, type View } from '../lib/paneControl'
+import { AI_SCROLL_WINDOW_MS, ownerScrolledBy, PALETTE, snapshotFrame, TAB_SIZE, type Colour, type SnapshotFrame, type Geometry, type Highlight, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type ScrollWatch, type View } from '../lib/paneControl'
 import { getPane, paneOwnerScrolled, paneViewChanged, registerPane, subscribePanes } from '../lib/paneControlStore'
 
 /** Where the source view's text sits in the scrolled content, in CSS pixels, plus the pane's size. */
@@ -229,6 +229,15 @@ export function measure(body: HTMLElement): Measured {
   return out
 }
 
+/** Where a snapshot of the pane body is cut: its client box in the window, and its image or video, if any. */
+export function paneFrame(body: HTMLElement): SnapshotFrame | null {
+  const b = body.getBoundingClientRect()
+  const pane = { x: b.left + body.clientLeft, y: b.top + body.clientTop, width: body.clientWidth, height: body.clientHeight }
+  const m = body.querySelector<HTMLElement>('.media img, .media video')?.getBoundingClientRect()
+  const media = m ? { x: m.left, y: m.top, width: m.width, height: m.height } : null
+  return snapshotFrame(pane, { width: window.innerWidth, height: window.innerHeight }, media)
+}
+
 /**
  * Connects a split pane's body to its model: registers the pane so the bridge can measure and scroll it, measures again
  * (once per animation frame) when the pane resizes, its text reloads or reflows (a preview font size change) or it
@@ -274,6 +283,7 @@ export function usePaneControl(path: string | null, body: RefObject<HTMLDivEleme
     el.addEventListener('scroll', onScroll, { passive: true })
     const unregister = registerPane(path, {
       geometry: () => measure(el).geometry,
+      frame: () => paneFrame(el),
       scrollTo: (top, smooth) => {
         const to = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight))
         watch = { ...watch, ai: { from: el.scrollTop, to, until: performance.now() + AI_SCROLL_WINDOW_MS[smooth ? 'smooth' : 'instant'] } }
