@@ -445,6 +445,10 @@ button.primary:hover { filter: brightness(1.08); }
 .web-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 .web-loading { position: absolute; inset: 0; pointer-events: none; }
 .web-url { user-select: text; }
+.web-tools { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
+.web-tools button { padding: 0 6px; font-size: 11px; line-height: 18px; }
+.web-tools .web-step { width: 22px; padding: 0; font-size: 14px; }
+.web-tools button:disabled { opacity: .4; cursor: default; }
 .web-message { padding: 24px; max-width: 520px; line-height: 1.5; }
 .web-message p { margin: 6px 0 12px; color: var(--dim); }
 .web-notice { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--del) 12%, transparent); font-size: 12px; }

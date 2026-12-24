@@ -22,6 +22,10 @@ export function setWebBookmarks(webBookmarks: WebBookmark[], seq = settings.webB
   update({ ...settings, webBookmarks, webBookmarkSeq: Math.max(seq, settings.webBookmarkSeq) })
 }
 
+export function setWebGestures(webGestures: boolean) {
+  update({ ...settings, webGestures })
+}
+
 /** Wheel and pinch streams change the preview many times a second; the save waits this long after the last change. */
 export const PREVIEW_SAVE_MS = 250
 let pendingSave: ReturnType<typeof setTimeout> | null = null

@@ -36,6 +36,8 @@ export interface Settings {
   webBookmarks: WebBookmark[]
   /** The number of the last bookmark id given out (`bookmarkSeq`). */
   webBookmarkSeq: number
+  /** Hold the right button and drag over a web pane's page to go back or forward. */
+  webGestures: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -51,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   preview: { fontSize: FONT_DEFAULT, mediaZoom: { image: 'fit', video: 'fit' } },
   webBookmarks: [],
   webBookmarkSeq: 0,
+  webGestures: true,
 }
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
@@ -78,7 +81,13 @@ export function parseSettings(raw: string | null): Settings {
     (Object.keys(d) as (keyof FileOpsSettings)[]).map((k) => [k, bool(s[k], k in s && FAIL_CLOSED.includes(k) ? false : d[k])]),
   ) as unknown as FileOpsSettings
   const webBookmarks = parseBookmarks(json.webBookmarks)
-  return { fileOps, preview: parsePreview(json.preview), webBookmarks, webBookmarkSeq: bookmarkSeq(webBookmarks, json.webBookmarkSeq) }
+  return {
+    fileOps,
+    preview: parsePreview(json.preview),
+    webBookmarks,
+    webBookmarkSeq: bookmarkSeq(webBookmarks, json.webBookmarkSeq),
+    webGestures: bool(json.webGestures, DEFAULT_SETTINGS.webGestures),
+  }
 }
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>

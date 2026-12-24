@@ -133,6 +133,49 @@ describe('a blocked external link', () => {
   })
 })
 
+describe('back and forward buttons', () => {
+  type Props = Record<string, unknown> & { children?: unknown }
+  /** The props of every element of one type in what `WebPaneBody` draws. */
+  const find = (node: unknown, type: string): Props[] => {
+    if (Array.isArray(node)) return node.flatMap((n) => find(n, type))
+    if (typeof node !== 'object' || node === null || !('props' in node)) return []
+    const el = node as { type: unknown; props: Props }
+    return [...(el.type === type ? [el.props] : []), ...find(el.props.children, type)]
+  }
+  const draw = (extra: Partial<Parameters<typeof WebPaneBody>[0]>) =>
+    WebPaneBody({ target, view: { phase: 'ready', attempt: 1 }, notice: null, onReload: noop, onOpenInBrowser: noop, onDismissNotice: noop, onLoad: noop, ...extra })
+  const button = (node: unknown, label: string) => find(node, 'button').find((p) => p['aria-label'] === label)!
+
+  it('sit under the address, before Reload and Open in browser', () => {
+    const html = render({ phase: 'ready', attempt: 1 })
+    const at = ['class="dim ellipsis web-url"', 'aria-label="Back"', 'aria-label="Forward"', '>Reload<', '>Open in browser<'].map((s) => html.indexOf(s))
+    expect(at).not.toContain(-1)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
+  it('are disabled when there is nowhere to go', () => {
+    const state = (can?: { back: boolean; forward: boolean }) => ['Back', 'Forward'].map((l) => button(draw({ can }), l).disabled)
+    expect(state()).toEqual([true, true])
+    expect(state({ back: true, forward: false })).toEqual([false, true])
+    expect(state({ back: false, forward: true })).toEqual([true, false])
+  })
+
+  it('ask for their own direction', () => {
+    const onGo = vi.fn()
+    const node = draw({ can: { back: true, forward: true }, onGo })
+    for (const l of ['Back', 'Forward']) (button(node, l).onClick as () => void)()
+    expect(onGo.mock.calls).toEqual([['back'], ['forward']])
+  })
+
+  it('the frame reports the pointer coming and going', () => {
+    const onPointer = vi.fn()
+    const [frame] = find(draw({ onPointer }), 'iframe')
+    ;(frame.onMouseEnter as () => void)()
+    ;(frame.onMouseLeave as () => void)()
+    expect(onPointer.mock.calls).toEqual([[true], [false]])
+  })
+})
+
 describe('header actions', () => {
   it('opens only an allowed address in the browser, normalized', async () => {
     const open = vi.fn(async () => undefined)

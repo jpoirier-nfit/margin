@@ -6,6 +6,8 @@ import { useEffect, useReducer, useRef, useState } from 'react'
 import { api as backend } from '../lib/api'
 import { getDock } from '../lib/dock'
 import { useSettings } from '../lib/settingsStore'
+import { paneGesture } from '../lib/webGesture'
+import { goInPane, noteFrameGone, noteFrameLoaded, noteHistory, useWebHistory, type Direction } from '../lib/webHistory'
 import { appOrigin, blockedNoticePane, initialWebPaneView, resolveWebPane, webPaneStep, type WebPaneTarget, type WebPaneView } from '../lib/webPanes'
 import { checkWebUrl } from '../lib/webUrl'
 
@@ -86,10 +88,15 @@ export interface WebPaneBodyProps {
   onOpenBlocked?: (url: string) => void
   onDismissNotice: () => void
   onLoad: (attempt: number) => void
+  /** Whether the pane has a page to go back or forward to. */
+  can?: { back: boolean; forward: boolean }
+  onGo?: (to: Direction) => void
+  /** The pointer went over the page (true) or left it. */
+  onPointer?: (over: boolean) => void
 }
 
 /** What a web pane draws for a target and a step; no state of its own. */
-export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, onOpenBlocked, onDismissNotice, onLoad }: WebPaneBodyProps) {
+export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, onOpenBlocked, onDismissNotice, onLoad, can, onGo, onPointer }: WebPaneBodyProps) {
   if (!target.ok)
     return (
       <div className="viewer">
@@ -111,9 +118,13 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
             <strong>{bookmark.name}</strong>
           </div>
           <span className="dim ellipsis web-url" title={url}>{url}</span>
+          <div className="web-tools">
+            <button className="web-step" title="Back" aria-label="Back" disabled={!can?.back} onClick={() => onGo?.('back')}>‹</button>
+            <button className="web-step" title="Forward" aria-label="Forward" disabled={!can?.forward} onClick={() => onGo?.('forward')}>›</button>
+            <button title="Load the bookmark's address again" onClick={onReload}>Reload</button>
+            <button title="Open this address in the default browser" onClick={() => onOpenInBrowser(url)}>Open in browser</button>
+          </div>
         </div>
-        <button title="Load the bookmark's address again" onClick={onReload}>Reload</button>
-        <button title="Open this address in the default browser" onClick={() => onOpenInBrowser(url)}>Open in browser</button>
       </div>
       {notice && (
         <div className="web-notice" role="status">
@@ -148,6 +159,8 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
               sandbox={WEB_FRAME_SANDBOX}
               referrerPolicy={WEB_FRAME_REFERRER_POLICY}
               onLoad={() => onLoad(view.attempt)}
+              onMouseEnter={() => onPointer?.(true)}
+              onMouseLeave={() => onPointer?.(false)}
             />
           </>
         )}
@@ -158,13 +171,30 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
 
 /** A bookmark's page in a sandboxed frame. Only the pane in front has a frame; closing the pane removes it. */
 export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknown }>) {
-  const { webBookmarks } = useSettings()
+  const { webBookmarks, webGestures } = useSettings()
   const target = resolveWebPane(params, webBookmarks, appOrigin())
   const url = target.ok ? target.url : null
   const name = target.ok ? target.bookmark.name : null
   const [view, step] = useReducer(webPaneStep, api.isVisible, initialWebPaneView)
   const [notice, setNotice] = useState<string | null>(null)
+  const can = useWebHistory(api.id)
+  const hasFrame = target.ok && (view.phase === 'loading' || view.phase === 'ready')
 
+  useEffect(() => {
+    if (hasFrame) return () => noteFrameGone(api.id)
+  }, [hasFrame, api])
+  const armGestures = (on: boolean) => void backend.webPaneGestures(on ? api.id : null).catch(() => undefined)
+  useEffect(() => {
+    if (!hasFrame || !webGestures) return
+    const off = listen<{ pane: string; dx: number; dy: number }>('web-pane-gesture', (e) => {
+      const to = paneGesture(e.payload, api.id, webGestures)
+      if (to) goInPane(api.id, to)
+    })
+    return () => {
+      armGestures(false)
+      void off.then((f) => f(), () => undefined)
+    }
+  }, [hasFrame, webGestures, api])
   useEffect(() => {
     const sub = api.onDidVisibilityChange((e) => step({ type: e.isVisible ? 'show' : 'hide' }))
     return () => sub.dispose()
@@ -210,7 +240,18 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
           setNotice(null)
         }}
         onDismissNotice={() => setNotice(null)}
-        onLoad={(attempt) => step({ type: 'loaded', attempt })}
+        onLoad={(attempt) => {
+          // The frame's first page replaces its blank one; each later load is a navigation.
+          if (view.phase === 'ready') noteFrameLoaded(api.id)
+          step({ type: 'loaded', attempt })
+        }}
+        can={can}
+        onGo={(to) => goInPane(api.id, to)}
+        // Entries added while the pointer is over the page are the page's, including ones that load nothing.
+        onPointer={(over) => {
+          noteHistory(over ? null : api.id)
+          armGestures(over && webGestures)
+        }}
       />
     </div>
   )
