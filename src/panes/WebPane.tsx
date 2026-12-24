@@ -45,6 +45,36 @@ export function openInBrowser(url: string, open: (url: string) => Promise<void> 
   return check.ok ? open(check.url) : undefined
 }
 
+/** `BLOCKED_URL_CHARS` in `lib.rs`: a notice this long may be a cut-off address. */
+export const BLOCKED_URL_CHARS = 300
+
+/**
+ * The address a blocked-navigation notice may offer to open in the default browser, or null. The guard cannot tell a
+ * clicked link from a script or a redirect (wry gives it only the URL), so nothing opens by itself: the owner has to
+ * press the notice's button. Only `http:`/`https:` to a host that is not loopback, with no user name, and never an
+ * address that may have been cut to the notice's length.
+ */
+export function blockedLinkToOpen(notice: string | null): string | null {
+  if (!notice || notice.length >= BLOCKED_URL_CHARS) return null
+  for (let i = 0; i < notice.length; i++) {
+    const c = notice.charCodeAt(i)
+    if (c <= 0x20 || c >= 0x7f || c === 0x5c) return null
+  }
+  if (!notice.startsWith('http://') && !notice.startsWith('https://')) return null
+  let u: URL
+  try {
+    u = new URL(notice)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+  if (u.username !== '' || u.password !== '') return null
+  const host = u.hostname.toLowerCase().replace(/\.$/, '')
+  const loopback =
+    host === '' || host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '0.0.0.0' || /^127\.\d+\.\d+\.\d+$/.test(host)
+  return loopback ? null : u.href
+}
+
 export interface WebPaneBodyProps {
   target: WebPaneTarget
   view: WebPaneView
@@ -52,12 +82,14 @@ export interface WebPaneBodyProps {
   notice: string | null
   onReload: () => void
   onOpenInBrowser: (url: string) => void
+  /** Opens a blocked external link in the default browser; called only from the notice's button. */
+  onOpenBlocked?: (url: string) => void
   onDismissNotice: () => void
   onLoad: (attempt: number) => void
 }
 
 /** What a web pane draws for a target and a step; no state of its own. */
-export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, onDismissNotice, onLoad }: WebPaneBodyProps) {
+export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, onOpenBlocked, onDismissNotice, onLoad }: WebPaneBodyProps) {
   if (!target.ok)
     return (
       <div className="viewer">
@@ -69,6 +101,7 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
     )
   const { bookmark, url } = target
   const host = new URL(url).host
+  const blockedLink = blockedLinkToOpen(notice)
   return (
     <div className="viewer">
       <div className="viewer-head">
@@ -87,6 +120,11 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
           <span>
             Blocked a page from going to <code>{notice}</code>. Web panes show only http and https on 127.0.0.1 and localhost.
           </span>
+          {blockedLink && onOpenBlocked && (
+            <button type="button" title="Open this link in the default browser" onClick={() => onOpenBlocked(blockedLink)}>
+              Open in browser
+            </button>
+          )}
           <button className="toast-x" title="Dismiss" onClick={onDismissNotice}>x</button>
         </div>
       )}
@@ -166,6 +204,11 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
         notice={notice}
         onReload={() => step({ type: 'reload' })}
         onOpenInBrowser={(u) => void openInBrowser(u)}
+        onOpenBlocked={(u) => {
+          const link = blockedLinkToOpen(u)
+          if (link) void openUrl(link)
+          setNotice(null)
+        }}
         onDismissNotice={() => setNotice(null)}
         onLoad={(attempt) => step({ type: 'loaded', attempt })}
       />

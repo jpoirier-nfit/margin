@@ -17,7 +17,7 @@ vi.mock('../lib/settingsStore', async (orig) => {
   const real = await orig<typeof import('../lib/settingsStore')>()
   return { ...real, useSettings: real.getSettings }
 })
-const { confirmCloseLocked, openInBrowser, WEB_FRAME_REFERRER_POLICY, WEB_FRAME_SANDBOX, WebPane, WebPaneBody } = await import('./WebPane')
+const { BLOCKED_URL_CHARS, blockedLinkToOpen, confirmCloseLocked, openInBrowser, WEB_FRAME_REFERRER_POLICY, WEB_FRAME_SANDBOX, WebPane, WebPaneBody } = await import('./WebPane')
 const { setWebBookmarks } = await import('../lib/settingsStore')
 import type { WebPaneTarget, WebPaneView } from '../lib/webPanes'
 
@@ -79,6 +79,57 @@ describe('the web frame', () => {
 
   it('shows a blocked navigation', () => {
     expect(render({ phase: 'ready', attempt: 1 }, target, 'https://example.com/x')).toContain('<code>https://example.com/x</code>')
+  })
+})
+
+describe('a blocked external link', () => {
+  const renderWith = (notice: string, onOpenBlocked?: (u: string) => void) =>
+    renderToStaticMarkup(
+      <WebPaneBody target={target} view={{ phase: 'ready', attempt: 1 }} notice={notice} onReload={noop} onOpenInBrowser={noop} onOpenBlocked={onOpenBlocked} onDismissNotice={noop} onLoad={noop} />,
+    )
+  const noticeButtons = (html: string) => (html.match(/<div class="web-notice"[\s\S]*?<\/div>/)?.[0].match(/>Open in browser<\/button>/g) ?? []).length
+
+  it('is offered with a button for http and https to another host', () => {
+    expect(blockedLinkToOpen('https://example.com/a?b=1#c')).toBe('https://example.com/a?b=1#c')
+    expect(blockedLinkToOpen('http://example.com')).toBe('http://example.com/')
+    expect(noticeButtons(renderWith('https://example.com/a', noop))).toBe(1)
+  })
+
+  it('is not offered for another scheme, loopback, a user name or a possibly cut address', () => {
+    for (const bad of [
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'mailto:a@example.com',
+      'data:text/html,x',
+      'ftp://example.com/',
+      'asset://localhost/x',
+      'tauri://localhost/',
+      'margin-pdf://localhost/x.pdf',
+      'about:blank',
+      'http://localhost:9999/',
+      'http://app.localhost/',
+      'http://127.0.0.2/',
+      'http://[::1]:8080/',
+      'http://0.0.0.0/',
+      'https://user:pw@example.com/',
+      'HTTPS://example.com/',
+      'https://exa mple.com/',
+      `https://example.com/${'a'.repeat(BLOCKED_URL_CHARS)}`.slice(0, BLOCKED_URL_CHARS),
+      '',
+    ])
+      expect(blockedLinkToOpen(bad), bad).toBeNull()
+    expect(noticeButtons(renderWith('file:///etc/passwd', noop))).toBe(0)
+    expect(noticeButtons(renderWith('http://localhost:9999/', noop))).toBe(0)
+  })
+
+  it('never opens by itself: rendering the notice calls nothing', () => {
+    const open = vi.fn()
+    renderWith('https://example.com/a', open)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('has no button when the pane gives no way to open it', () => {
+    expect(noticeButtons(renderWith('https://example.com/a'))).toBe(0)
   })
 })
 
