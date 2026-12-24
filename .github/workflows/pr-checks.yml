@@ -2,11 +2,12 @@ name: pr checks
 
 # Minimal checks for a pull request: when it is opened, reopened, and on every push to its branch.
 # node: npm ci from the lock file, the TypeScript type check, and npm test.
+# scripts: the release script tests, scripts/test-release-lib.sh and scripts/test-cut-release.sh, always.
 # rust: cargo test, only when the pull request changes a file under src-tauri/ or this workflow.
 # app: a debug Margin-dev.app build and the 30-second start test, only when the pull request changes the
 # app's code or build config (see the changes job) or this workflow.
 # Every job is read-only, gets no secrets, and checks out with persist-credentials: false. The full gate
-# (clippy, script tests, the release build) stays in cut-release.yml and release.yml.
+# (clippy, the release build) stays in cut-release.yml and release.yml.
 # Runner: the repository variable MARGIN_RUNNER (a self-hosted runner label) when it is set AND the pull
 # request's head branch is in this repository. A pull request from a fork, or one whose fork was deleted
 # (head.repo is null), always gets the GitHub-hosted runner named in each job, whatever the variable says,
@@ -40,6 +41,25 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # The release script tests (temporary git repos and a fake GitHub API; no network, no secrets), the same
+  # two commands cut-release.yml's check job runs. They need bash, git, jq, python3 and node (bump-version.sh).
+  scripts:
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'macos-15' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - run: bash scripts/test-release-lib.sh
+      - run: bash scripts/test-cut-release.sh
 
   changes:
     runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'ubuntu-24.04' }}
