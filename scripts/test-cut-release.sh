@@ -103,6 +103,14 @@ refused() {
   check "$name" '[[ "$rc" != 0 && "$err" == *"$text"* && "$(main_tip)" == "$sha" && -z "$(output commit)" ]]'
 }
 
+# refused_moved <name> <stderr text> <main tip>: the commit step fails, says so, and leaves the moved main alone.
+refused_moved() {
+  # shellcheck disable=SC2034 # tip is read by the check expression
+  local name="$1" text="$2" tip="$3"
+  commit_step
+  check "$name" '[[ "$rc" != 0 && "$err" == *"$text"* && "$(main_tip)" == "$tip" && -z "$(output commit)" ]]'
+}
+
 test_commit_bumps_main() {
   local commit p
   new_case
@@ -131,35 +139,87 @@ test_commit_bumps_main() {
 }
 
 test_commit_refuses_a_main_it_did_not_make() {
-  local impostor
+  local impostor commit
   new_case
   impostor="$(origin commit-tree "${sha}^{tree}" -p "$sha" -m "chore: release v${next}")"
   origin update-ref refs/heads/main "$impostor"
   commit_step
-  check "a commit on main with the release message but another tree is not reused" \
-    '[[ "$rc" != 0 && "$err" == *"main moved"* && "$(main_tip)" == "$impostor" && -z "$(output commit)" ]]'
+  commit="$(output commit)"
+  check "a commit on main with the release message but another tree is not reused, only joined" \
+    '[[ "$rc" == 0 && -n "$commit" && "$commit" != "$impostor" && "$(origin rev-parse "$(main_tip)^2")" == "$impostor" ]]'
+}
+
+# moved_main <path> <content>: makes main a child of the seed commit with <path> set to <content>; prints it.
+moved_main() {
+  local index="${cdir}/moved-index" blob tree moved
+  GIT_INDEX_FILE="$index" origin read-tree "$sha"
+  blob="$(printf '%s\n' "$2" | origin hash-object -w --stdin)"
+  GIT_INDEX_FILE="$index" origin update-index --add --cacheinfo "100644,${blob},$1"
+  tree="$(GIT_INDEX_FILE="$index" origin write-tree)"
+  moved="$(origin commit-tree "$tree" -p "$sha" -m "merged later")"
+  origin update-ref refs/heads/main "$moved"
+  echo "$moved"
 }
 
 test_current() {
+  local later
   new_case
   run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$base"
   check "current makes no commit and hands on the checked commit" \
     '[[ "$rc" == 0 && "$(output commit)" == "$sha" && "$(main_tip)" == "$sha" ]]'
   run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$next"
   check "current refuses a version the files do not say" '[[ "$rc" != 0 && "$err" == *"the check job says"* ]]'
-  origin update-ref refs/heads/main "$(origin commit-tree "${sha}^{tree}" -p "$sha" -m other)"
+  later="$(moved_main later.txt later)"
   run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$base"
-  check "current refuses when main moved" '[[ "$rc" != 0 && "$err" == *"main moved"* && -z "$(output commit)" ]]'
+  check "current when main moved on: tags the checked commit, main untouched" \
+    '[[ "$rc" == 0 && "$(output commit)" == "$sha" && "$(main_tip)" == "$later" ]]'
+  origin update-ref refs/heads/main "$(origin commit-tree "${sha}^{tree}" -m unrelated)"
+  run_step commit "${cdir}/ws" BUMP=current SHA="$sha" VERSION="$base"
+  check "current refuses a main that no longer contains the checked commit" \
+    '[[ "$rc" != 0 && "$err" == *"does not contain"* && -z "$(output commit)" ]]'
 }
 
-test_commit_refuses_when_main_moves() {
-  local other
+test_commit_when_main_moves() {
+  local later commit tip p
   new_case
-  other="$(origin commit-tree "${sha}^{tree}" -p "$sha" -m other)"
-  origin update-ref refs/heads/main "$other"
+  later="$(moved_main README.md "merged after dispatch")"
   commit_step
-  check "main moved before the job: refused, main untouched" \
-    '[[ "$rc" != 0 && "$err" == *"main moved"* && "$(main_tip)" == "$other" && -z "$(output commit)" ]]'
+  commit="$(output commit)"
+  tip="$(main_tip)"
+  check "main moved on mid-run: the release still goes through" '[[ "$rc" == 0 && -n "$commit" && "$tip" != "$later" ]]'
+  check "the release commit sits on the checked commit, as main was at dispatch" \
+    '[[ "$(origin rev-list --parents -n1 "$commit")" == "${commit} ${sha}" && "$(origin show "${commit}:README.md")" == readme ]]'
+  check "main is the join commit: release commit first, the later main second" \
+    '[[ "$(origin rev-list --parents -n1 "$tip")" == "${tip} ${commit} ${later}" && "$(origin log -1 --format=%s "$tip")" == "chore: join release v${next} with main" ]]'
+  check "the later commit is kept on main" '[[ "$(origin show "${tip}:README.md")" == "merged after dispatch" ]]'
+  check "the join changes only the five version files of the later main" \
+    '[[ "$(origin diff-tree -r --name-only --no-commit-id "$later" "$tip" | LC_ALL=C sort)" == "$(printf "%s\n" "${paths[@]}")" ]]'
+  for p in "${paths[@]}"; do
+    check "the join holds ${p} as bump-version.sh wrote it" 'origin show "${tip}:${p}" | cmp -s - "${bumped}/${p}"'
+  done
+  commit_step
+  check "a re-run finds its join commit and reuses the release commit" \
+    '[[ "$rc" == 0 && "$(output commit)" == "$commit" && "$(main_tip)" == "$tip" ]]'
+  run_step tag "${cdir}/ws" BUMP=patch COMMIT="$commit" VERSION="$next"
+  check "the tag goes on the release commit, not the join" \
+    '[[ "$rc" == 0 && "$(origin rev-parse "v${next}^{commit}")" == "$commit" ]]'
+  release_case ok "the release commit under a join is on main's first-parent history" "v${next}" \
+    EVENT=workflow_call GITHUB_REF=refs/heads/main GITHUB_SHA="$sha" SHA="$commit"
+
+  new_case
+  later="$(moved_main package.json '{"version": "123456.5.9"}')"
+  refused_moved "a version file changed on main mid-run is refused" "version files changed on main" "$later"
+  new_case
+  later="$(moved_main src-tauri/Cargo.lock "changed")"
+  refused_moved "Cargo.lock changed on main mid-run is refused" "src-tauri/Cargo.lock" "$later"
+  new_case
+  later="$(origin commit-tree "${sha}^{tree}" -m unrelated)"
+  origin update-ref refs/heads/main "$later"
+  refused_moved "a main that no longer contains the checked commit is refused" "does not contain" "$later"
+  new_case
+  later="$(moved_main README.md x)"
+  origin tag "v${next}" "$later"
+  refused_moved "an existing tag for the version is refused when main moved" "already exists" "$later"
 
   new_case
   commit_step FAKE_MOVE_MAIN=commit
@@ -380,7 +440,8 @@ test_gate() {
   git clone -q "${cdir}/origin.git" "${cdir}/co"
   origin update-ref refs/heads/main "$(origin commit-tree "${sha}^{tree}" -p "$sha" -m other)"
   run_step check-gate "${cdir}/co" BUMP=major GITHUB_SHA="$sha"
-  check "gate: main moved" '[[ "$rc" != 0 && "$err" == *"main moved"* && -z "$(output version)" ]]'
+  check "gate: main moved on after dispatch is not a failure" \
+    '[[ "$rc" == 0 && "$(output version)" == 123457.0.0 && "$(output sha)" == "$sha" ]]'
 }
 
 # release_case <expect ok|fail> <name> <tag to check out> [VAR=value...]: runs release.yml's gate in a clone.
@@ -467,7 +528,7 @@ test_release_uploads_the_checksum() {
 
 # Runs every test, or only the ones named as arguments, all at once: each in its own directory, each
 # reporting its counts in a file.
-tests=(test_commit_bumps_main test_commit_refuses_a_main_it_did_not_make test_current test_commit_refuses_when_main_moves
+tests=(test_commit_bumps_main test_commit_refuses_a_main_it_did_not_make test_current test_commit_when_main_moves
   test_commit_recomputes_the_version test_commit_checks_what_the_files_mean test_commit_checks_the_artifact_files
   test_commit_checks_the_checked_commit test_commit_checks_what_the_api_returns test_tag_refuses_a_tag_it_did_not_make
   test_rerun_after_a_failed_tag_step test_released_tree test_gate test_release_gate test_release_uploads_the_checksum)

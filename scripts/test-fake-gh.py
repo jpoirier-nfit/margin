@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A stand-in for `gh api` for scripts/test-cut-release.sh.
 
-Serves the GitHub git-data endpoints the Cut release tag job calls from the bare repository $FAKE_REPO,
-with git plumbing. FAKE_MOVE_MAIN=commit or FAKE_MOVE_MAIN=patch moves main to a new commit when the job
+Serves the GitHub git-data endpoints the Cut release tag job calls, and the compare endpoint's status, from
+the bare repository $FAKE_REPO, with git plumbing. FAKE_MOVE_MAIN=commit or FAKE_MOVE_MAIN=patch moves main to a new commit when the job
 creates its commit or asks to update main, to stand in for someone pushing to main at that moment.
 FAKE_BREAK makes one answer wrong, to stand in for an API that misbehaves: truncated (tree listings say
 they are truncated), blob (a created blob gets another SHA), tree (a created tree gains a file), commit
@@ -172,12 +172,30 @@ def handle(method, ep, body):
     refuse(f"not faked: {method} {ep}")
 
 
+def compare(spec):
+    base, head = spec.split("...", 1)
+    base, head = out("rev-parse", base), out("rev-parse", head)
+    if base == head:
+        status = "identical"
+    elif git("merge-base", "--is-ancestor", base, head, check=False).returncode == 0:
+        status = "ahead"
+    elif git("merge-base", "--is-ancestor", head, base, check=False).returncode == 0:
+        status = "behind"
+    else:
+        status = "diverged"
+    return {"status": status}
+
+
 def main():
     method, endpoint, body, jq = parse(sys.argv[1:])
-    prefix = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/git/"
-    if endpoint is None or not endpoint.startswith(prefix):
+    repo = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/"
+    prefix = repo + "git/"
+    if endpoint is not None and method == "GET" and endpoint.startswith(repo + "compare/"):
+        result = json.dumps(compare(endpoint[len(repo + "compare/"):]))
+    elif endpoint is None or not endpoint.startswith(prefix):
         refuse(f"not faked: {endpoint}")
-    result = json.dumps(handle(method, endpoint[len(prefix):].split("?")[0], body))
+    else:
+        result = json.dumps(handle(method, endpoint[len(prefix):].split("?")[0], body))
     if jq:
         result = subprocess.run(["jq", "-r", jq], input=result.encode(), capture_output=True, check=True).stdout.decode()
         sys.stdout.write(result)
