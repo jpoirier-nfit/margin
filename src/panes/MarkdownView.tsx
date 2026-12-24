@@ -110,6 +110,15 @@ function PendingHeading({ path, container }: { path: string | null; container: R
   return null
 }
 
+type HastChild = { type: string; tagName?: string; value?: string }
+
+/** True when a paragraph holds one image and nothing else but whitespace: it renders as a centred figure line.
+ *  An image beside text stays inline and keeps its layout. */
+export function isLoneImage(node: { children?: HastChild[] } | undefined): boolean {
+  const kids = (node?.children ?? []).filter((c) => !(c.type === 'text' && !(c.value ?? '').trim()))
+  return kids.length === 1 && kids[0].type === 'element' && kids[0].tagName === 'img'
+}
+
 /**
  * Rendered Markdown in its `.markdown` box. `path` is the file shown (null when unknown) and `root` the open folder:
  * relative links resolve against the file's folder and open only through `openFile` after the root check in
@@ -124,6 +133,9 @@ export function MarkdownView({ text, path, root, className = 'markdown' }: { tex
       remarkRehypeOptions={{ clobberPrefix: FOOTNOTE_ID_PREFIX }}
       urlTransform={urlTransform}
       components={{
+        p: ({ node, children }) => isLoneImage(node as { children?: HastChild[] } | undefined)
+          ? <p className="md-figure">{children}</p>
+          : <p>{children}</p>,
         a: ({ href, id, children }) => <MdLink href={href} id={id} from={path} root={root} container={box}>{children}</MdLink>,
         img: ({ src, alt, title }) => {
           const url = remoteImageUrl(typeof src === 'string' ? src : undefined)

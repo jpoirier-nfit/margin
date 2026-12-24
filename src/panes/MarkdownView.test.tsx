@@ -144,6 +144,36 @@ describe('rendered Markdown headings', () => {
   })
 })
 
+describe('rendered Markdown images', () => {
+  it.each(['wide.png', 'diagram.svg'])('a lone %s on its own line renders as a centred figure paragraph', (f) => {
+    expect(render(`Intro\n\n![a](${f})\n\nOutro`)).toContain('<p class="md-figure"><img alt="a"/></p>')
+  })
+
+  it('an image beside text stays an ordinary inline paragraph', () => {
+    const html = render('See ![a](a.png) here')
+    expect(html).toContain('<p>See <img alt="a"/> here</p>')
+    expect(html).not.toContain('md-figure')
+  })
+
+  it('two images in one paragraph are not a lone figure', () => {
+    expect(render('![a](a.png) ![b](b.svg)')).not.toContain('md-figure')
+  })
+
+  it('styles: a figure image shrinks to the column, keeps proportions, is centred and is never stretched', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
+    const rule = css.match(/\.markdown p\.md-figure img \{([^}]*)\}/)?.[1] ?? ''
+    expect(rule).toMatch(/max-width: 100%/)
+    expect(rule).toMatch(/height: auto/)
+    expect(rule).toMatch(/margin-inline: auto/)
+    expect(rule).toMatch(/display: block/)
+    expect(css).toMatch(/\.markdown > p\.md-figure \{[^}]*max-width: 100%/)
+    const imgRules = [...css.matchAll(/([^{}]*)\{([^}]*)\}/g)].filter(([, sel]) => /\.markdown[^,]*img/.test(sel)).map(([, , body]) => body)
+    expect(imgRules.length).toBeGreaterThan(0)
+    for (const body of imgRules) expect(body).not.toMatch(/(^|[\s;])(min-)?width:/)
+  })
+})
+
 describe('clicking a link', () => {
   it('a file link stops the window navigating and opens the resolved path in the app', async () => {
     const e = click()
