@@ -4,6 +4,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { dropLinkRequests } from '../lib/followLink'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
+import { useFileRev } from '../lib/fileRev'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
@@ -242,7 +243,7 @@ export function ViewerPane() {
   const app = useApp()
   const path = app.selected
   const [meta, setMeta] = useState<Entry | null>(null)
-  const [rev, setRev] = useState(0)
+  const rev = useFileRev(path, app.tick, app.changed)
   const scroll = useTabScroll(path)
   const editing = path !== null && app.editPath === path && app.root !== null
   const zoomTarget = viewerZoomTarget(path, editing, useDiffShown(path))
@@ -250,10 +251,6 @@ export function ViewerPane() {
   const open = app.tabs.tabs.map((t) => t.path).join('\n')
   useEffect(() => keepMediaZoom(mediaZoomKeep(open.split('\n'), path)), [open, path])
   useKeepReadingPosition(scroll.ref, (ratio) => scaleSavedScrolls(ratio, path))
-
-  useEffect(() => {
-    if (path && app.changed.includes(path)) setRev((r) => r + 1)
-  }, [app.tick]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setMeta(null)
