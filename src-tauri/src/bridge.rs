@@ -76,6 +76,9 @@ pub struct UiState {
     pub focused_pane: Option<String>,
     #[serde(default)]
     pub git_view: Option<GitView>,
+    /// The line the owner last clicked in the preview or a split pane.
+    #[serde(default)]
+    pub marker: Option<LineMarker>,
     /// The most split panes the UI shows; `margin_split_file` refuses one more.
     #[serde(default)]
     pub split_cap: usize,
@@ -122,6 +125,14 @@ pub struct GitView {
     pub diff_file: Option<String>,
 }
 
+/// A clicked line, 1-based, in memory only.
+#[derive(Deserialize, Default, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LineMarker {
+    pub path: String,
+    pub line: u32,
+}
+
 fn cut_utf8(s: &mut String, max: usize) -> bool {
     if s.len() <= max {
         return false;
@@ -150,6 +161,7 @@ impl UiState {
         self.panes.truncate(MAX_REPORTED_ITEMS);
         self.dirty_notes.retain(|p| fits(p));
         self.dirty_notes.truncate(MAX_REPORTED_ITEMS);
+        self.marker = self.marker.take().filter(|m| m.line >= 1 && fits(&m.path));
         self.focused_pane = self.focused_pane.filter(|p| p.len() <= MAX_LABEL_BYTES);
         if let Some(g) = &mut self.git_view {
             for s in [&mut g.base, &mut g.compare, &mut g.mode] {
@@ -602,7 +614,7 @@ fn base_tool_definitions() -> Value {
         {
             "name": "margin_get_state",
             "title": "Margin state",
-            "description": format!("Read-only. Call it first, and before you answer about what the owner is looking at or ask which file they mean. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes) and the display actions left this minute. The file list and branch come from a cached walk and git check that may be older than the call: recent_stale and git.stale say when they are, recent_age_ms how old the list is, and recent_truncated says the walk stopped at its size or time budget. Selection lines in the note editor refer to the editor's text, which may have unsaved edits, while margin_read_file returns the text on disk."),
+            "description": format!("Read-only. Call it first, and before you answer about what the owner is looking at or ask which file they mean. What Margin is showing: open folder, selected file, the note in the editor, whether any note has unsaved edits (an open tab included), pinned files, the 10 most recently changed files, the git branch, every preview tab and pane (kind, path, opened_by ai or user, focused, visible, hidden), the focused pane, the AI tabs the owner hid, the comparison the Changes pane shows, the owner's text selection in the preview (path, 1-based lines, text cut at {MAX_SELECTION_BYTES} bytes), the marker on the line they last clicked there (path, 1-based line; null when none) and the display actions left this minute. The file list and branch come from a cached walk and git check that may be older than the call: recent_stale and git.stale say when they are, recent_age_ms how old the list is, and recent_truncated says the walk stopped at its size or time budget. Selection lines in the note editor refer to the editor's text, which may have unsaved edits, while margin_read_file returns the text on disk."),
             "inputSchema": {"type": "object", "properties": {
                 "recent": {"type": "boolean", "description": "Include recent_changed (default true). Pass false for the UI state alone."}
             }},
@@ -1065,6 +1077,17 @@ fn selection_state(ui: &UiState, shared: &Shared) -> Value {
     }
 }
 
+/// The clicked line while its file is a file inside the open folder, else null.
+fn marker_state(ui: &UiState) -> Value {
+    let root = ui.root.as_deref().and_then(|r| fs::canonicalize(r).ok());
+    match (root, &ui.marker) {
+        (Some(root), Some(m)) => checked_file(&root, &m.path)
+            .map(|path| json!({"path": path.to_string_lossy(), "line": m.line}))
+            .unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
+}
+
 fn get_state(ui: &UiState, shared: &Shared, recent: bool, cache: &Arc<Cache>) -> Result<Value, String> {
     let now = epoch_secs();
     let mut state = json!({
@@ -1074,6 +1097,7 @@ fn get_state(ui: &UiState, shared: &Shared, recent: bool, cache: &Arc<Cache>) ->
         "note_has_unsaved_edits": ui.dirty,
         "pinned_files": ui.pinned,
         "selection": selection_state(ui, shared),
+        "marker": marker_state(ui),
         "display_actions": {
             "per_minute": DISPLAY_ACTIONS_PER_MINUTE,
             "remaining": shared.limit.lock().map(|mut l| l.remaining(Instant::now())).unwrap_or(0),
@@ -2823,6 +2847,23 @@ mod tests {
         let other = tempdir().unwrap();
         ui.ui.lock().unwrap().root = Some(other.path().to_string_lossy().into_owned());
         assert_eq!(state(&ui)["selection"], Value::Null, "the owner opened another folder");
+    }
+
+    #[test]
+    fn get_state_reports_the_clicked_line_only_for_a_file_in_the_open_folder() {
+        let (_d, root, _o) = hands_root();
+        let ui = ui_for(&root);
+        let mark = |path: &str, line: u32| {
+            let snapshot = json!({"root": root.to_string_lossy(), "marker": {"path": path, "line": line}});
+            report_state(&ui, serde_json::from_value(snapshot).unwrap());
+            call(&ui, "margin_get_state", json!({}))["result"]["structuredContent"]["marker"].clone()
+        };
+        let path = root.join("sub/c.md").to_string_lossy().into_owned();
+        assert_eq!(mark(&path, 3), json!({"path": path, "line": 3}));
+        assert_eq!(mark(&path, 0), Value::Null);
+        for bad in ["../x", "link.txt", ".git/config", "missing.md"] {
+            assert_eq!(mark(bad, 1), Value::Null, "{bad}");
+        }
     }
 
     #[test]

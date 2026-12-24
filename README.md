@@ -157,7 +157,9 @@ ask you to connect it.
 - **What Claude can see.** Your open tabs and panes (which one you are looking at, which ones it opened, which ones
   you hid), the comparison in the Changes pane, and the text you have selected in the preview or a split pane, with
   its file and line numbers. Only the first 8 KB of a selection is passed on. The selection stays in Margin's memory
-  while it is on screen: it is never saved or logged, and it is gone once you switch files or close the tab.
+  while it is on screen: it is never saved or logged, and it is gone once you switch files or close the tab. A plain
+  click on a line, in rendered Markdown or a source view, puts a small marker there; Claude sees its file and line, and
+  it goes away the same way.
 - **What Claude can do.** Only change what Margin shows: open a file in a tab, open a file's diff (against the
   Changes pane's base, or against a base it names, on that diff tab only: your Changes pane keeps its own), open a
   file in a pane to the right of or below the preview (at most three), and close a tab or pane it opened itself. It

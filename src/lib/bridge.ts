@@ -9,6 +9,7 @@ import type { RefSel } from './compare'
 import { closeSplitPanes, getDock, openSplitPane, previewHidden, showPreview, splitPath } from './dock'
 import { isNote, kindOf } from './fileKind'
 import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
+import { dropMarkerUnlessShown, getLineMarker, subscribeLineMarker } from './lineMarker'
 import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
 import { dropSelectionUnlessShown } from './selection'
 import { handlePaneRequest, prunePanes, pushPaneReports, subscribePanes, type PaneRequest } from './paneControlStore'
@@ -92,6 +93,7 @@ export function bridgeSnapshot(editorDirty = noteIsDirty()) {
     panes,
     focusedPane,
     gitView: gitView(app, g),
+    marker: getLineMarker(),
     splitCap: MAX_SPLIT_PANES,
     tabCap: MAX_TABS,
   }
@@ -173,6 +175,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   const splitPaths = () => new Set((getDock()?.panels ?? []).filter((p) => isSplitPane(p.id)).map(splitPath))
   const schedule = () => {
     dropSelectionUnlessShown((p) => shownPaths(getApp()).has(p))
+    dropMarkerUnlessShown((p) => shownPaths(getApp()).has(p))
     dropAiDiffUnlessOpen((p) => getApp().tabs.tabs.some((t) => t.path === p && !isHiddenTab(t)))
     if (getDock()) prunePanes((p) => splitPaths().has(p))
     clearTimeout(timer)
@@ -180,6 +183,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   }
   const unsubscribe = subscribe(schedule)
   const unsubscribePanes = subscribePanes(schedule)
+  const unsubscribeMarker = subscribeLineMarker(schedule)
   // The note editor keeps its dirty flag in component state, so it is polled rather than subscribed.
   const poll = setInterval(schedule, 1000)
   schedule()
@@ -201,6 +205,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
     clearInterval(poll)
     unsubscribe()
     unsubscribePanes()
+    unsubscribeMarker()
     void off.then((f) => f())
     globalThis.removeEventListener?.('pagehide', pageGone)
     panesReady(false)

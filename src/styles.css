@@ -264,6 +264,8 @@ label { color: var(--dim); white-space: nowrap; }
 .code { position: relative; }
 .jump-line { position: absolute; left: 0; right: 0; background: rgba(90, 162, 255, .28); pointer-events: none; animation: jump-fade 1.6s ease-out forwards; }
 @keyframes jump-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+.markdown { position: relative; }
+.line-mark { position: absolute; z-index: 1; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 
 .search { position: relative; width: 240px; flex: 0 1 240px; }
 .search-input { width: 100%; }
