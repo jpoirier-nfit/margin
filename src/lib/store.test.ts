@@ -173,6 +173,20 @@ describe('files panes', () => {
     s.pruneTreePanes(['tree'])
     expect(s.getApp().panes).toEqual({})
   })
+
+  it('a file deleted outside Margin under an unwatched pane leaves the tree when the window regains focus', async () => {
+    await s.setRoot('/a')
+    s.addTreePane('/b')
+    const win = new EventTarget()
+    const off = s.refreshTreeOnFocus(win)
+    const before = s.getApp().tick
+    win.dispatchEvent(new Event('focus'))
+    expect(s.getApp().tick).toBe(before + 1)
+    expect(s.getApp().changed).toEqual([])
+    off()
+    win.dispatchEvent(new Event('focus'))
+    expect(s.getApp().tick).toBe(before + 1)
+  })
 })
 
 describe('preview tabs', () => {

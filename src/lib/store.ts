@@ -633,6 +633,15 @@ export function onFsChanged(paths: string[]) {
   if (touchesRepo(state.repo, paths)) void refreshGit()
 }
 
+/** Relists every files pane when the window regains focus. The watcher follows only the active pane's root, so a
+ *  file deleted from Finder under another pane's root left its row behind; coming back to Margin drops it. Returns
+ *  the unsubscribe. */
+export function refreshTreeOnFocus(target: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>): () => void {
+  const onFocus = () => onFsChanged([])
+  target.addEventListener('focus', onFocus)
+  return () => target.removeEventListener('focus', onFocus)
+}
+
 /** Whether a batch of changes can affect `repo`. A batch cut at the watcher's cap may hide some, so it counts. */
 export function touchesRepo(repo: string | null, paths: string[]): boolean {
   return !!repo && (paths.length >= BATCH_CAP || paths.some((p) => isWithin(repo, p)))
