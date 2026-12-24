@@ -10,6 +10,8 @@ function fakeDock() {
     width: 280,
     location: 'grid' as 'grid' | 'floating',
     sets: [] as number[],
+    /** The widest the panes to the right let Files be, as dockview's minimums would. */
+    max: Infinity,
   }
   let listener: ((e: { reasons: ReadonlySet<Reason> }) => void) | undefined
   const api = {
@@ -23,7 +25,7 @@ function fakeDock() {
                 location: { type: group.location },
                 setSize: ({ width }: { width: number }) => {
                   group.sets.push(width)
-                  group.width = width
+                  group.width = Math.min(width, group.max)
                 },
               },
             },
@@ -79,5 +81,68 @@ describe('the Files column width', () => {
     group.width = 600
     fire('structure')
     expect(group.sets).toEqual([280])
+  })
+
+  it('stays put across tabs and a split pane opening and closing', () => {
+    const { group, fire } = fakeDock()
+    group.width = 390 // the owner's drag
+    fire('geometry')
+    fire('structure', 'activePanel') // a preview tab opens
+    group.width = 310 // a split pane's group is added beside the preview
+    fire('structure', 'geometry')
+    fire('geometry')
+    fire('structure', 'activePanel') // a tab in the split pane closes
+    group.width = 330 // the split pane closes and its group goes
+    fire('structure', 'geometry')
+    fire('geometry')
+    fire('structure', 'activePanel') // the preview tab closes
+    expect(group.width).toBe(390)
+    expect(group.sets).toEqual([390, 390])
+  })
+
+  it('puts the full width back after a put-back the panes to the right cut short', () => {
+    const { group, fire } = fakeDock()
+    group.width = 460
+    fire('geometry')
+    group.max = 380 // a split pane opens and the panes to its right are at their minimums
+    group.width = 300
+    fire('structure', 'geometry')
+    expect(group.width).toBe(380)
+    fire('geometry') // the cut-short put-back's own change is not the owner's width
+    fire('activePanel')
+    group.max = Infinity
+    group.width = 350 // the split pane closes
+    fire('structure', 'geometry')
+    expect(group.width).toBe(460)
+    expect(group.sets).toEqual([460, 460])
+  })
+
+  it('puts the width back once a group is no longer maximized when a pane closed meanwhile', () => {
+    const { api, group, fire } = fakeDock()
+    group.width = 400
+    fire('geometry')
+    api.maximized = true
+    fire('geometry')
+    fire('structure') // a split pane closes while the preview is maximized
+    api.maximized = false
+    group.width = 320 // the evened-out width shows when the maximize ends
+    fire('geometry')
+    expect(group.width).toBe(400)
+    expect(group.sets).toEqual([400])
+  })
+
+  it('still follows a drag after a cut-short put-back', () => {
+    const { group, fire } = fakeDock()
+    fire('geometry')
+    group.max = 250
+    group.width = 200
+    fire('structure')
+    expect(group.width).toBe(250)
+    group.max = Infinity
+    group.width = 240 // the owner drags it narrower
+    fire('geometry')
+    group.width = 300
+    fire('structure')
+    expect(group.width).toBe(240)
   })
 })
