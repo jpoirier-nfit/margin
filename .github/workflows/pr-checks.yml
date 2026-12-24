@@ -7,10 +7,12 @@ name: pr checks
 # app's code or build config (see the changes job) or this workflow.
 # Every job is read-only, gets no secrets, and checks out with persist-credentials: false. The full gate
 # (clippy, script tests, the release build) stays in cut-release.yml and release.yml.
-# Runner: the repository variable MARGIN_RUNNER (a self-hosted runner label) when it is set AND the pull
-# request's head branch is in this repository. A pull request from a fork, or one whose fork was deleted
-# (head.repo is null), always gets the GitHub-hosted runner named in each job, whatever the variable says,
-# so a stranger's code never runs on the owner's machine. Unset or empty: every job runs where it did before.
+# Runner: the repository variable MARGIN_RUNNER (a self-hosted runner label) only when it is set, the pull
+# request's head branch is in this repository, and Dependabot did not open it. Every other pull request gets
+# the GitHub-hosted runner named in each job, whatever the variable says: one whose head branch is in a fork
+# (including a fork deleted since, whose head.repo is null), and every Dependabot pull request, whose branch
+# is in this repository but whose code (a dependency update) the owner has not reviewed. So code nobody here
+# wrote never runs on the owner's machine. MARGIN_RUNNER unset or empty: every job runs on the hosted runner.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
@@ -23,7 +25,7 @@ concurrency:
 
 jobs:
   node:
-    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'macos-15' }}
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && vars.MARGIN_RUNNER || 'macos-15' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -42,7 +44,7 @@ jobs:
       - run: npm test
 
   changes:
-    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && vars.MARGIN_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -81,7 +83,7 @@ jobs:
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'macos-15' }}
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && vars.MARGIN_RUNNER || 'macos-15' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -108,7 +110,7 @@ jobs:
   app:
     needs: changes
     if: needs.changes.outputs.app == 'true'
-    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && vars.MARGIN_RUNNER || 'macos-15' }}
+    runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && vars.MARGIN_RUNNER || 'macos-15' }}
     timeout-minutes: 60
     permissions:
       contents: read
