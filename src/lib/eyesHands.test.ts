@@ -58,7 +58,7 @@ interface FakePanel {
   id: string
   params?: Record<string, unknown>
   options: Record<string, unknown>
-  api: { isVisible: boolean; setActive: () => void }
+  api: { isVisible: boolean; setActive: () => void; setSize: () => void }
 }
 
 /** A dock with the default panes; records what is added and keeps an active panel like dockview. */
@@ -68,7 +68,7 @@ function fakeDock() {
     activePanel: undefined as FakePanel | undefined,
     getPanel: (id: string) => dock.panels.find((x) => x.id === id),
     addPanel: (o: { id: string; params?: Record<string, unknown>; inactive?: boolean }) => {
-      const panel: FakePanel = { id: o.id, params: o.params, options: o, api: { isVisible: true, setActive: () => (dock.activePanel = panel) } }
+      const panel: FakePanel = { id: o.id, params: o.params, options: o, api: { isVisible: true, setActive: () => (dock.activePanel = panel), setSize: () => {} } }
       dock.panels.push(panel)
       if (!o.inactive) dock.activePanel = panel
       return panel
@@ -216,6 +216,101 @@ describe('the panes and tabs the bridge reads', () => {
     expect(b.bridgeSnapshot(true)).toMatchObject({ editingNote: true, dirtyNotes: [NOTE] })
     s.setEditPath(null)
     expect(b.bridgeSnapshot(false).editingNote).toBe(false)
+  })
+})
+
+describe('panes hidden from the View menu', () => {
+  const shown = (id: string) => dock.getPanel(id) !== undefined
+
+  it('every pane the menu lists hides and shows again', () => {
+    for (const id of ['tree', 'viewer', 'recent', 'git', 'changes']) {
+      const before = shown(id)
+      d.togglePane(id)
+      expect([id, shown(id)]).toEqual([id, !before])
+      d.togglePane(id)
+      expect([id, shown(id)]).toEqual([id, before])
+    }
+  })
+
+  it('all of them can be hidden at once and still come back', () => {
+    for (const id of ['tree', 'viewer', 'recent', 'changes']) d.togglePane(id)
+    expect(dock.panels).toEqual([])
+    d.togglePane('viewer')
+    d.togglePane('tree')
+    expect(dock.getPanel('tree')!.options.position).toEqual({ referencePanel: 'viewer', direction: 'left' })
+  })
+
+  it('hiding the preview and Files leaves the tabs, the edited note, its unsaved mark and the open folders alone', () => {
+    s.openDir('/a/src')
+    s.openFile(CODE, true)
+    typingInNote()
+    const before = s.getApp()
+    d.togglePane('viewer')
+    d.togglePane('tree')
+    expect(s.getApp()).toBe(before)
+  })
+
+  it('hiding the active files view hands over to one that is still open', () => {
+    d.addFilesPane('/a/b')
+    s.activatePane('tree')
+    d.togglePane('tree')
+    expect(s.getApp().activePane).toBe('tree:2')
+    d.togglePane('tree')
+    expect(s.paneView(s.getApp(), 'tree').root).toBe('/a')
+  })
+
+  it.each([
+    ['open', { action: 'open', path: CODE }],
+    ['the old payload with a path only', { path: CODE }],
+    ['diff', { action: 'diff', path: CODE, repo: '/a' }],
+  ] as const)('an AI %s brings the preview back in front with the file', (_what, req) => {
+    d.togglePane('viewer')
+    b.handleDisplay(req)
+    expect(dock.activePanel?.id).toBe('viewer')
+    expect(s.getApp().selected).toBe(CODE)
+    expect(dock.panels.filter((x) => x.id === 'viewer')).toHaveLength(1)
+  })
+
+  it('an AI split brings the preview back and opens beside it, in front', () => {
+    d.togglePane('viewer')
+    b.handleDisplay({ action: 'split', path: CODE, direction: 'below' })
+    expect(shown('viewer')).toBe(true)
+    expect(splits()[0].options.position).toEqual({ referencePanel: 'viewer', direction: 'below' })
+    expect(dock.activePanel?.id).toBe('split:1')
+  })
+
+  it('a note left in the editor of a hidden preview does not hold the AI\'s file back', () => {
+    typingInNote()
+    d.togglePane('viewer')
+    expect(b.bridgeSnapshot(false)).toMatchObject({ editingNote: false, dirtyNotes: [NOTE] })
+    b.handleDisplay({ action: 'open', path: CODE })
+    expect(s.getApp().selected).toBe(CODE)
+    expect(tab(NOTE)).toBeDefined()
+    expect(s.getApp().dirtyNotes).toEqual([NOTE])
+  })
+
+  it('a background request shows the preview without taking the front', () => {
+    d.togglePane('viewer')
+    dock.activePanel = dock.getPanel('recent')
+    b.handleDisplay({ action: 'open', path: CODE, background: true })
+    expect(shown('viewer')).toBe(true)
+    expect(dock.activePanel?.id).toBe('recent')
+  })
+
+  it('close, an update check and refused requests leave the preview hidden', () => {
+    d.togglePane('viewer')
+    b.handleDisplay({ action: 'close', path: CODE })
+    b.handleDisplay({ action: 'check_update' })
+    b.handleDisplay({ action: 'open', path: '/etc/hosts' })
+    b.handleDisplay({ action: 'diff', path: CODE, repo: '/a/other' })
+    expect(shown('viewer')).toBe(false)
+  })
+
+  it('App.tsx lists every pane as a toggle, none of them disabled', async () => {
+    const app = (await import('../App.tsx?raw')).default
+    expect(app).toContain('onClick={() => togglePane(id)}')
+    expect(app).not.toContain('Always open')
+    expect(app).not.toContain('disabled=')
   })
 })
 

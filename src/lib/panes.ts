@@ -99,16 +99,12 @@ export function nextWebPaneId(existing: readonly string[]): string {
   return `web:${Math.max(0, ...used) + 1}`
 }
 
-/** Panes that are always open: the first files pane and the preview. */
-export const LOCKED_PANES = ['tree', 'viewer'] as const
-export const isLockedPane = (id: string) => (LOCKED_PANES as readonly string[]).includes(id)
+/** The preview: tabs of the files the owner or the AI opened. */
+export const PREVIEW_PANE = 'viewer'
 
 /** Panes whose tab has a close button: the extra files panes, the split panes and the web panes. The others are hidden
- *  from the View menu or not at all. */
+ *  and shown from the View menu. */
 export const isCloseablePane = (id: string) => (isTreePane(id) && id !== TREE_PANE) || isSplitPane(id) || isWebPane(id)
-
-/** The locked panes that are not among `open`, in layout order. */
-export const missingLockedPanes = (open: readonly string[]): string[] => LOCKED_PANES.filter((id) => !open.includes(id))
 
 export type Direction = 'left' | 'right' | 'above' | 'below' | 'within'
 /** Where dockview should put a pane: beside a pane, or at the edge of the whole layout. */

@@ -29,7 +29,7 @@ import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
 import { bindFolderDrop } from './lib/viewMenus'
 import { keepTreeWidth } from './lib/treeWidth'
-import { isLockedPane, isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
+import { isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
   dismissError, loadHome, onFsChanged, pruneTreePanes, refreshTreeOnFocus, removeTreePane, requestSearch, resumeRoot, setTabNotice, subscribe, useApp,
@@ -151,8 +151,8 @@ export default function App() {
                 <div className="shortcuts-backdrop" onClick={() => setViewOpen(false)} />
                 <div className="menu-list">
                   {paneStatuses(PANE_IDS, openPaneIds).map(({ id, open }) => (
-                    <button key={id} disabled={isLockedPane(id)} title={isLockedPane(id) ? 'Always open' : undefined} onClick={() => togglePane(id)}>
-                      <span className="menu-check">{open || isLockedPane(id) ? '✓' : ''}</span>
+                    <button key={id} title={open ? 'Hide this pane' : 'Show this pane'} onClick={() => togglePane(id)}>
+                      <span className="menu-check">{open ? '✓' : ''}</span>
                       {PANE_TITLES[id]}
                     </button>
                   ))}

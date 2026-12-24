@@ -100,7 +100,15 @@ describe('restoreLayout', () => {
     }
   })
 
-  it('still caps split panes and puts back the always-open panes', () => {
+  it('keeps Files and Preview hidden when the saved layout has neither', () => {
+    const leaf = { type: 'leaf', data: { views: ['recent'], id: '1' }, size: 100 }
+    const layout = JSON.stringify({ grid: { root: { type: 'branch', data: [leaf] } }, panels: { recent: { id: 'recent', contentComponent: 'recent' } } })
+    const api = fakeApi()
+    d.restoreLayout(api as unknown as DockviewApi, () => layout, [], [])
+    expect(ids(api)).toEqual(['recent'])
+  })
+
+  it('still caps split panes', () => {
     const api = fakeApi()
     const splits = Object.fromEntries([1, 2, 3, 4].map((i) => [`split:${i}`, { component: 'split', params: { path: `/a/${i}` } }]))
     d.restoreLayout(api as unknown as DockviewApi, () => saved(splits), [], [B1, B2])

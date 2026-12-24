@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  homePosition, isBrokenLayout, isCloseablePane, isLockedPane, isSplitPane, isTreePane, missingLockedPanes, orderTreePanes, savedPanes, nextSplitPaneId,
+  homePosition, isBrokenLayout, isCloseablePane, isSplitPane, isTreePane, orderTreePanes, savedPanes, nextSplitPaneId,
   nextTreePaneId, paneStatuses, savedTreePanes, withoutPanels,
 } from './panes'
 
@@ -204,33 +204,23 @@ describe('floating groups in a saved layout', () => {
   })
 })
 
-describe('locked panes', () => {
-  it('locks Files and Preview and nothing else', () => {
-    expect(['tree', 'viewer', 'recent', 'git', 'changes', 'tree:2'].filter(isLockedPane)).toEqual(['tree', 'viewer'])
-  })
-
+describe('hidden panes', () => {
   it('gives a close button to extra files panes only', () => {
     expect(['tree', 'viewer', 'recent', 'git', 'changes', 'tree:2', 'tree:3'].filter(isCloseablePane)).toEqual(['tree:2', 'tree:3'])
   })
 
-  it('lists the locked panes the dock lacks', () => {
-    expect(missingLockedPanes(['recent', 'git'])).toEqual(['tree', 'viewer'])
-    expect(missingLockedPanes(['tree', 'recent'])).toEqual(['viewer'])
-    expect(missingLockedPanes(['tree', 'viewer', 'recent'])).toEqual([])
-  })
-
-  it('finds them missing in a saved layout where they were closed, and the layout is still loadable', () => {
+  it('a saved layout without Files and Preview is still loadable', () => {
     const layout = saved([leaf(['recent', 'git'], 'recent'), leaf(['changes'], 'changes')])
     expect(isBrokenLayout(layout)).toBe(false)
-    expect(missingLockedPanes(savedPanes(layout))).toEqual(['tree', 'viewer'])
+    expect(savedPanes(layout)).toEqual(['recent', 'git', 'changes'])
   })
 
-  it('counts panes in floating windows as present', () => {
+  it('counts panes in floating windows as saved', () => {
     const layout = { ...saved([leaf(['recent'], 'recent')]), floatingGroups: [{ data: { views: ['viewer'], activeView: 'viewer', id: 'f' }, position: {} }] }
-    expect(missingLockedPanes(savedPanes(layout))).toEqual(['tree'])
+    expect(savedPanes(layout)).toEqual(['recent', 'viewer'])
   })
 
-  it('places a restored locked pane at its home position beside what is open', () => {
+  it('places a pane shown again at its home position beside what is open', () => {
     expect(homePosition('viewer', ['tree', 'recent'])).toEqual({ referencePanel: 'tree', direction: 'right' })
     expect(homePosition('tree', ['viewer', 'recent'])).toEqual({ referencePanel: 'viewer', direction: 'left' })
     expect(homePosition('viewer', ['git'])).toEqual({ referencePanel: 'git', direction: 'left' })

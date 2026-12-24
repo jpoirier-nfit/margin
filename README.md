@@ -91,8 +91,9 @@ Margin, read your files or reach the Claude bridge, and cannot leave those addre
 How to write one: [docs/WEB-PANES.md](docs/WEB-PANES.md).
 
 **Yours to arrange.**
-Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Files and
-Preview always stay. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you
+Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. The *View*
+menu hides and shows the main panels, Files and Preview included; a hidden Preview comes back when Claude shows you
+something. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you
 prefer). Dark and light themes.
 Margin remembers your layout, your open files and its window.
 

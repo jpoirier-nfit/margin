@@ -2,8 +2,8 @@ import type { DockviewApi, DockviewGroupPanel, DockviewOptions, IDockviewPanel }
 import { balancePlan, balanceSizes, clampBox, minimumsFor, snapBox, type Box } from './dockLayout'
 import { api as backend } from './api'
 import {
-  type Direction, homePosition, isBrokenLayout, isLockedPane, isSplitPane, isTreePane, isWebPane, MAX_SPLIT_PANES, MAX_WEB_PANES, missingLockedPanes,
-  nextSplitPaneId, nextWebPaneId, orderTreePanes, PANE_TITLES, PANE_WIDTHS, savedTreePanes, SPLIT_PANE, WEB_PANE, withoutPanels,
+  type Direction, homePosition, isBrokenLayout, isSplitPane, isTreePane, isWebPane, MAX_SPLIT_PANES, MAX_WEB_PANES,
+  nextSplitPaneId, nextWebPaneId, orderTreePanes, PANE_TITLES, PANE_WIDTHS, PREVIEW_PANE, savedTreePanes, SPLIT_PANE, WEB_PANE, withoutPanels,
 } from './panes'
 import { baseName } from './pins'
 import { activatePane, addTreePane, getApp, paneView, showError } from './store'
@@ -25,14 +25,15 @@ export interface ViewPlace {
   index?: number
 }
 
-/** Adds a pane at its home position (see HOMES in panes.ts), or as a tab of `at.group` while that group is open. */
-export function addPane(api: DockviewApi, id: string, at?: ViewPlace) {
+/** Adds a pane at its home position (see HOMES in panes.ts), or as a tab of `at.group` while that group is open.
+ *  `background` leaves the active pane in front. */
+export function addPane(api: DockviewApi, id: string, at?: ViewPlace, background = false) {
   const place = at && api.groups.includes(at.group) ? at : undefined
   const position = place
     ? { referenceGroup: place.group, direction: 'within' as const, ...(place.index !== undefined && { index: place.index }) }
     : homePosition(id, api.panels.map((p) => p.id))
   const kind = (isTreePane(id) ? 'tree' : id) as keyof typeof PANE_TITLES
-  api.addPanel({ id, component: kind, title: PANE_TITLES[kind], ...minimumsFor(id), ...(position && { position }) })
+  api.addPanel({ id, component: kind, title: PANE_TITLES[kind], ...minimumsFor(id), ...(position && { position }), ...(background && { inactive: true }) })
   const neighbour = position && 'referencePanel' in position && 'direction' in position && position.direction !== 'within' ? position.referencePanel : undefined
   for (const key of [id, neighbour]) {
     const width = key ? PANE_WIDTHS[key] : undefined
@@ -50,7 +51,8 @@ export function defaultLayout(api: DockviewApi) {
 
 /**
  * Shows the saved layout (`margin.layout.v1`, read by `read`), or the default one when there is none or it cannot be
- * restored, without the `removed` panes; then applies the pane caps, the always-open panes and the minimum sizes.
+ * restored, without the `removed` panes; then applies the pane caps and the minimum sizes. A pane the owner hid stays
+ * hidden.
  */
 export function restoreLayout(api: DockviewApi, read: () => string | null, removed: readonly string[], bookmarks: readonly WebBookmark[]): string[] {
   try {
@@ -66,8 +68,6 @@ export function restoreLayout(api: DockviewApi, read: () => string | null, remov
   }
   capSplitPanes(api)
   const lost = capWebPanes(api, bookmarks)
-  ensureLockedPanes(api)
-  guardLockedPanes(api)
   applyMinimums(api)
   return lost
 }
@@ -83,24 +83,23 @@ export function resetLayout(api: DockviewApi, bookmarks: readonly WebBookmark[])
   locked.forEach((b) => addWebPane(api, b, true))
 }
 
-/** Puts back any locked pane a saved layout lacks, at its home position. */
-export function ensureLockedPanes(api: DockviewApi) {
-  missingLockedPanes(api.panels.map((p) => p.id)).forEach((id) => addPane(api, id))
-}
-
-/** Re-adds a locked pane that is removed by any route; a layout swap that restores it in the same tick is left alone. */
-export function guardLockedPanes(api: DockviewApi) {
-  return api.onDidRemovePanel((p) => {
-    if (isLockedPane(p.id)) queueMicrotask(() => ensureLockedPanes(api))
-  })
-}
-
-/** Closes a pane, or reopens it in its own place. Locked panes stay open. */
+/** Hides a pane, or shows it again in its own place. What it showed lives in the stores (open tabs, folders) and in the
+ *  note savers, so it comes back as it was. Hiding the active files view hands over to one that is still open. */
 export function togglePane(id: string) {
-  if (isLockedPane(id)) return
-  const existing = dock?.getPanel(id)
-  if (existing) dock?.removePanel(existing)
-  else if (dock) addPane(dock, id)
+  if (!dock) return
+  const existing = dock.getPanel(id)
+  if (!existing) return addPane(dock, id)
+  dock.removePanel(existing)
+  const next = id === getApp().activePane ? openViews()[0] : undefined
+  if (next) activatePane(next.id)
+}
+
+/** Whether the owner hid the preview. */
+export const previewHidden = () => dock !== null && !dock.getPanel(PREVIEW_PANE)
+
+/** Shows the preview again if it is hidden, for the bridge; `background` leaves the active pane in front. */
+export function showPreview(background: boolean) {
+  if (dock && previewHidden()) addPane(dock, PREVIEW_PANE, undefined, background)
 }
 
 /** Opens another files pane showing `root`: a tab of `at.group` when given, else a tab beside the first. */
