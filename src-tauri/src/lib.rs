@@ -16,6 +16,7 @@ mod recent_cache;
 mod release_sys;
 mod release_update;
 mod search_ops;
+mod web_gesture;
 mod web_pane;
 
 use file_ops::{Conflict, OpRecord};
@@ -556,6 +557,12 @@ async fn web_pane_probe(url: String) -> Result<bool, String> {
     blocking(move || web_pane::probe(&url)).await
 }
 
+/// The web pane whose page the pointer is over, while mouse gestures are on; null when there is none.
+#[tauri::command]
+fn web_pane_gestures(pane: Option<String>) {
+    web_gesture::arm(pane);
+}
+
 /// The app's own page: `tauri://localhost`, or the dev server in dev mode. The main frame shows nothing else.
 fn is_app_document(url: &tauri::Url, dev: bool) -> bool {
     match url.scheme() {
@@ -686,6 +693,8 @@ pub fn run() {
                 })
                 // Page loads are reported for the main frame only: anything but the app's page there goes back to it.
                 .on_page_load(|webview, payload| {
+                    // A new page of the app has no pointer over a web pane yet.
+                    web_gesture::arm(None);
                     keep_main_frame_on_app(payload.url(), tauri::is_dev(), |home| {
                         let _ = webview.navigate(home);
                     })
@@ -702,6 +711,12 @@ pub fn run() {
                 eprintln!("asset scope: could not keep out the state folder: {e}");
             }
             bridge::init(app.handle());
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main")
+                && let Err(e) = web_gesture::install(&window)
+            {
+                eprintln!("web pane gestures: {e}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -758,6 +773,7 @@ pub fn run() {
             search_names,
             search_contents,
             web_pane_probe,
+            web_pane_gestures,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

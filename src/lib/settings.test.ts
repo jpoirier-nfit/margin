@@ -43,6 +43,7 @@ describe('settings', () => {
       preview: { fontSize: 18, mediaZoom: { image: 2, video: 'fit' as const } },
       webBookmarks: [{ id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }],
       webBookmarkSeq: 4,
+      webGestures: false,
     }
     saveSettings(changed, store)
     expect(Object.keys(store.data)).toEqual([SETTINGS_KEY])
@@ -65,6 +66,12 @@ describe('settings', () => {
     expect(parseSettings(JSON.stringify({ webBookmarks: bm, webBookmarkSeq: 12 })).webBookmarkSeq).toBe(12)
     expect(parseSettings(JSON.stringify({ webBookmarks: bm, webBookmarkSeq: 3 })).webBookmarkSeq).toBe(7)
     for (const seq of ['9', -1, 1.5, 1e12, null]) expect(parseSettings(JSON.stringify({ webBookmarks: bm, webBookmarkSeq: seq })).webBookmarkSeq).toBe(7)
+  })
+
+  it('web pane gestures are on unless saved as off', () => {
+    expect(parseSettings(null).webGestures).toBe(true)
+    expect(parseSettings('{"webGestures": "no"}').webGestures).toBe(true)
+    expect(parseSettings('{"webGestures": false}').webGestures).toBe(false)
   })
 
   it('the preview starts at 12 px text and Fit for images and video', () => {

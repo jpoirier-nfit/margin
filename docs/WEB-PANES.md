@@ -142,6 +142,13 @@ Reload, and switching tabs away and back, make a new frame, whose history starts
 Margin cannot read the page's history, only count entries (`src/lib/webHistory.ts`). A page that calls
 `history.back()` itself can leave a button enabled or disabled wrongly until the next link.
 
+Mouse gestures: hold the right button over the page and drag left to go back, or right to go forward, at least 50
+points and mostly sideways. Turn them off in Settings, under Web panes. While they are on, a plain right click opens its
+menu when you release the button, not when you press it, and a page does not see right-button drags.
+
+The gesture is read by the app from macOS's own mouse events (`src-tauri/src/web_gesture.rs`), only while the pointer
+is over a web pane's page. No script goes into the page, no permission is needed, and a page cannot fake one.
+
 ## Bookmarks and locking
 
 Bookmarks live in Settings, under Web panes: a name, an address and a Lock switch, saved with the other settings.

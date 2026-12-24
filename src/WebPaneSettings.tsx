@@ -3,7 +3,7 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { useState } from 'react'
 import { openWebPane } from './lib/dock'
 import { MAX_WEB_PANES } from './lib/panes'
-import { getSettings, setWebBookmarks, useSettings } from './lib/settingsStore'
+import { getSettings, setWebBookmarks, setWebGestures, useSettings } from './lib/settingsStore'
 import { addBookmark, editBookmark, removeBookmark, setBookmarkLocked, type WebBookmark } from './lib/webBookmarks'
 import { openWebPaneNotice } from './lib/webPanes'
 import { LockMark } from './panes/WebPane'
@@ -62,7 +62,7 @@ export function WebPaneMenu({ onOpen }: { onOpen: () => void }) {
 
 /** The "Web panes" section of Settings: add, edit, delete and lock bookmarks, and how to write a page for one. */
 export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
-  const { webBookmarks } = useSettings()
+  const { webBookmarks, webGestures } = useSettings()
   const [editing, setEditing] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
@@ -149,6 +149,13 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
         {editing && <button type="button" onClick={clear}>Cancel</button>}
       </form>
       {problem && <div className="settings-help bookmark-problem" role="alert">{problem}</div>}
+      <label className="settings-row">
+        <input type="checkbox" checked={webGestures} onChange={(e) => setWebGestures(e.target.checked)} />
+        <span>
+          Mouse gestures
+          <span className="dim settings-help">Hold the right button over a page and drag left to go back, right to go forward. A plain right click still opens the menu, when you release.</span>
+        </span>
+      </label>
       <details className="settings-help web-guide">
         <summary>How to write a web pane</summary>
         <p>Serve a page on your machine, bound to 127.0.0.1, for example <code>python3 -m http.server 8080 --bind 127.0.0.1</code> in its folder, then add <code>http://127.0.0.1:8080/</code> here.</p>

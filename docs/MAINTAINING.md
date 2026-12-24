@@ -51,6 +51,7 @@ it in writing.
 | `release_sys.rs` | the real HTTPS client and system tools (`hdiutil`, `ditto`, `codesign`, `xattr`) |
 | `preview.rs` | the asset scope for previewed media and the `margin-pdf:` handler |
 | `web_pane.rs` | the web pane address rule (`check_url`) and the server probe |
+| `web_gesture.rs` | right-button drags over a web pane's page, from a local AppKit event monitor (macOS only) |
 | `main.rs` | entry point, calls `lib::run` |
 
 ### Frontend, `src/`
@@ -69,7 +70,7 @@ it in writing.
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |
 | hidden files | `lib/hidden.ts`, `lib/hiddenStore.ts`, `HiddenMenu.tsx`, `lib/treeFilter.ts` (what the files tree draws) |
 | Tauri command wrappers | `lib/api.ts` (every command, typed) |
-| web panes | `panes/WebPane.tsx`, `WebPaneSettings.tsx`, `lib/webUrl.ts`, `lib/webUrlCases.json`, `lib/webBookmarks.ts`, `lib/webPanes.ts`; guide in [WEB-PANES.md](WEB-PANES.md) |
+| web panes | `panes/WebPane.tsx`, `WebPaneSettings.tsx`, `lib/webUrl.ts`, `lib/webUrlCases.json`, `lib/webBookmarks.ts`, `lib/webPanes.ts`, `lib/webHistory.ts`, `lib/webGesture.ts`; guide in [WEB-PANES.md](WEB-PANES.md) |
 | screenshots | `src/screenshot/` (fake project), `scripts/screenshot.sh` |
 
 ### What to read first for a common change

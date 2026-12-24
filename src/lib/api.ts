@@ -70,6 +70,8 @@ export const api = {
   canonicalize: (path: string) => invoke<string>('canonicalize_path', { path }),
   /** Whether a server listens at a web pane's address; the backend refuses an address `checkWebUrl` would refuse. */
   webPaneProbe: (url: string) => invoke<boolean>('web_pane_probe', { url }),
+  /** Watches for right-button drags over this web pane's page (`web-pane-gesture`); null stops. */
+  webPaneGestures: (pane: string | null) => invoke<void>('web_pane_gestures', { pane }),
   /** The home folder, canonical; null when the backend cannot tell. */
   homeDir: () => invoke<string | null>('home_dir'),
   stat: (path: string) => invoke<Entry>('stat_path', { path }),

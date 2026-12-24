@@ -1,3 +1,5 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
@@ -5,13 +7,27 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: async () => true }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: async () => undefined }))
 vi.mock('./lib/api', () => ({ api: {} }))
 
-const { changeBookmark } = await import('./WebPaneSettings')
+const { changeBookmark, WebPaneSettings } = await import('./WebPaneSettings')
 const store = await import('./lib/settingsStore')
 
 const LOCKED = { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }
 const OPEN = { id: 'b2', name: 'Docs', url: 'http://localhost:3000/', locked: false }
 
 beforeEach(() => store.setWebBookmarks([LOCKED, OPEN]))
+
+describe('the mouse gestures setting', () => {
+  const checkbox = () => renderToStaticMarkup(createElement(WebPaneSettings, { onOpen: () => {} })).match(/<input type="checkbox"[^>]*>(?=<span>Mouse gestures)/)?.[0]
+
+  it('is on by default and turns off without touching the bookmarks', () => {
+    expect(store.getSettings().webGestures).toBe(true)
+    expect(checkbox()).toContain('checked')
+    store.setWebGestures(false)
+    expect(checkbox()).toBeDefined()
+    expect(checkbox()).not.toContain('checked')
+    expect(store.getSettings().webBookmarks).toEqual([LOCKED, OPEN])
+    store.setWebGestures(true)
+  })
+})
 
 describe('changing a locked bookmark in Settings', () => {
   it.each(['delete', 'unlock'] as const)('asks before it can %s one, and a no keeps it', async (what) => {
