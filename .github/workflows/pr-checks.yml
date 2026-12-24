@@ -1,12 +1,13 @@
 name: pr checks
 
 # Minimal checks for a pull request: when it is opened, reopened, and on every push to its branch.
-# node: npm ci from the lock file, the TypeScript type check, and npm test.
+# node: npm ci from the lock file, the TypeScript type check, npm test, and the release script tests
+# (scripts/test-release-lib.sh and scripts/test-cut-release.sh).
 # rust: cargo test, only when the pull request changes a file under src-tauri/ or this workflow.
 # app: a debug Margin-dev.app build and the 30-second start test, only when the pull request changes the
 # app's code or build config (see the changes job) or this workflow.
 # Every job is read-only, gets no secrets, and checks out with persist-credentials: false. The full gate
-# (clippy, script tests, the release build) stays in cut-release.yml and release.yml.
+# (with clippy and the release build) stays in cut-release.yml and release.yml.
 # Runner: the repository variable MARGIN_RUNNER (a self-hosted runner label) only when it is set, the pull
 # request's head branch is in this repository, and Dependabot did not open it. Every other pull request gets
 # the GitHub-hosted runner named in each job, whatever the variable says: one whose head branch is in a fork
@@ -42,6 +43,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: bash scripts/test-release-lib.sh
+      - run: bash scripts/test-cut-release.sh
 
   changes:
     runs-on: ${{ vars.MARGIN_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && vars.MARGIN_RUNNER || 'ubuntu-24.04' }}
