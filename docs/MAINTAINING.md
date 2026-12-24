@@ -120,14 +120,15 @@ Timing: `task test:scripts` takes about 2 to 3 minutes (100 and 83 cases). A fre
 ### Pull request checks
 
 `.github/workflows/pr-checks.yml` runs when a pull request is opened or reopened and on every push to its
-branch. It is minimal and read-only, with no secrets: `npm ci`, `npm run typecheck` and `npm test` always;
+branch. It is minimal and read-only, with no secrets: `npm ci`, `npm run typecheck`, `npm test`,
+`scripts/test-release-lib.sh` and `scripts/test-cut-release.sh` always;
 `cargo test --locked` only when the pull request changes a file under `src-tauri/` or that workflow; and,
 when it changes the app's code or build config (`src/`, `public/`, `src-tauri/`, `index.html`, the npm
 manifests, Vite or TypeScript config, `scripts/start-test.sh`) or that workflow, the `app` job builds a debug
 `Margin-dev.app` (product name and identifier from `src-tauri/tauri.dev-app.conf.json`) and runs the
 release's start test on it with `scripts/start-test.sh`: running after 30 seconds, then stopped, with a
-temporary HOME so an installed Margin's state is never read or written. It does not run clippy or the
-script tests; `task check` stays the gate for every change.
+temporary HOME so an installed Margin's state is never read or written. It does not run clippy;
+`task check` stays the gate for every change.
 
 Runners come from the repository variable `MARGIN_RUNNER` (Settings > Secrets and variables > Actions >
 Variables), the label of a self-hosted runner. Set: `node`, `changes`, `rust` and `app` in `pr-checks.yml` use it
