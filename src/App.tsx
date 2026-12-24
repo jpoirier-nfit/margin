@@ -32,7 +32,7 @@ import { keepTreeWidth } from './lib/treeWidth'
 import { isLockedPane, isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
-  dismissError, loadHome, onFsChanged, pruneTreePanes, removeTreePane, requestSearch, resumeRoot, setTabNotice, subscribe, useApp,
+  dismissError, loadHome, onFsChanged, pruneTreePanes, refreshTreeOnFocus, removeTreePane, requestSearch, resumeRoot, setTabNotice, subscribe, useApp,
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
@@ -72,6 +72,7 @@ export default function App() {
     const off = listen<string[]>('fs-changed', (e) => onFsChanged(e.payload))
     return () => void off.then((f) => f())
   }, [])
+  useEffect(() => refreshTreeOnFocus(window), [])
 
   useEffect(() => startBridge(subscribe), [])
   useEffect(() => trackSelection(), [])
