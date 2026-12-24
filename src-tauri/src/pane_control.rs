@@ -1832,7 +1832,7 @@ mod tests {
         let asked = Arc::new(Mutex::new(0u64));
         let seen = asked.clone();
         *channel.sender.lock().unwrap() = Some(Arc::new(move |r: &PaneRequest| *seen.lock().unwrap() = r.id));
-        let err = channel.ask(&a, vec![], true, Duration::from_millis(60)).unwrap_err();
+        let err = channel.ask(&a, vec![], true, false, Duration::from_millis(60)).unwrap_err();
         assert!(err.contains("did not answer within"), "{err}");
         assert!(started.elapsed() >= Duration::from_millis(60));
         let id = *asked.lock().unwrap();
@@ -1848,7 +1848,7 @@ mod tests {
             assert!(c.deliver(r.id, first));
             assert!(!c.deliver(r.id, PaneReply { error: Some("second".into()), ..Default::default() }));
         }));
-        let reply = twice.ask(&a, vec![], true, Duration::from_secs(1)).unwrap();
+        let reply = twice.ask(&a, vec![], true, false, Duration::from_secs(1)).unwrap();
         assert_eq!((reply.error, reply.results.len()), (None, 1));
     }
 
