@@ -144,7 +144,10 @@ describe('the marker', () => {
     openFile('/a/n.md', true)
     vi.useFakeTimers()
     const stop = startBridge(subscribe)
-    const last = () => (tauri.calls.filter((c) => c.cmd === 'bridge_report_state').at(-1)?.args as { snapshot: Fake }).snapshot.marker
+    const last = () => {
+      const reports = tauri.calls.filter((c) => c.cmd === 'bridge_report_state')
+      return (reports[reports.length - 1]?.args as { snapshot: Fake }).snapshot.marker
+    }
     vi.advanceTimersByTime(400)
     expect(last()).toBeNull()
     setLineMarker({ path: '/a/n.md', line: 2 })
