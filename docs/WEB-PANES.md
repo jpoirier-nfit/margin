@@ -132,6 +132,16 @@ Notes:
   and switching back loads the page again, so a page that polls stops polling while hidden. Keep state you want
   to survive that on the server or in the page's storage.
 
+## Back and forward
+
+The small buttons under the address go back and forward through the pages visited in that pane. A button is disabled
+when there is nowhere to go. All frames in the window share one session history, so a pane steps only over its own
+newest entry: after you follow a link in a second web pane, the first pane's Back waits until the second has gone back.
+Reload, and switching tabs away and back, make a new frame, whose history starts empty.
+
+Margin cannot read the page's history, only count entries (`src/lib/webHistory.ts`). A page that calls
+`history.back()` itself can leave a button enabled or disabled wrongly until the next link.
+
 ## Bookmarks and locking
 
 Bookmarks live in Settings, under Web panes: a name, an address and a Lock switch, saved with the other settings.
