@@ -541,7 +541,7 @@ Show, do not paste:
 - a Margin update check: margin_check_for_updates
 
 In a split pane you opened, point at what you mean: margin_pane_scroll, margin_pane_highlight, margin_pane_draw, \
-margin_pane_batch, margin_pane_read to read it back. Results are Margin's pane model (lines, scroll, overlays), not \
+margin_pane_batch, margin_pane_read to read it back, margin_pane_snapshot for a PNG. Results are Margin's pane model (lines, scroll, overlays), not \
 pixels; owner_scrolled says the owner scrolled it. Line overlays show only in view source (Markdown opens rendered: \
 not_shown). Change the file with your own tools; notices name dropped overlays. At most {pane_actions} pane actions a \
 minute, apart from the display actions.
@@ -727,6 +727,10 @@ fn call_tool(params: &Value, shared: &Shared, show: &dyn Fn(&Display)) -> Result
             let root = require_root(&snapshot)?;
             list_notes(&root, args.get("dir").and_then(Value::as_str), recent_cache::shared())?
         }
+        "margin_pane_snapshot" => {
+            let (out, png) = crate::pane_control::snapshot(&args, &snapshot, shared)?;
+            return Ok(image_result(out, &png));
+        }
         n if crate::pane_control::is_pane_tool(n) => crate::pane_control::call(n, &args, &snapshot, shared)?,
         "margin_open_file" | "margin_focus_file" | "margin_open_diff" | "margin_split_file" | "margin_close_my_tab" => {
             let action = display_action(name, &args, &snapshot)?;
@@ -751,6 +755,15 @@ fn call_tool(params: &Value, shared: &Shared, show: &dyn Fn(&Display)) -> Result
 pub(crate) fn tool_result(out: Value) -> Value {
     let text = serde_json::to_string(&out).unwrap_or_default();
     json!({"content": [{"type": "text", "text": text}], "structuredContent": out})
+}
+
+/// A tool result with a PNG: the image first, then the output as JSON text and as `structuredContent`.
+fn image_result(out: Value, png: &[u8]) -> Value {
+    let text = serde_json::to_string(&out).unwrap_or_default();
+    json!({
+        "content": [{"type": "image", "data": crate::pane_control::base64(png), "mimeType": "image/png"}, {"type": "text", "text": text}],
+        "structuredContent": out
+    })
 }
 
 /// Halves the state's lists, longest first, until its whole tool result serialises to at most `max` bytes, keeping
@@ -1288,6 +1301,8 @@ pub fn init(app: &AppHandle) {
             shared.panes.connect(Arc::new(move |request| {
                 let _ = handle.emit("bridge-pane", request);
             }));
+            #[cfg(target_os = "macos")]
+            shared.panes.set_capturer(crate::pane_snapshot::capturer(app.clone()));
             let handle = app.clone();
             let seen = recorder(activity, move |a| {
                 let _ = handle.emit("bridge-activity", a);
@@ -1582,6 +1597,7 @@ mod tests {
         assert!(text.contains("pane_actions.remaining"));
         assert!(text.contains("In a split pane you opened"), "only the AI's own split pane is driven");
         assert!(text.contains("(lines, scroll, overlays), not pixels"));
+        assert!(text.contains("margin_pane_snapshot for a PNG"), "the one pane tool that returns pixels says so");
         assert!(text.contains("owner_scrolled says the owner scrolled it"));
         assert!(text.contains("Line overlays show only in view source (Markdown opens rendered: not_shown)."));
         assert!(text.contains("Change the file with your own tools"));
@@ -1731,7 +1747,7 @@ mod tests {
 
     /// Every tool the bridge offers, in order: its name, whether it changes the display, its required
     /// arguments and its optional ones. A new tool is added here on purpose or this test fails.
-    const PINNED_TOOLS: [(&str, bool, &[&str], &[&str]); 14] = [
+    const PINNED_TOOLS: [(&str, bool, &[&str], &[&str]); 15] = [
         ("margin_get_state", false, &[], &["recent"]),
         ("margin_read_file", false, &["path"], &["max_bytes"]),
         ("margin_open_file", true, &["path"], &[]),
@@ -1746,6 +1762,7 @@ mod tests {
         ("margin_pane_draw", true, &["path"], &["action", "id", "shape", "anchor", "points", "colour", "width", "text"]),
         ("margin_pane_batch", true, &["path", "ops"], &["stop_on_error"]),
         ("margin_pane_read", false, &["path"], &["from_line", "to_line", "max_bytes"]),
+        ("margin_pane_snapshot", false, &["path"], &[]),
     ];
 
     /// The pane tools that drive the AI's split pane: display actions on their own budget, whose results are the pane
@@ -1753,7 +1770,7 @@ mod tests {
     const PANE_DRIVE_TOOLS: [&str; 4] = ["margin_pane_scroll", "margin_pane_highlight", "margin_pane_draw", "margin_pane_batch"];
 
     /// When each tool is for: the sentence its description opens with, after "Read-only." or `DISPLAY_NOTE`.
-    const PINNED_USE: [(&str, &str); 14] = [
+    const PINNED_USE: [(&str, &str); 15] = [
         ("margin_get_state", "Call it first, and before you answer about what the owner is looking at or ask which file they mean."),
         ("margin_read_file", "Use it to read a file the owner has open or names instead of asking them to paste it."),
         ("margin_open_file", "Use it to show the owner a file you changed or are talking about instead of pasting it into the chat."),
@@ -1768,6 +1785,7 @@ mod tests {
         ("margin_pane_draw", "Use it to point at something in your split pane with an arrow, a box, an underline, a freehand line or a text label."),
         ("margin_pane_batch", "Use it to set up a view in one call, such as scroll, highlight and arrow together."),
         ("margin_pane_read", "Use it to see what your split pane shows before you point at it."),
+        ("margin_pane_snapshot", "Use it to see what your split pane shows, such as an image or rendered Markdown, and where your overlays landed."),
     ];
 
     const DISPLAY_TOOLS: [&str; 5] = ["margin_open_file", "margin_focus_file", "margin_open_diff", "margin_split_file", "margin_close_my_tab"];

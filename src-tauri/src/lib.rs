@@ -7,6 +7,8 @@ mod git_ops;
 mod hidden;
 mod notes_ops;
 mod pane_control;
+#[cfg(target_os = "macos")]
+mod pane_snapshot;
 #[cfg(test)]
 mod perf_tree;
 mod preview;
