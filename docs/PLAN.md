@@ -6,7 +6,7 @@ the `integration/NO-JIRA-next-build` branch; `main`, which the installed app fol
 | phase | scope | status |
 |---|---|---|
 | P0 shell | dockview panes (drag, split, resize, reopen), saved layout, reset, root bar | built |
-| panes | Files and Preview are locked (no X; the View menu cannot close them), extra files panes (views) with their own tree state, tabs titled by path in `~` form, a "+" menu and Cmd-T, an options menu for Browse, recent roots and filters, float and dock, balance, snap and minimum sizes, one stacking scale (dock < popups < modals < overlay) | built |
+| panes | the View menu hides and shows every pane, Files and Preview included (these have no X), and an AI open, diff or split brings a hidden Preview back; extra files panes (views) with their own tree state, tabs titled by path in `~` form, a "+" menu and Cmd-T, an options menu for Browse, recent roots and filters, float and dock, balance, snap and minimum sizes, one stacking scale (dock < popups < modals < overlay) | built |
 | window state | window position, size, maximized and fullscreen restored on launch (`tauri-plugin-window-state`) | built |
 | P1 file tree | lazy tree, change root (type, browse, recent roots), git badges, `.gitignore` toggle | built |
 | hide system files | `.DS_Store`, `__pycache__` and similar left out of the files tree (or dimmed there with "Show hidden files in the tree"), recents, changes, search and the bridge's lists; categories and custom patterns in the View menu, the tree switch in the Files options menu | built |

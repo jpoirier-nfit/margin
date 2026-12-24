@@ -6,7 +6,7 @@ import {
 import { noteActivity, type Activity } from './presence'
 import type { BridgeStatus } from './bridgeNotice'
 import type { RefSel } from './compare'
-import { closeSplitPanes, getDock, openSplitPane, splitPath } from './dock'
+import { closeSplitPanes, getDock, openSplitPane, previewHidden, showPreview, splitPath } from './dock'
 import { isNote, kindOf } from './fileKind'
 import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
 import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
@@ -50,6 +50,9 @@ function gitView(app: AppState, g: GitState) {
   return { repo: app.repo, base: refText(sel.base), compare: refText(sel.compare), mode: sel.mode, diffFile: g.viewMode === 'diff' ? g.viewPath : null }
 }
 
+/** Whether the owner is looking at the note in the editor: never while the preview is hidden. */
+const noteInFront = (app: AppState) => editingNote(app) && !previewHidden()
+
 /** What the bridge's `margin_get_state` reads: the UI as shown, never note text or a token. */
 export function bridgeSnapshot(editorDirty = noteIsDirty()) {
   const app = getApp()
@@ -84,7 +87,7 @@ export function bridgeSnapshot(editorDirty = noteIsDirty()) {
     dirty: hasUnsavedNotes(app, editorDirty),
     pinned: app.pinned.filter((p) => typeof p === 'string'),
     dirtyNotes: [...app.dirtyNotes, ...editorNote],
-    editingNote: editingNote(app),
+    editingNote: noteInFront(app),
     tabs,
     panes,
     focusedPane,
@@ -114,8 +117,8 @@ export interface DisplayRequest {
 /**
  * Carries out a display action. The backend checked the path and the rules already; this checks again that the path
  * is under the open folder (and a diff's under its repository), opens in the background while the note in the editor
- * is the file the owner is looking at (`editingNote`), never closes the owner's tabs to make room, and closes only what
- * the AI opened.
+ * is the file the owner is looking at (`noteInFront`), never closes the owner's tabs to make room, and closes only what
+ * the AI opened. Open, diff and split bring a hidden preview back; close does not.
  */
 export function handleDisplay(req: DisplayRequest) {
   // margin_check_for_updates: the toolbar runs its own Check for update; the owner installs from its dialog or not.
@@ -123,16 +126,18 @@ export function handleDisplay(req: DisplayRequest) {
   const app = getApp()
   if (typeof req?.path !== 'string' || !app.root || !isUnder(app.root, req.path)) return
   const path = req.path
-  const background = req.background === true || editingNote(app)
+  const background = req.background === true || noteInFront(app)
   switch (req.action ?? 'open') {
     case 'open':
-      return openFromBridge(path, background)
+      openFromBridge(path, background)
+      return showPreview(background)
     case 'diff':
       if (typeof req.repo !== 'string' || !isUnder(req.repo, path)) return
       openFromBridge(path, background)
       if (getApp().tabs.tabs.some((t) => t.path === path)) showAiDiff(path, req.repo, typeof req.base === 'string' && req.base ? req.base : null)
-      return
+      return showPreview(background)
     case 'split':
+      showPreview(true) // first, so the split opens beside it; the split pane takes the front
       if (openSplitPane(path, req.direction === 'below' ? 'below' : 'right', background) === 'full')
         setTabNotice(`The AI asked for another split pane; Margin shows at most ${MAX_SPLIT_PANES}.`)
       return
