@@ -9,6 +9,7 @@ import { HiddenMenu } from './HiddenMenu'
 import { ConflictDialog, EDIT_MENU, FileOpsToast, useFileOpsShortcuts } from './FileOpsUI'
 import { SettingsMenu } from './SettingsMenu'
 import { startBridge } from './lib/bridge'
+import { trackLineMarker } from './lib/lineMarkerDom'
 import { trackSelection } from './lib/selectionDom'
 import { bindCloseTabToMenu } from './lib/closeTab'
 import { flushNotes, unsavedNotes } from './lib/noteSaver'
@@ -76,6 +77,7 @@ export default function App() {
 
   useEffect(() => startBridge(subscribe), [])
   useEffect(() => trackSelection(), [])
+  useEffect(() => trackLineMarker(), [])
 
   // Closing the window saves open notes first and asks before losing edits that could not be saved.
   useEffect(() => {

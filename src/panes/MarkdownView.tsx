@@ -3,10 +3,12 @@ import Markdown, { defaultUrlTransform, type UrlTransform } from 'react-markdown
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
+import { rehypeSourceLines } from '../lib/lineMarkerDom'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
 import { localImageUrl } from '../lib/localImage'
 import { remoteImageUrl } from '../lib/remoteImage'
 import { useApp } from '../lib/store'
+import { RenderedLineMark } from './LineMark'
 
 /** A web image stays a placeholder until clicked, so opening a file never contacts its image hosts. */
 function RemoteImage({ url, alt, title }: { url: string; alt?: string; title?: string }) {
@@ -113,14 +115,15 @@ function PendingHeading({ path, container }: { path: string | null; container: R
 /**
  * Rendered Markdown in its `.markdown` box. `path` is the file shown (null when unknown) and `root` the open folder:
  * relative links resolve against the file's folder and open only through `openFile` after the root check in
- * `followLink.ts`. Headings get `user-content-` ids.
+ * `followLink.ts`. Headings get `user-content-` ids. `lineMarks` says the text is the file's own: blocks then carry
+ * their file lines, so a click can mark one (`lineMarkerDom.ts`).
  */
-export function MarkdownView({ text, path, root, className = 'markdown' }: { text: string; path: string | null; root: string | null; className?: string }) {
+export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   const body = useMemo(() => (
     <Markdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeHeadingIds]}
+      rehypePlugins={lineMarks ? [rehypeHeadingIds, rehypeSourceLines] : [rehypeHeadingIds]}
       remarkRehypeOptions={{ clobberPrefix: FOOTNOTE_ID_PREFIX }}
       urlTransform={urlTransform}
       components={{
@@ -134,10 +137,11 @@ export function MarkdownView({ text, path, root, className = 'markdown' }: { tex
     >
       {text}
     </Markdown>
-  ), [text, path, root])
+  ), [text, path, root, lineMarks])
   return (
     <div className={className} ref={box}>
       {body}
+      {lineMarks && path !== null && <RenderedLineMark path={path} text={text} box={box} />}
       <PendingHeading path={path} container={box} />
     </div>
   )

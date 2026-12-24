@@ -10,6 +10,7 @@ import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
 import { checkPdf, pdfWrapper, useMediaPath, type PdfCheck } from '../lib/previewAccess'
 import { GitTabs, useDiffShown } from './DiffView'
+import { SourceLineMark } from './LineMark'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
 import { PreviewPath } from './PreviewPath'
@@ -57,6 +58,7 @@ function Code({ text, path, fileLines = true }: { text: string; path: string; fi
   return (
     <div className="code" ref={ref}>
       {flash && <div className="jump-line" style={flash} />}
+      {fileLines && <SourceLineMark path={path} lines={lines} />}
       <pre className="gutter">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
       {html === null ? (
         <pre className="src" data-file-lines={fileLines || undefined}>{text}</pre>
@@ -142,7 +144,7 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
         {raw ? (
           <Code text={file.content} path={path} />
         ) : (
-          <MarkdownView text={file.content} path={path} root={root} />
+          <MarkdownView text={file.content} path={path} root={root} lineMarks />
         )}
       </>
     )
