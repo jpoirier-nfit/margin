@@ -130,7 +130,8 @@ script tests; `task check` stays the gate for every change.
 
 Runners come from the repository variable `MARGIN_RUNNER` (Settings > Secrets and variables > Actions >
 Variables), the label of a self-hosted runner. Set: `node`, `changes`, `rust` and `app` in `pr-checks.yml` use it
-for pull requests from a branch in this repository, but a pull request from a fork always runs on GitHub-hosted
+for pull requests from a branch in this repository that Dependabot did not open; a pull request whose head
+branch is in a fork (or a fork since deleted), and every Dependabot pull request, always runs on GitHub-hosted
 (`macos-15`, `ubuntu-24.04`); `check` and `summary` in `cut-release.yml` and `build` in `release.yml` use it.
 Unset: every job runs where it did before (`check` and `build` on `[self-hosted, macOS, ARM64]`). `tag` in
 `cut-release.yml` and `release` in `release.yml` always stay on `ubuntu-24.04`: they hold a write token,
@@ -281,7 +282,12 @@ Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
 3. `check` (read-only) validates the version, bumps the files, uploads them, then runs the script tests,
    typecheck, frontend tests, clippy and Rust tests on that tree.
 4. `tag` (writer, no project code) rebuilds the files from trusted blobs, requires the artifact to match,
-   fast-forwards `main` through the API and creates the annotated tag.
+   fast-forwards `main` through the API and creates the annotated tag. The release is `main` as it was when
+   the run was dispatched: if `main` moved on meanwhile, the tag still goes on the release commit on top of
+   the dispatched commit, and `main` is fast-forwarded to `chore: join release vX.Y.Z with main` (first parent
+   the release commit, second the newer `main`), so later merges stay on `main` for the next release. This is
+   refused, with `main` unchanged, if a version file changed on `main` since dispatch or `main` no longer
+   contains the dispatched commit. `current` tags the dispatched commit whatever merged since.
 5. `release.yml` builds the universal `Margin.app` and .dmg, starts the built app with `scripts/start-test.sh`
    (a temporary HOME, so the runner's installed Margin is untouched) and requires it to be running after 30
    seconds (then stops it), and only then puts the .dmg and its `.sha256` into a **draft** Release. An app

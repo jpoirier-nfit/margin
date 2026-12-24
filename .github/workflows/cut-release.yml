@@ -2,8 +2,14 @@ name: cut release
 run-name: Cut release (${{ inputs.bump }})
 
 # Run from the Actions tab on main and pick a bump. major, minor and patch take the version the version files
-# on main say, bump it with scripts/bump-version.sh on the runner, and commit "chore: release vX.Y.Z" straight
-# to main as a fast-forward of the checked commit. They refuse to run while the files say a version that has
+# on main say, bump it with scripts/bump-version.sh on the runner, and commit "chore: release vX.Y.Z" on top
+# of the checked commit, the commit main was at when the run was dispatched. If main is still there, main is
+# fast-forwarded to the release commit. If main moved on meanwhile, the release is still the checked commit:
+# main is fast-forwarded to "chore: join release vX.Y.Z with main", whose first parent is the release commit
+# and second parent the new main, so the later commits stay on main for the next release. That is refused
+# when main no longer contains the checked commit or a version file changed on main since. A bump of
+# current tags the checked commit whatever main did since, as long as main still contains it.
+# They refuse to run while the files say a version that has
 # no tag yet and is greater than every release tag: release that one with current, which tags the checked
 # commit as it is, with no commit. Either way the release version must be greater than the highest v* tag and
 # untagged. The checks run on the version files that are released, then the annotated tag vX.Y.Z goes on the
@@ -64,8 +70,8 @@ jobs:
           source scripts/release-lib.sh
           head="$(git rev-parse HEAD)"
           [[ "$head" == "$GITHUB_SHA" ]] || fail "checked out ${head}, not ${GITHUB_SHA}"
-          main="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" || fail "cannot read main on origin"
-          [[ "$head" == "$main" ]] || fail "main moved to ${main} after this run started at ${head}; run Cut release again"
+          # main may move on while this runs; the release is main as it was at dispatch, and the tag job
+          # joins the release commit with any later commits.
           current="$(release_field_version . package.json json:.version)"
           release_valid_version "$current" || fail "package.json says '${current}', which is not a version like 1.2.3"
           release_check_versions . "$current" \
@@ -265,12 +271,15 @@ jobs:
           done <<<"$refs"
           [[ -z "$highest" ]] || greater "$VERSION" "$highest" || fail "${VERSION} is not greater than the highest release tag v${highest}"
 
+          # Main may have moved on since the run started. The release is still main as it was at dispatch
+          # (${SHA}); later commits stay on main for the next release, as long as main still contains ${SHA}.
+          contains_sha() { [[ "$(gh api "repos/${GITHUB_REPOSITORY}/compare/${SHA}...$1" --jq .status)" == ahead ]]; }
           main="$(gh api "${api}/ref/heads/main" --jq .object.sha)"
-          if [[ "$BUMP" != current && "$main" == "$SHA" && "$tagged" == 1 ]]; then
-            fail "tag v${VERSION} already exists, but main does not have its release commit; check what it points at before you delete it"
-          fi
           if [[ "$BUMP" == current ]]; then
-            [[ "$main" == "$SHA" ]] || fail "main moved to ${main} after the checks ran on ${SHA}; nothing was changed. Run Cut release again."
+            if [[ "$main" != "$SHA" ]]; then
+              contains_sha "$main" || fail "main is now ${main}, which does not contain ${SHA}; nothing was changed. Run Cut release again."
+              echo "main moved on to ${main}; tagging ${SHA}, as main was when the run started"
+            fi
             echo "commit=${SHA}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -324,38 +333,93 @@ jobs:
             | gh api "${api}/trees" --input - --jq .sha)"
           gh api "${api}/trees/${tree}?recursive=1" > "${tmp}/new-tree.json"
           [[ "$(jq -r .truncated "${tmp}/new-tree.json")" == false ]] || fail "the new tree listing is truncated"
-          changed="$(jq -rn --slurpfile a "${tmp}/parent-tree.json" --slurpfile b "${tmp}/new-tree.json" '
-            def index: .tree | map({key: .path, value: "\(.mode) \(.type) \(.sha)"}) | from_entries;
-            ($a[0] | index) as $x | ($b[0] | index) as $y
-            | [$x, $y] | map(keys) | add | unique | map(select($x[.] != $y[.])) | .[]' | LC_ALL=C sort)"
-          [[ "$changed" == "$(printf '%s\n' "${paths[@]}" src-tauri | LC_ALL=C sort)" ]] \
-            || fail "the new tree differs from ${SHA} in more than the five version files: ${changed}"
+          # tree_diff <old listing> <new listing>: the paths whose mode, type or object differ.
+          tree_diff() {
+            jq -rn --slurpfile a "$1" --slurpfile b "$2" '
+              def index: .tree | map({key: .path, value: "\(.mode) \(.type) \(.sha)"}) | from_entries;
+              ($a[0] | index) as $x | ($b[0] | index) as $y
+              | [$x, $y] | map(keys) | add | unique | map(select($x[.] != $y[.])) | .[]' | LC_ALL=C sort
+          }
+          five="$(printf '%s\n' "${paths[@]}" src-tauri | LC_ALL=C sort)"
+          changed="$(tree_diff "${tmp}/parent-tree.json" "${tmp}/new-tree.json")"
+          [[ "$changed" == "$five" ]] || fail "the new tree differs from ${SHA} in more than the five version files: ${changed}"
 
           message="chore: release v${VERSION}"
-          if [[ "$main" != "$SHA" ]]; then
-            # A re-run of this job after a failed tag step finds its own release commit on main.
-            found="$(gh api "${api}/commits/${main}" --jq '[.tree.sha, ([.parents[].sha] | join(",")), .message] | join(" ")')"
-            [[ "$found" == "${tree} ${SHA} ${message}" ]] \
-              || fail "main moved to ${main} after the checks ran on ${SHA}; nothing was changed. Run Cut release again."
-            echo "commit=${main}" >> "$GITHUB_OUTPUT"
-            echo "main is already ${main} (${message}) on top of ${SHA}; tagging it"
-            exit 0
-          fi
+          join="chore: join release v${VERSION} with main"
           bot='{name: "github-actions[bot]", email: "41898282+github-actions[bot]@users.noreply.github.com"}'
+          is_release_commit() {
+            [[ "$(gh api "${api}/commits/$1" --jq '[.tree.sha, ([.parents[].sha] | join(",")), .message] | join(" ")')" \
+              == "${tree} ${SHA} ${message}" ]]
+          }
+          if [[ "$main" != "$SHA" ]]; then
+            # A re-run of this job after a failed tag step finds its own release commit on main, or its join
+            # commit whose first parent is the release commit.
+            if is_release_commit "$main"; then
+              echo "commit=${main}" >> "$GITHUB_OUTPUT"
+              echo "main is already ${main} (${message}) on top of ${SHA}; tagging it"
+              exit 0
+            fi
+            found="$(gh api "${api}/commits/${main}" --jq '([.parents[].sha] | join(",")) + " " + .message')"
+            first="${found%% *}"
+            first="${first%%,*}"
+            if [[ "${found#* }" == "$join" ]] && is_release_commit "$first"; then
+              echo "commit=${first}" >> "$GITHUB_OUTPUT"
+              echo "main is already ${main} (${join}) on top of ${first}; tagging ${first}"
+              exit 0
+            fi
+          fi
+          [[ "$tagged" == 0 ]] \
+            || fail "tag v${VERSION} already exists, but main does not have its release commit; check what it points at before you delete it"
+
+          if [[ "$main" != "$SHA" ]]; then
+            # Main moved on after the run started. Release ${SHA} as it was and join the release commit with
+            # main, unless main no longer contains ${SHA} or a version file changed on main since.
+            contains_sha "$main" \
+              || fail "main is now ${main}, which does not contain ${SHA}; nothing was changed. Run Cut release again."
+            main_tree="$(gh api "${api}/commits/${main}" --jq .tree.sha)"
+            gh api "${api}/trees/${main_tree}?recursive=1" > "${tmp}/main-tree.json"
+            [[ "$(jq -r .truncated "${tmp}/main-tree.json")" == false ]] || fail "main's tree listing is truncated"
+            moved="$(tree_diff "${tmp}/parent-tree.json" "${tmp}/main-tree.json" \
+              | grep -Fx -f <(printf '%s\n' "${paths[@]}") | tr '\n' ' ' || true)"
+            [[ -z "$moved" ]] \
+              || fail "the version files changed on main after the run started at ${SHA}: ${moved}nothing was changed. Run Cut release again."
+          fi
+
           commit="$(jq -n --arg msg "$message" --arg tree "$tree" --arg parent "$SHA" \
             "{message: \$msg, tree: \$tree, parents: [\$parent], author: ${bot}, committer: ${bot}}" \
             | gh api "${api}/commits" --input - --jq .sha)"
           [[ "$(gh api "${api}/commits/${commit}" --jq '.tree.sha + " " + ([.parents[].sha] | join(","))')" == "${tree} ${SHA}" ]] \
             || fail "commit ${commit} does not have tree ${tree} and the single parent ${SHA}"
-          # Narrows, but does not close, the window in which main can be reset between the read above and the
+          target="$commit"
+          if [[ "$main" != "$SHA" ]]; then
+            # The join commit: main's tree with the five bumped files. Its first parent is the release commit,
+            # so the tagged commit stays on main's first-parent history (release.yml checks that).
+            jtree="$(jq -n --arg base "$main_tree" --argjson entries "$entries" '{base_tree: $base, tree: $entries}' \
+              | gh api "${api}/trees" --input - --jq .sha)"
+            gh api "${api}/trees/${jtree}?recursive=1" > "${tmp}/join-tree.json"
+            [[ "$(jq -r .truncated "${tmp}/join-tree.json")" == false ]] || fail "the join tree listing is truncated"
+            changed="$(tree_diff "${tmp}/main-tree.json" "${tmp}/join-tree.json")"
+            [[ "$changed" == "$five" ]] || fail "the join tree differs from ${main} in more than the five version files: ${changed}"
+            target="$(jq -n --arg msg "$join" --arg tree "$jtree" --arg r "$commit" --arg m "$main" \
+              "{message: \$msg, tree: \$tree, parents: [\$r, \$m], author: ${bot}, committer: ${bot}}" \
+              | gh api "${api}/commits" --input - --jq .sha)"
+            [[ "$(gh api "${api}/commits/${target}" --jq '.tree.sha + " " + ([.parents[].sha] | join(","))')" == "${jtree} ${commit},${main}" ]] \
+              || fail "commit ${target} does not have tree ${jtree} and the parents ${commit},${main}"
+          fi
+          # Narrows, but does not close, the window in which main can move between the read above and the
           # update below. The update itself refuses anything that is not a fast-forward.
+          seen="$main"
           main="$(gh api "${api}/ref/heads/main" --jq .object.sha)"
-          [[ "$main" == "$SHA" ]] || fail "main moved to ${main} after the checks ran on ${SHA}; nothing was changed. Run Cut release again."
-          if ! gh api -X PATCH "${api}/refs/heads/main" -f sha="$commit" -F force=false >/dev/null; then
-            fail "could not move main to ${commit}; main moved or the push was refused (branch protection?). Nothing was tagged and main is unchanged. Run Cut release again."
+          [[ "$main" == "$seen" ]] || fail "main moved to ${main} while the release commit was made; nothing was changed. Run Cut release again."
+          if ! gh api -X PATCH "${api}/refs/heads/main" -f sha="$target" -F force=false >/dev/null; then
+            fail "could not move main to ${target}; main moved or the push was refused (branch protection?). Nothing was tagged and main is unchanged. Run Cut release again."
           fi
           echo "commit=${commit}" >> "$GITHUB_OUTPUT"
-          echo "main is now ${commit} (${message})"
+          if [[ "$target" == "$commit" ]]; then
+            echo "main is now ${commit} (${message})"
+          else
+            echo "main is now ${target} (${join}); the release commit ${commit} is its first parent"
+          fi
 
       - name: create the annotated tag on the release commit
         id: tag
@@ -444,8 +508,8 @@ jobs:
                 echo "Cut release with bump current. If tag v${VERSION} exists, check what it points at before you delete it."
               else
                 echo "No release commit was recorded. Check main on GitHub: if its tip is \"chore: release v${VERSION}\" on top of"
-                echo "${CHECKED}, use Re-run failed jobs on this run, or run Cut release with bump current. Otherwise main was not"
-                echo "changed: read the tag job's log, then run Cut release again."
+                echo "${CHECKED}, or \"chore: join release v${VERSION} with main\" whose first parent is that commit, use Re-run"
+                echo "failed jobs on this run. Otherwise main was not changed: read the tag job's log, then run Cut release again."
               fi
             elif [[ "$RESULT" == success ]]; then
               echo "- Draft release: ${URL:-${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases}"
