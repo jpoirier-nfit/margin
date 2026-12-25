@@ -1,8 +1,8 @@
 import { DockviewDefaultTab, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps } from 'dockview-react'
 import { useEffect, useState } from 'react'
-import { dockGroup, floatPane } from './lib/dock'
+import { dockGroup, floatPane, isAiSplit } from './lib/dock'
 import { AiMark } from './AiPresence'
-import { isCloseablePane, isSplitPane, isTreePane, isWebPane, orderTreePanes } from './lib/panes'
+import { isCloseablePane, isTreePane, isWebPane, orderTreePanes } from './lib/panes'
 import { getSettings, useSettings } from './lib/settingsStore'
 import { paneView, useApp } from './lib/store'
 import { treePaneTitles } from './lib/treePanes'
@@ -87,7 +87,7 @@ export function PaneTab(props: IDockviewPanelHeaderProps) {
         {tab}
       </span>
     )
-  if (!isSplitPane(api.id)) return tab
+  if (!isAiSplit({ id: api.id, params: props.params })) return tab
   return (
     <span className="pane-tab-ai" title={`Opened by the AI\n${String(props.params?.path ?? '')}`}>
       <AiMark />

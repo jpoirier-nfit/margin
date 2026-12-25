@@ -159,11 +159,15 @@ export function openRecentAsView(root: string, another = false, at?: ViewPlace) 
 export const splitPath = (panel: IDockviewPanel): string | null =>
   typeof panel.params?.path === 'string' ? (panel.params.path as string) : null
 
+/** Whether a split pane is the AI's: not one the owner made by dragging a tab, which the AI never drives or closes. */
+export const isAiSplit = (panel: Pick<IDockviewPanel, 'id' | 'params'>) => isSplitPane(panel.id) && panel.params?.owner !== true
+
 /**
- * Opens `path` in a split pane to the right of or below the preview, for the bridge. A file already in a split pane is
- * shown there again; at `MAX_SPLIT_PANES` nothing opens. `background` leaves the active pane in front.
+ * Opens `path` in a split pane to the right of or below the preview, for the bridge, or for the owner (`owner`). A file
+ * already in a split pane is shown there again, and the pane stays whose it was; at `MAX_SPLIT_PANES` nothing opens.
+ * `background` leaves the active pane in front.
  */
-export function openSplitPane(path: string, direction: 'right' | 'below', background: boolean): 'opened' | 'shown' | 'full' | 'no-dock' {
+export function openSplitPane(path: string, direction: 'right' | 'below', background: boolean, owner = false): 'opened' | 'shown' | 'full' | 'no-dock' {
   if (!dock) return 'no-dock'
   const splits = dock.panels.filter((p) => isSplitPane(p.id))
   const same = splits.find((p) => splitPath(p) === path)
@@ -174,7 +178,7 @@ export function openSplitPane(path: string, direction: 'right' | 'below', backgr
   if (splits.length >= MAX_SPLIT_PANES) return 'full'
   const id = nextSplitPaneId(dock.panels.map((p) => p.id))
   const position = dock.getPanel('viewer') ? { referencePanel: 'viewer', direction } : { direction: 'right' as const }
-  dock.addPanel({ id, component: SPLIT_PANE, title: baseName(path), params: { path }, position, inactive: background, ...minimumsFor(id) })
+  dock.addPanel({ id, component: SPLIT_PANE, title: baseName(path), params: { path, ...(owner && { owner }) }, position, inactive: background, ...minimumsFor(id) })
   return 'opened'
 }
 
@@ -222,10 +226,10 @@ export function capSplitPanes(api: Pick<DockviewApi, 'panels' | 'removePanel'>) 
   api.panels.filter((p) => isSplitPane(p.id)).slice(MAX_SPLIT_PANES).forEach((p) => api.removePanel(p))
 }
 
-/** Closes every split pane showing `path`; returns how many closed. */
+/** Closes every split pane of the AI's showing `path`, for the bridge; returns how many closed. */
 export function closeSplitPanes(path: string): number {
   if (!dock) return 0
-  const gone = dock.panels.filter((p) => isSplitPane(p.id) && splitPath(p) === path)
+  const gone = dock.panels.filter((p) => isAiSplit(p) && splitPath(p) === path)
   gone.forEach((p) => dock?.removePanel(p))
   return gone.length
 }

@@ -6,7 +6,7 @@ import {
 import { noteActivity, type Activity } from './presence'
 import type { BridgeStatus } from './bridgeNotice'
 import type { RefSel } from './compare'
-import { closeSplitPanes, getDock, openSplitPane, previewHidden, showPreview, splitPath } from './dock'
+import { closeSplitPanes, getDock, isAiSplit, openSplitPane, previewHidden, showPreview, splitPath } from './dock'
 import { isNote, kindOf } from './fileKind'
 import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState } from './gitStore'
 import { dropMarkerUnlessShown, getLineMarker, subscribeLineMarker } from './lineMarker'
@@ -78,7 +78,7 @@ export function bridgeSnapshot(editorDirty = noteIsDirty()) {
     id: p.id,
     kind: paneKind(p.id),
     path: isSplitPane(p.id) ? splitPath(p) : null,
-    openedBy: isSplitPane(p.id) ? 'ai' : 'user',
+    openedBy: isAiSplit(p) ? 'ai' : 'user',
     focused: p.id === focusedPane,
     visible: p.api.isVisible,
   }))
@@ -160,7 +160,7 @@ function shownPaths(app: AppState): Set<string> {
   return shown
 }
 
-/** Whether a `bridge-pane` request may drive `path`: a split pane in the dock (`splits`) under the open folder. */
+/** Whether a `bridge-pane` request may drive `path`: a split pane of the AI's in the dock (`splits`) under the open folder. */
 export const isAiPaneIn = (root: string | null, splits: ReadonlySet<string | null>) => (path: string) => root !== null && isUnder(root, path) && splits.has(path)
 
 /** Pushes UI state to the backend bridge and handles its open requests. Returns a cleanup. */
@@ -175,7 +175,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
     last = json
     void invoke('bridge_report_state', { snapshot: snap }).catch(() => {})
   }
-  const splitPaths = () => new Set((getDock()?.panels ?? []).filter((p) => isSplitPane(p.id)).map(splitPath))
+  const splitPaths = () => new Set((getDock()?.panels ?? []).filter(isAiSplit).map(splitPath))
   const schedule = () => {
     dropSelectionUnlessShown((p) => shownPaths(getApp()).has(p))
     dropMarkerUnlessShown((p) => shownPaths(getApp()).has(p))

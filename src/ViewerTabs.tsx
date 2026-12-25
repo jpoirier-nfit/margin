@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { baseName } from './lib/pins'
 import { isClaudeTab, restoresScroll, visibleTabs } from './lib/tabs'
+import type { Box } from './lib/dockLayout'
+import { splitTab, splitZone, zoneBox, type SplitZone } from './lib/tabSplit'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
 import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
@@ -78,6 +80,14 @@ interface Menu {
   path: string
 }
 
+/** The preview under its tab strip, in window coordinates: where a dragged tab can split it. */
+function previewArea(strip: HTMLElement): Box | null {
+  const viewer = strip.closest('.viewer')?.getBoundingClientRect()
+  if (!viewer) return null
+  const top = strip.getBoundingClientRect().bottom
+  return { left: viewer.left, top, width: viewer.width, height: viewer.bottom - top }
+}
+
 /** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. Hidden tabs are chips in `AiHiddenStrip`. */
 export function ViewerTabs() {
   const { tabs, pinned, dirtyNotes, tabNotice, editPath } = useApp()
@@ -85,7 +95,8 @@ export function ViewerTabs() {
   const shown = visibleTabs(tabs)
   const [menu, setMenu] = useState<Menu | null>(null)
   const strip = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ path: string; x: number; moved: boolean } | null>(null)
+  const drag = useRef<{ path: string; x: number; y: number; moved: boolean } | null>(null)
+  const [drop, setDrop] = useState<{ zone: SplitZone; box: Box } | null>(null)
   const justDragged = useRef(false)
 
   useEffect(() => {
@@ -109,9 +120,14 @@ export function ViewerTabs() {
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current
     if (!d || !strip.current) return
-    if (!d.moved && Math.abs(e.clientX - d.x) < DRAG_PX) return
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_PX) return
     if (!d.moved) e.currentTarget.setPointerCapture(e.pointerId)
     d.moved = true
+    // Under the strip the drag splits the preview; along it, it moves the tab.
+    const area = previewArea(strip.current)
+    const zone = area && splitZone(e.clientX, e.clientY, area)
+    setDrop(zone ? { zone, box: zoneBox(zone, area) } : null)
+    if (area && e.clientY > area.top) return
     const over = [...strip.current.children].find((el) => {
       const r = el.getBoundingClientRect()
       return e.clientX >= r.left && e.clientX < r.right
@@ -119,7 +135,9 @@ export function ViewerTabs() {
     const target = over instanceof HTMLElement ? over.dataset.path : undefined
     if (target && target !== d.path) reorderTab(d.path, target)
   }
-  const endDrag = () => {
+  const endDrag = (dropped: boolean) => {
+    if (dropped && drag.current?.moved && drop) splitTab(drag.current.path, drop.zone)
+    setDrop(null)
     justDragged.current = drag.current?.moved ?? false
     drag.current = null
     if (justDragged.current) setTimeout(() => (justDragged.current = false), 0)
@@ -137,11 +155,11 @@ export function ViewerTabs() {
               className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}`}
               title={isClaudeTab(t) ? `Opened by the AI\n${t.path}` : t.path}
               onPointerDown={(e) => {
-                if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, moved: false }
+                if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, y: e.clientY, moved: false }
               }}
               onPointerMove={onPointerMove}
-              onPointerUp={endDrag}
-              onPointerCancel={endDrag}
+              onPointerUp={() => endDrag(true)}
+              onPointerCancel={() => endDrag(false)}
               onClick={() => !justDragged.current && openFile(t.path)}
               onDoubleClick={() => claimFileTab(t.path)}
               onMouseDown={(e) => e.button === 1 && e.preventDefault()}
@@ -177,6 +195,7 @@ export function ViewerTabs() {
       </div>
       {shown.length === 0 && !tabNotice && <span className="doc-hint dim">Double-click a file to keep it open</span>}
       {tabNotice && <span className="doc-notice dim">{tabNotice}</span>}
+      {drop && createPortal(<div className="tab-split-zone" style={drop.box} />, document.body)}
       {menu && createPortal(
         <>
           <div className="ctx-backdrop" onClick={() => setMenu(null)} onContextMenu={(e) => (e.preventDefault(), setMenu(null))} />
