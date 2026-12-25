@@ -3,7 +3,7 @@ import { setLineMarker, type LineMarker } from './lineMarker'
 
 const BLOCK = /^(p|h[1-6]|li|pre|tr|hr)$/
 
-const textOf = (node: Element): string =>
+export const textOf =(node: Element): string =>
   node.children.map((c) => (c.type === 'text' ? c.value : c.type === 'element' ? textOf(c) : '')).join('')
 
 /**

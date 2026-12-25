@@ -1,13 +1,15 @@
+import type { Element } from 'hast'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import Markdown, { defaultUrlTransform, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
-import { rehypeSourceLines } from '../lib/lineMarkerDom'
+import { rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
 import { localImageUrl } from '../lib/localImage'
 import { remoteImageUrl } from '../lib/remoteImage'
 import { useApp } from '../lib/store'
+import { CodeBlock } from './CodeBlock'
 import { RenderedLineMark } from './LineMark'
 
 /** A web image stays a placeholder until clicked, so opening a file never contacts its image hosts. */
@@ -32,6 +34,13 @@ function LocalImage({ src, from, root, alt, title }: { src?: string; from: strin
     return () => { live = false }
   }, [src, from, root])
   return url ? <img src={url} alt={alt} title={title} /> : <img alt={alt} title={title} />
+}
+
+/** Whether an image, or a link around one, is all a paragraph holds. CSS alone cannot tell: `:only-child` ignores text. */
+function isLoneImage(node: Element | undefined): boolean {
+  const kids = node?.children.filter((c) => c.type !== 'text' || c.value.trim() !== '') ?? []
+  const only = kids[0]
+  return kids.length === 1 && only.type === 'element' && (only.tagName === 'img' || (only.tagName === 'a' && isLoneImage(only)))
 }
 
 /** The default URL safety, except that a link may keep a `file:` href for `resolveLink` to check; an image never
@@ -128,6 +137,8 @@ export function MarkdownView({ text, path, root, className = 'markdown', lineMar
       urlTransform={urlTransform}
       components={{
         a: ({ href, id, children }) => <MdLink href={href} id={id} from={path} root={root} container={box}>{children}</MdLink>,
+        p: ({ node, ...p }) => <p {...p} className={isLoneImage(node) ? 'lone-image' : undefined} />,
+        pre: ({ node, ...pre }) => <CodeBlock {...pre} text={node ? textOf(node) : ''} />,
         img: ({ src, alt, title }) => {
           const url = remoteImageUrl(typeof src === 'string' ? src : undefined)
           if (url) return <RemoteImage key={url} url={url} alt={alt} title={title} />
