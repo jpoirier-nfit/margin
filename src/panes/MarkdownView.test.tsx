@@ -147,8 +147,17 @@ describe('rendered Markdown headings', () => {
 describe('rendered Markdown images', () => {
   // styles.css sizes them with `.markdown > :not(table) img`; Vitest blanks CSS imports, so this checks the markup it relies on.
   it('sit unwrapped and unsized in their paragraph, alone or in a line of text', () => {
-    expect(render('![i](a.png)')).toBe('<div class="markdown"><p><img alt="i"/></p></div>')
+    expect(render('![i](a.png)')).toBe('<div class="markdown"><p class="lone-image"><img alt="i"/></p></div>')
     expect(render('a ![i](a.png) b')).toBe('<div class="markdown"><p>a <img alt="i"/> b</p></div>')
+  })
+
+  it('are centred only when alone in their paragraph: local, linked or a blocked web image', async () => {
+    // @ts-expect-error type error without @types/node package
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync(new URL('../styles.css', import.meta.url), 'utf8')).toContain('.markdown .lone-image { text-align: center; }')
+    for (const md of ['![i](a.png)', '[![i](a.png)](b.md)', '![i](https://example.com/a.png)']) expect(render(md)).toContain('<p class="lone-image">')
+    for (const md of ['text', 'a ![i](a.png)', '![i](a.png) b', '![i](a.png) ![j](b.png)', '[![i](a.png) b](b.md)', '[b](b.md)'])
+      expect(render(md)).not.toContain('lone-image')
   })
 
   it('in a table sit under the table, which that rule leaves out', () => {
