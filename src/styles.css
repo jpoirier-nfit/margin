@@ -80,7 +80,7 @@ label { color: var(--dim); white-space: nowrap; }
 .zoom-controls button:last-child { border-radius: 0 4px 4px 0; }
 .zoom-value { min-width: 52px; font-variant-numeric: tabular-nums; }
 .pdf { width: 100%; height: 100%; border: 0; background: #fff; }
-.markdown { padding: 16px 24px 32px; }
+.markdown { padding: 8px 24px 32px; }
 .markdown pre { background: #0f1217; padding: 10px; border-radius: 6px; overflow: auto; }
 .markdown code { font-family: ui-monospace, Menlo, monospace; font-size: var(--preview-font, 12px); }
 .markdown table { border-collapse: collapse; } .markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; }
@@ -366,6 +366,17 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown pre code { font-size: calc(var(--preview-font, 12px) * 12.5 / 12); line-height: 1.55; }
 .markdown th { text-align: left; }
 .markdown > blockquote { margin-inline: auto; }
+/* The gap above the first element is the box's 8px plus half the element's usual top margin (the browser's, or the
+   blockquote's 12px). A loose list's first paragraph has a margin that shows through the list's own. */
+.markdown > :is(p, ul, ol, h3):first-child, .markdown > .code-block:first-child > pre,
+.markdown > :is(ul, ol):first-child > li:first-child > p:first-child { margin-top: .5em; }
+.markdown > h1:first-child { margin-top: .335em; }
+.markdown > h2:first-child { margin-top: .415em; }
+.markdown > h4:first-child { margin-top: .665em; }
+.markdown > h5:first-child { margin-top: .835em; }
+.markdown > h6:first-child { margin-top: 1.165em; }
+.markdown > hr:first-child { margin-top: .25em; }
+.markdown > blockquote:first-child { margin-top: 6px; }
 
 /* Viewer header: a narrow pane wraps the buttons below the title instead of crushing it. */
 .viewer-head { flex-wrap: wrap; row-gap: 4px; }
