@@ -1,6 +1,6 @@
 /** Settings for the whole program, saved under `margin.settings.v1`. A missing value falls back to the
  *  default field by field; a corrupt one does too, except for the switches that guard writes (`master`,
- *  `trash`), which fall back to off. Web pane bookmarks keep each sound entry (`parseBookmarks`). Loading never
+ *  `trash`) and what the AI sees (`aiPanels`), which fall back to off. Web pane bookmarks keep each sound entry (`parseBookmarks`). Loading never
  *  throws. */
 
 import { isRecord, readJson } from './persisted'
@@ -38,6 +38,8 @@ export interface Settings {
   webBookmarkSeq: number
   /** Hold the right button and drag over a web pane's page to go back or forward. */
   webGestures: boolean
+  /** The AI may take a picture of any visible pane (`panelPicture.ts`), not only the split panes it opened. */
+  aiPanels: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -54,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   webBookmarks: [],
   webBookmarkSeq: 0,
   webGestures: true,
+  aiPanels: true,
 }
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
@@ -87,6 +90,7 @@ export function parseSettings(raw: string | null): Settings {
     webBookmarks,
     webBookmarkSeq: bookmarkSeq(webBookmarks, json.webBookmarkSeq),
     webGestures: bool(json.webGestures, DEFAULT_SETTINGS.webGestures),
+    aiPanels: bool(json.aiPanels, 'aiPanels' in json ? false : DEFAULT_SETTINGS.aiPanels),
   }
 }
 

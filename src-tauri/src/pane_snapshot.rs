@@ -1,8 +1,8 @@
 //! The image behind `margin_pane_snapshot`: WebKit's snapshot of Margin's own web view (`WKWebView
-//! takeSnapshotWithConfiguration:completionHandler:`), cut to the box the UI reports for the AI's split pane, encoded as
+//! takeSnapshotWithConfiguration:completionHandler:`), cut to the box the UI reports for the pane, encoded as
 //! PNG. It renders Margin's page itself, so it sees only what that page draws (the pane, its overlays and anything of
 //! Margin's own drawn over that box) and never another window or the screen; it needs no Screen Recording permission.
-//! Which pane, and that it is one the AI opened, is decided in `pane_control::snapshot` before this runs.
+//! Which pane, and that it is one the AI opened or the owner's setting allows any pane, is decided in `pane_control::snapshot` before this runs.
 
 use crate::pane_control::{CAPTURE_TIMEOUT, Capturer, Rect};
 use block2::RcBlock;

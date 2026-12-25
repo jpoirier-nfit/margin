@@ -4,7 +4,7 @@ import { openGitAuthDialog } from './lib/gitAuth'
 import { setAutoSync, setSyncMinutes, useGit } from './lib/gitStore'
 import { SYNC_INTERVALS } from './lib/persisted'
 import type { FileOpsSettings } from './lib/settings'
-import { setFileOps, useSettings } from './lib/settingsStore'
+import { setAiPanels, setFileOps, useSettings } from './lib/settingsStore'
 import { WebPaneSettings } from './WebPaneSettings'
 
 const SWITCHES: [keyof FileOpsSettings, string, string][] = [
@@ -18,7 +18,7 @@ const SWITCHES: [keyof FileOpsSettings, string, string][] = [
 /** The toolbar's Settings popup. Git and Display link to the settings they already have elsewhere. */
 export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
   const [open, setOpen] = useState(false)
-  const { fileOps: f } = useSettings()
+  const { fileOps: f, aiPanels } = useSettings()
   const g = useGit()
   useEffect(() => {
     if (!open) return
@@ -102,6 +102,18 @@ export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
               </button>
             </section>
             <WebPaneSettings onOpen={() => setOpen(false)} />
+            <section>
+              <div className="settings-title">What the AI sees</div>
+              <label className="settings-row">
+                <input type="checkbox" checked={aiPanels} onChange={(e) => setAiPanels(e.target.checked)} />
+                <span>
+                  Let the AI see my panels
+                  <span className="dim settings-help">
+                    It can take a picture of any pane on screen in Margin, web panes included. It cannot click, type or scroll in them. Off: only panes it opened.
+                  </span>
+                </span>
+              </label>
+            </section>
             <AgentPromptSection />
           </div>
         </>
