@@ -66,4 +66,11 @@ describe('a web pane tab', () => {
     expect(renderTab('split:1', { path: '/a' }).props.closeActionOverride).toBeUndefined()
     expect(renderTab('viewer', {}).props.hideClose).toBe(true)
   })
+
+  it('a split pane carries the AI mark only when the AI opened it, and closes either way', () => {
+    expect(renderTab('split:1', { path: '/a' }).html).toContain('Opened by the AI')
+    const own = renderTab('split:2', { path: '/a', owner: true })
+    expect(own.html).not.toContain('Opened by the AI')
+    expect(own.props.hideClose).toBe(false)
+  })
 })

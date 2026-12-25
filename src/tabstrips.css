@@ -4,6 +4,8 @@
 .doc-tab.claude.on { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
 /* A split pane the AI opened: the same mark before its pane tab. */
 .pane-tab-ai { display: flex; align-items: center; gap: 4px; height: 100%; padding-left: 6px; }
+/* Where a file tab dragged onto the preview opens beside it. */
+.tab-split-zone { position: fixed; z-index: var(--z-popup); pointer-events: none; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); box-sizing: border-box; }
 
 /* A note open in the editor: pencil glyph and an accent underline on its tab, an Editing pill in the viewer header. */
 .doc-pencil { flex-shrink: 0; color: var(--accent); }

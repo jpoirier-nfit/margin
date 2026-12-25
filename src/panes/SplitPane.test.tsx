@@ -52,6 +52,15 @@ describe('the AI split pane', () => {
   })
 })
 
+describe('a split pane the owner made', () => {
+  it('shows the file without the AI mark', () => {
+    const own = renderToStaticMarkup(<split.SplitPane {...({ params: { path: '/r/a.png', owner: true } } as unknown as IDockviewPanelProps<{ path?: unknown }>)} />)
+    expect(own).toContain('class="media"')
+    expect(own).not.toContain('doc-spark')
+    expect(render('/r/a.png')).toContain('doc-spark')
+  })
+})
+
 describe('the AI split pane overlay', () => {
   it('wraps the scrolled body in a stage for the pane layer, and draws nothing before the AI does', () => {
     const html = render('/r/src/a.ts')

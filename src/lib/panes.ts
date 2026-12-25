@@ -75,7 +75,7 @@ export const isTreePane = (id: string) => id === TREE_PANE || /^tree:\d+$/.test(
 export const orderTreePanes = (ids: readonly string[]): string[] =>
   ids.filter(isTreePane).sort((a, b) => Number(a.split(':')[1] ?? 0) - Number(b.split(':')[1] ?? 0))
 
-/** The component of a split pane: one file the AI opened beside the preview (`split:<n>`). */
+/** The component of a split pane: one file the AI, or the owner by dragging its tab, opened beside the preview (`split:<n>`). */
 export const SPLIT_PANE = 'split'
 export const isSplitPane = (id: string) => /^split:\d+$/.test(id)
 /** The most split panes Margin shows; the bridge reads it from the UI report and refuses one more. */
