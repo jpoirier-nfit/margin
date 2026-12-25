@@ -384,6 +384,15 @@ label { color: var(--dim); white-space: nowrap; }
 .viewer-head .viewer-title { min-width: 140px; }
 .viewer-head .viewer-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-head button, .viewer-head > .dim { white-space: nowrap; flex: none; }
+/* Find in the preview (FindBar.tsx): the anchor takes no height, so the box lies over the top right of the body. */
+.find-anchor { position: relative; height: 0; z-index: 2; }
+.find-bar { position: absolute; top: 6px; right: 18px; display: flex; gap: 6px; align-items: center; max-width: calc(100% - 36px); padding: 5px 6px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); font-size: 12px; }
+.find-bar input { width: 180px; min-width: 60px; flex: 0 1 auto; }
+.find-bar .dim { white-space: nowrap; }
+.find-bar button { padding: 2px 7px; flex: none; }
+.find-bar button:disabled { opacity: .4; cursor: default; }
+::highlight(find-match) { background-color: rgba(229, 184, 92, .4); }
+::highlight(find-current) { background-color: #f5a623; color: #14171c; }
 /* git sign-in dialog */
 .modal-backdrop { position: fixed; inset: 0; z-index: var(--z-modal); background: rgba(0,0,0,.4); }
 .modal { position: fixed; z-index: calc(var(--z-modal) + 1); top: 12%; left: 50%; transform: translateX(-50%); width: min(560px, 92vw); max-height: 80vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; background: var(--ctx-bg, var(--panel)); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0,0,0,.5); }

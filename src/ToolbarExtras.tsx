@@ -58,6 +58,7 @@ const SHORTCUTS: [string, string][] = [
   ['Cmd-[', 'Back to the previous file, folder or root'],
   ['Cmd-]', 'Forward to the next file, folder or root'],
   ['Cmd-Up', 'Root the focused files pane at the folder above'],
+  ['Cmd-F', 'Preview (after a click in it): find in this file; Enter and Shift-Enter step, Esc closes'],
   ['Cmd-+, Cmd--, Cmd-0', 'Preview (after a click in it): larger, smaller, default text size; or zoom in, out, 100% on images and video'],
   ['Cmd-scroll, pinch', 'Preview: text size for text, zoom for images and video'],
   ['Scroll, Shift-scroll, drag', 'Images and video: zoom at the pointer, pan; drag pans a zoomed one (a video above its controls)'],

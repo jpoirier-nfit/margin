@@ -42,6 +42,7 @@ In Markdown, a link to another file in the open folder opens it in Margin (`#L42
 
 **Search everything.**
 One search box finds a file by name or by what's written inside it. Click a result and you land on the exact line.
+To find text in the file you are reading, click in the preview and press Cmd-F (source and rendered Markdown).
 
 <p align="center">
   <img src="docs/screenshot-search.png" alt="Margin searching for the word header across file names and file contents" width="780">
