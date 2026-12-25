@@ -160,6 +160,11 @@ ask you to connect it.
   while it is on screen: it is never saved or logged, and it is gone once you switch files or close the tab. A plain
   click on a line, in rendered Markdown or a source view, puts a small marker there; Claude sees its file and line, and
   it goes away the same way.
+- **Pictures of your panes.** Claude can take a picture of any pane on screen in Margin, web panes included, to see what
+  you see. It cannot click, type or scroll in your panes, and it never captures another app's window or the rest of the
+  screen. A pane behind another tab is not captured, and nothing is while a dialog such as Git sign-in is open. A
+  floating pane or a menu over the pane is in the picture. To stop it, turn off *Settings > What the AI sees > Let the
+  AI see my panels*; Claude can then take pictures only of the panes it opened itself.
 - **What Claude can do.** Only change what Margin shows: open a file in a tab, open a file's diff (against the
   Changes pane's base, or against a base it names, on that diff tab only: your Changes pane keeps its own), open a
   file in a pane to the right of or below the preview (at most three), and close a tab or pane it opened itself. It

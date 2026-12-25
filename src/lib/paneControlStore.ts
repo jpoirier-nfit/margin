@@ -16,6 +16,8 @@ export interface PaneRequest {
   ops: PaneOp[]
   stopOnError: boolean
   snapshot?: boolean
+  /** A snapshot of the pane with this dock id instead of the AI's split pane of `path`; `panelPicture.ts` answers it. */
+  pane?: string
 }
 
 export interface PaneReply {

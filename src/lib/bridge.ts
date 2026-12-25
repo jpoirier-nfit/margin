@@ -12,6 +12,8 @@ import { dropAiDiffUnlessOpen, getGit, selectionFor, showAiDiff, type GitState }
 import { dropMarkerUnlessShown, getLineMarker, subscribeLineMarker } from './lineMarker'
 import { isSplitPane, isTreePane, MAX_SPLIT_PANES } from './panes'
 import { dropSelectionUnlessShown } from './selection'
+import { handlePanelRequest, isPanelRequest } from './panelPicture'
+import { getSettings } from './settingsStore'
 import { handlePaneRequest, prunePanes, pushPaneReports, subscribePanes, type PaneRequest } from './paneControlStore'
 import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
 import { requestUpdateCheck } from './updateRequest'
@@ -96,6 +98,7 @@ export function bridgeSnapshot(editorDirty = noteIsDirty()) {
     marker: getLineMarker(),
     splitCap: MAX_SPLIT_PANES,
     tabCap: MAX_TABS,
+    aiPanels: getSettings().aiPanels,
   }
 }
 
@@ -190,6 +193,7 @@ export function startBridge(subscribe: (l: () => void) => () => void): () => voi
   const off = listen<DisplayRequest>('bridge-open', (e) => handleDisplay(e.payload))
   const offActivity = listen<Activity>('bridge-activity', (e) => noteActivity(e.payload))
   const offPane = listen<PaneRequest>('bridge-pane', (e) => {
+    if (isPanelRequest(e.payload)) return void handlePanelRequest(e.payload, getSettings().aiPanels, getDock())
     const root = getApp().root
     handlePaneRequest(e.payload, isAiPaneIn(root, splitPaths()))
   })

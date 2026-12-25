@@ -91,6 +91,15 @@ describe('For AI agents in Settings', () => {
     expect(invoke).not.toHaveBeenCalled()
   })
 
+  it('has the switch that lets the AI see the panels, on by default and off once turned off', async () => {
+    const { setAiPanels } = await import('./lib/settingsStore')
+    const box = () => /<input type="checkbox"([^>]*)\/><span>Let the AI see my panels/.exec(render(<SettingsMenu onShowHidden={() => {}} />))?.[1]
+    expect(box()).toContain('checked')
+    setAiPanels(false)
+    expect(box()).toBe('')
+    setAiPanels(true)
+  })
+
   it('the explanation says what the prompt is for and holds no path or token', () => {
     expect(AGENT_PROMPT_HELP).toMatch(/display/)
     expect(AGENT_PROMPT_HELP).toMatch(/Connect AI agent/)

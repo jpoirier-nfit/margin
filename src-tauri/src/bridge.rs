@@ -86,6 +86,10 @@ pub struct UiState {
     /// hidden one, to close; the owner's tabs are never closed for the AI.
     #[serde(default)]
     pub tab_cap: usize,
+    /// The owner's setting "Let the AI see my panels": `margin_pane_snapshot` takes any visible pane by id. Off when
+    /// not reported.
+    #[serde(default)]
+    pub ai_panels: bool,
 }
 
 /// One preview tab. `kind` is `file`, `diff`, `note` or `other`; `opened_by` is `ai` or `user`.
@@ -552,14 +556,14 @@ Show, do not paste:
 - a tab or pane of yours, when done: margin_close_my_tab
 - a Margin update check: margin_check_for_updates
 
-In a split pane you opened, point at what you mean: margin_pane_scroll, margin_pane_highlight, margin_pane_draw, \
-margin_pane_batch, margin_pane_read to read it back, margin_pane_snapshot for a PNG. Results are Margin's pane model (lines, scroll, overlays), not \
+In a split pane you opened, point with margin_pane_scroll, margin_pane_highlight, margin_pane_draw, \
+margin_pane_batch, margin_pane_read to read back, margin_pane_snapshot for a PNG, also of any visible pane. Results are Margin's pane model (lines, scroll, overlays), not \
 pixels; owner_scrolled says the owner scrolled it. Line overlays show only in view source (Markdown opens rendered: \
 not_shown). Change the file with your own tools; notices name dropped overlays. At most {pane_actions} pane actions a \
 minute, apart from the display actions.
 
-Cached, maybe old: recent_changed (recent_stale, recent_age_ms, recent_truncated), the branch (git.stale), \
-the notes list (stale, age_ms).
+Maybe old: recent_changed (recent_stale, recent_age_ms, recent_truncated), the branch (git.stale), \
+the notes (stale, age_ms).
 
 Limits: no tool writes a file. At most {DISPLAY_ACTIONS_PER_MINUTE} display actions a minute. Display results \
 are requests: the UI checks again and may refuse, so read margin_get_state to see what it shows. \
@@ -1786,7 +1790,7 @@ mod tests {
         ("margin_pane_draw", true, &["path"], &["action", "id", "shape", "anchor", "points", "colour", "width", "text"]),
         ("margin_pane_batch", true, &["path", "ops"], &["stop_on_error"]),
         ("margin_pane_read", false, &["path"], &["from_line", "to_line", "max_bytes"]),
-        ("margin_pane_snapshot", false, &["path"], &[]),
+        ("margin_pane_snapshot", false, &[], &["path", "pane"]),
     ];
 
     /// The pane tools that drive the AI's split pane: display actions on their own budget, whose results are the pane

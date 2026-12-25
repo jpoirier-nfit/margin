@@ -21,7 +21,8 @@ vi.mock('./api', () => ({
     gitCancelRepoScan: async () => undefined,
   },
 }))
-vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+// Hoisted: the bridge loads the settings store, which reads localStorage as it is imported.
+vi.hoisted(() => vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} }))
 
 import { MarkdownView } from '../panes/MarkdownView'
 import { SourceLineMark } from '../panes/LineMark'
