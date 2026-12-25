@@ -3,11 +3,12 @@ import Markdown, { defaultUrlTransform, type UrlTransform } from 'react-markdown
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
-import { rehypeSourceLines } from '../lib/lineMarkerDom'
+import { rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
 import { localImageUrl } from '../lib/localImage'
 import { remoteImageUrl } from '../lib/remoteImage'
 import { useApp } from '../lib/store'
+import { CodeBlock } from './CodeBlock'
 import { RenderedLineMark } from './LineMark'
 
 /** A web image stays a placeholder until clicked, so opening a file never contacts its image hosts. */
@@ -128,6 +129,7 @@ export function MarkdownView({ text, path, root, className = 'markdown', lineMar
       urlTransform={urlTransform}
       components={{
         a: ({ href, id, children }) => <MdLink href={href} id={id} from={path} root={root} container={box}>{children}</MdLink>,
+        pre: ({ node, ...pre }) => <CodeBlock {...pre} text={node ? textOf(node) : ''} />,
         img: ({ src, alt, title }) => {
           const url = remoteImageUrl(typeof src === 'string' ? src : undefined)
           if (url) return <RemoteImage key={url} url={url} alt={alt} title={title} />

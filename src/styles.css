@@ -357,8 +357,11 @@ label { color: var(--dim); white-space: nowrap; }
    Table images are left out: a percentage max-width would let their cells collapse. */
 .markdown { --prose: 860px; font-size: calc(var(--preview-font, 12px) * 14.5 / 12); line-height: 1.65; }
 .markdown > * { max-width: var(--prose); margin-inline: auto; }
-.markdown > pre, .markdown > table { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
-.markdown > pre { overflow: auto; }
+.markdown > .code-block, .markdown > table { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
+/* The copy button shows while the pointer or the focus is on its block, so it does not cover a long first line. */
+.code-block { position: relative; }
+.copy-code { position: absolute; top: 6px; right: 6px; padding: 1px 8px; font-size: 11px; opacity: 0; user-select: none; -webkit-user-select: none; }
+.code-block:hover .copy-code, .copy-code:focus-visible, .copy-code.noted { opacity: 1; }
 .markdown > :not(table) img { max-width: 100%; height: auto; }
 .markdown pre code { font-size: calc(var(--preview-font, 12px) * 12.5 / 12); line-height: 1.55; }
 .markdown th { text-align: left; }
