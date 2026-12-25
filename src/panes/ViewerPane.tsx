@@ -1,5 +1,5 @@
 import hljs from 'highlight.js/lib/common'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { dropLinkRequests } from '../lib/followLink'
@@ -11,6 +11,7 @@ import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
 import { checkPdf, pdfWrapper, useMediaPath, type PdfCheck } from '../lib/previewAccess'
 import { GitTabs, useDiffShown } from './DiffView'
+import { FindBar, isFindKey } from './FindBar'
 import { SourceLineMark } from './LineMark'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
@@ -28,7 +29,7 @@ const LANG: Record<string, string> = {
 
 /** `fileLines` says the text shown is the file's own text line for line (not pretty-printed): only then can a selection
  *  in it report line numbers (`data-file-lines`, read by `selectionDom.ts`). */
-function Code({ text, path, fileLines = true }: { text: string; path: string; fileLines?: boolean }) {
+export function Code({ text, path, fileLines = true }: { text: string; path: string; fileLines?: boolean }) {
   const html = useMemo(() => {
     if (!canHighlight(text.length)) return null
     const ext = extOf(path).replace(/^\./, '')
@@ -259,6 +260,21 @@ export function ViewerPane() {
     if (path) api.stat(path).then(setMeta).catch(() => setMeta(null))
   }, [path, rev])
 
+  // Find covers one file: another file or the note editor closes it. 0 is closed; each Cmd-F counts up.
+  const [find, setFind] = useState(0)
+  useEffect(() => setFind(0), [path, editing])
+  const closeFind = () => {
+    setFind(0)
+    scroll.ref.current?.focus({ preventScroll: true })
+  }
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!path) return
+    if (!editing && isFindKey(e.nativeEvent)) setFind((n) => n + 1)
+    else if (find > 0 && e.key === 'Escape' && !e.defaultPrevented) closeFind()
+    else if (!previewZoomKey(e.nativeEvent, path, zoomTarget)) return
+    e.preventDefault()
+  }
+
   if (!path)
     return (
       <div className="viewer">
@@ -268,7 +284,7 @@ export function ViewerPane() {
       </div>
     )
   return (
-    <div className="viewer" onKeyDown={(e) => previewZoomKey(e.nativeEvent, path, zoomTarget) && e.preventDefault()}>
+    <div className="viewer" onKeyDown={onKeyDown}>
       <PinBar />
       <ViewerTabs />
       <div className="viewer-head">
@@ -290,6 +306,7 @@ export function ViewerPane() {
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
         <button onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
+      {find > 0 && !editing && <FindBar key={path} body={scroll.ref} focus={find} onClose={closeFind} />}
       <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path} tabIndex={-1}>
         {editing && app.root ? (
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />
