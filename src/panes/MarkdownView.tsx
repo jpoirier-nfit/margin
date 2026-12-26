@@ -1,12 +1,13 @@
 import type { Element } from 'hast'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import Markdown, { defaultUrlTransform, type UrlTransform } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
 import { rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
-import { localImageUrl } from '../lib/localImage'
+import { useFileRev } from '../lib/fileRev'
+import { localImagePath, localImageUrl } from '../lib/localImage'
 import { remoteImageUrl } from '../lib/remoteImage'
 import { useApp } from '../lib/store'
 import { CodeBlock } from './CodeBlock'
@@ -24,15 +25,19 @@ function RemoteImage({ url, alt, title }: { url: string; alt?: string; title?: s
 }
 
 /** An image on disk: its src resolves against the viewed file and loads through the asset protocol only when
- *  `localImageUrl` allows it; until then, and when refused, the img has no src (alt text only). */
-function LocalImage({ src, from, root, alt, title }: { src?: string; from: string | null; root: string | null; alt?: string; title?: string }) {
+ *  `localImageUrl` allows it; until then, and when refused, the img has no src (alt text only). When the image changes on
+ *  disk it loads again under a new address, and the old picture stays until then so the page keeps its height. */
+export function LocalImage({ src, from, root, alt, title }: { src?: string; from: string | null; root: string | null; alt?: string; title?: string }) {
+  const app = useApp()
+  const rev = useFileRev(localImagePath(src, from, root), app.tick, app.changed)
+  const [opened] = useState(() => Date.now())
   const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => setUrl(null), [src, from, root])
   useEffect(() => {
     let live = true
-    setUrl(null)
-    void localImageUrl(src, from, root).then((u) => { if (live) setUrl(u) })
+    void localImageUrl(src, from, root).then((u) => { if (live) setUrl(u && `${u}?v=${opened}-${rev}`) })
     return () => { live = false }
-  }, [src, from, root])
+  }, [src, from, root, rev, opened])
   return url ? <img src={url} alt={alt} title={title} /> : <img alt={alt} title={title} />
 }
 
@@ -121,6 +126,19 @@ function PendingHeading({ path, container }: { path: string | null; container: R
   return null
 }
 
+/** The elements Markdown renders as. Made once per file, not per text: new functions would make React build every
+ *  paragraph and image again on each reload, and the page would lose its height and scroll position meanwhile. */
+export const markdownComponents = (path: string | null, root: string | null, box: RefObject<HTMLElement | null>): Components => ({
+  a: ({ href, id, children }) => <MdLink href={href} id={id} from={path} root={root} container={box}>{children}</MdLink>,
+  p: ({ node, ...p }) => <p {...p} className={isLoneImage(node) ? 'lone-image' : undefined} />,
+  pre: ({ node, ...pre }) => <CodeBlock {...pre} text={node ? textOf(node) : ''} />,
+  img: ({ src, alt, title }) => {
+    const url = remoteImageUrl(typeof src === 'string' ? src : undefined)
+    if (url) return <RemoteImage key={url} url={url} alt={alt} title={title} />
+    return <LocalImage src={typeof src === 'string' ? src : undefined} from={path} root={root} alt={alt} title={title} />
+  },
+})
+
 /**
  * Rendered Markdown in its `.markdown` box. `path` is the file shown (null when unknown) and `root` the open folder:
  * relative links resolve against the file's folder and open only through `openFile` after the root check in
@@ -129,26 +147,18 @@ function PendingHeading({ path, container }: { path: string | null; container: R
  */
 export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean }) {
   const box = useRef<HTMLDivElement>(null)
+  const components = useMemo(() => markdownComponents(path, root, box), [path, root])
   const body = useMemo(() => (
     <Markdown
       remarkPlugins={[remarkGfm]}
       rehypePlugins={lineMarks ? [rehypeHeadingIds, rehypeSourceLines] : [rehypeHeadingIds]}
       remarkRehypeOptions={{ clobberPrefix: FOOTNOTE_ID_PREFIX }}
       urlTransform={urlTransform}
-      components={{
-        a: ({ href, id, children }) => <MdLink href={href} id={id} from={path} root={root} container={box}>{children}</MdLink>,
-        p: ({ node, ...p }) => <p {...p} className={isLoneImage(node) ? 'lone-image' : undefined} />,
-        pre: ({ node, ...pre }) => <CodeBlock {...pre} text={node ? textOf(node) : ''} />,
-        img: ({ src, alt, title }) => {
-          const url = remoteImageUrl(typeof src === 'string' ? src : undefined)
-          if (url) return <RemoteImage key={url} url={url} alt={alt} title={title} />
-          return <LocalImage src={typeof src === 'string' ? src : undefined} from={path} root={root} alt={alt} title={title} />
-        },
-      }}
+      components={components}
     >
       {text}
     </Markdown>
-  ), [text, path, root, lineMarks])
+  ), [text, components, lineMarks])
   return (
     <div className={className} ref={box}>
       {body}

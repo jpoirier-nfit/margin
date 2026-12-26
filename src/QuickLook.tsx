@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Body } from './panes/ViewerPane'
+import { useFileRev } from './lib/fileRev'
 import { baseName } from './lib/pins'
 import { isTextEntry } from './lib/keys'
 import { useApp } from './lib/store'
 
 /** Space toggles a large preview of the selected file; Escape, Space or a backdrop click closes it. */
 export function QuickLook() {
-  const { selected } = useApp()
+  const { selected, tick, changed } = useApp()
   const [open, setOpen] = useState(false)
+  const rev = useFileRev(open ? selected : null, tick, changed)
+  const opened = useMemo(() => Date.now(), [open, selected])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -31,7 +34,7 @@ export function QuickLook() {
           <span className="dim ellipsis">{selected}</span>
         </div>
         <div className="quicklook-body">
-          <Body path={selected} rev={0} />
+          <Body path={selected} rev={rev} opened={opened} />
         </div>
       </div>
     </div>

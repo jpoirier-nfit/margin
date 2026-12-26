@@ -48,6 +48,37 @@ describe('NoteSaver', () => {
     expect(saver.dirty).toBe(false)
   })
 
+  it('does not take its own save for a change on disk, before or during the check', async () => {
+    const { saver, writes } = harness()
+    saver.edit('ab')
+    void saver.save()
+    const during = saver.changedOnDisk(async () => 2) // the disk has the new time before the save has answered
+    writes[0].done.resolve(2)
+    expect(await during).toBe(false)
+
+    let asked = 0
+    const across = saver.changedOnDisk(async () => {
+      if (asked++ === 0) {
+        saver.edit('abc')
+        void saver.save()
+        setTimeout(() => writes[1].done.resolve(3), 0)
+        return 2
+      }
+      return 3
+    })
+    expect(await across).toBe(false)
+    expect(asked).toBe(2)
+  })
+
+  it('sees a change someone else made, and keeps the unsaved text', async () => {
+    const { saver, writes } = harness()
+    saver.edit('mine')
+    expect(await saver.changedOnDisk(async () => 5)).toBe(true)
+    expect(saver.text).toBe('mine')
+    expect(saver.dirty).toBe(true)
+    expect(writes).toHaveLength(0)
+  })
+
   it('never runs two writes at once', async () => {
     const { saver, writes } = harness()
     saver.edit('x')
