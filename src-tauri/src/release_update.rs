@@ -1,6 +1,8 @@
 //! Updating a downloaded copy of Margin from the latest published GitHub release.
 //!
-//! The release is read from GitHub's public API without a token, its .dmg is checked against the
+//! The release is read from GitHub's API without a token first; when GitHub refuses that (a private
+//! repository answers 404), the owner's signed-in `gh` makes the same request (`Fallback`). Either
+//! way, its .dmg is checked against the
 //! `.sha256` file published next to it, and the app inside is verified, staged next to the running
 //! bundle and swapped in atomically. The previous copy goes to `previous/Margin.app` in the state dir,
 //! where `scripts/rollback.sh` also looks. Network access and the system tools (`hdiutil`, `ditto`,
@@ -67,6 +69,67 @@ impl fmt::Display for NetError {
 /// HTTPS GETs. `get` writes at most `limit` bytes of the body to `out` and returns how many it wrote.
 pub trait Net {
     fn get(&self, url: &str, kind: Kind, limit: u64, out: &mut dyn Write) -> Result<u64, NetError>;
+}
+
+/// Tries `anon`, the request without a token, first; only when GitHub refuses it (401, 403 or 404, as
+/// for a private repository) does it ask `signed_in`, the owner's `gh`. What either returns goes through
+/// the same checks: `install` verifies the checksum, the bundle and its code signature whichever answered.
+pub struct Fallback<A, B> {
+    pub anon: A,
+    pub signed_in: B,
+}
+
+impl<A: Net, B: Net> Net for Fallback<A, B> {
+    fn get(&self, url: &str, kind: Kind, limit: u64, out: &mut dyn Write) -> Result<u64, NetError> {
+        match self.anon.get(url, kind, limit, out) {
+            // A status comes before any body, so `out` is still empty here.
+            Err(NetError::Status(code @ (401 | 403 | 404))) => self.signed_in.get(url, kind, limit, out).map_err(|e| match e {
+                NetError::Other(msg) => NetError::Other(format!("GitHub answered {code} without a sign-in, and {msg}")),
+                status => status,
+            }),
+            other => other,
+        }
+    }
+}
+
+pub const GH_MISSING: &str = "the GitHub CLI (gh) was not found in /opt/homebrew/bin or /usr/local/bin. \
+                              Install it with Homebrew and run gh auth login in Terminal, then try again";
+pub const GH_SIGNED_OUT: &str = "the GitHub CLI (gh) is not signed in. Run gh auth login in Terminal, then try again";
+
+/// The `gh` arguments that fetch `url` signed in: the latest-release API call, or `gh release download`
+/// of one of a release's two files to standard output. Any other URL is refused, so `gh` only ever runs
+/// in one of these two forms, with a tag and file name of the strict shapes `select_assets` accepts.
+pub fn gh_args(url: &str, kind: Kind) -> Result<Vec<String>, NetError> {
+    let refuse = || NetError::Other("Margin does not ask gh for that address".into());
+    match kind {
+        Kind::Api if url == API_URL => Ok(vec!["api".into(), format!("repos/{REPO}/releases/latest")]),
+        Kind::Asset => {
+            let prefix = format!("https://github.com/{REPO}/releases/download/");
+            let rest = url.strip_prefix(prefix.as_str()).ok_or_else(refuse)?;
+            let (tag, name) = rest.split_once('/').ok_or_else(refuse)?;
+            let version = Version::parse_tag(tag).ok_or_else(refuse)?;
+            let dmg = dmg_name(version);
+            let sum = format!("{dmg}.sha256");
+            if name != dmg.as_str() && name != sum.as_str() {
+                return Err(refuse());
+            }
+            Ok(["release", "download", tag, "--repo", REPO, "--pattern", name, "--output", "-"].map(String::from).to_vec())
+        }
+        Kind::Api => Err(refuse()),
+    }
+}
+
+/// What a failed `gh` run means, from its standard error: a missing release or file is a 404, a
+/// signed-out `gh` says so, anything else is told as gh said it.
+pub fn gh_failure(stderr: &str) -> NetError {
+    let s = stderr.trim();
+    if s.contains("HTTP 404") || s.contains("release not found") || s.contains("no assets match") {
+        NetError::Status(404)
+    } else if s.contains("gh auth login") || s.contains("not logged in") {
+        NetError::Other(GH_SIGNED_OUT.into())
+    } else {
+        NetError::Other(format!("gh failed: {}", s.chars().take(300).collect::<String>()))
+    }
 }
 
 /// The system tools an install runs.
@@ -1437,6 +1500,106 @@ mod tests {
         assert!(check(&net, v("0.2.0")).unwrap_err().contains("timed out"));
         let big = vec![b' '; MAX_API_BYTES as usize + 1];
         assert!(check(&fake_api(big), v("0.2.0")).is_err());
+    }
+
+    #[test]
+    fn check_tries_without_a_token_first_and_asks_gh_only_when_refused() {
+        let s = Session::new();
+        // Public: gh is never asked.
+        let public = Fallback { anon: fake_api(good_json("v0.3.0")), signed_in: FakeNet::default() };
+        assert!(check(&s, &public, v("0.2.0")).unwrap().newer);
+        assert!(public.signed_in.calls.borrow().is_empty());
+        // Private: GitHub refuses the request without a token, gh answers.
+        for code in [401, 403, 404] {
+            let mut anon = FakeNet::default();
+            anon.bodies.insert(API_URL.to_string(), Err(NetError::Status(code)));
+            let private = Fallback { anon, signed_in: fake_api(good_json("v0.3.0")) };
+            assert!(check(&s, &private, v("0.2.0")).unwrap().newer, "{code}");
+            assert_eq!(private.anon.calls.borrow().len(), 1);
+            assert_eq!(private.signed_in.calls.borrow().len(), 1);
+        }
+        // Other failures are not retried through gh.
+        for e in [NetError::Status(500), NetError::Other("timed out".into())] {
+            let mut anon = FakeNet::default();
+            anon.bodies.insert(API_URL.to_string(), Err(e));
+            let net = Fallback { anon, signed_in: fake_api(good_json("v0.3.0")) };
+            assert!(check(&s, &net, v("0.2.0")).is_err());
+            assert!(net.signed_in.calls.borrow().is_empty());
+        }
+        // Neither has a release: still "no release".
+        let none = Fallback { anon: FakeNet::default(), signed_in: FakeNet::default() };
+        assert!(check(&s, &none, v("0.2.0")).unwrap_err().contains("No release"));
+    }
+
+    #[test]
+    fn a_missing_or_signed_out_gh_says_what_to_do() {
+        let s = Session::new();
+        for (msg, want) in [(GH_MISSING, "was not found"), (GH_SIGNED_OUT, "not signed in")] {
+            let mut gh = FakeNet::default();
+            gh.bodies.insert(API_URL.to_string(), Err(NetError::Other(msg.into())));
+            let err = check(&s, &Fallback { anon: FakeNet::default(), signed_in: gh }, v("0.2.0")).unwrap_err();
+            assert!(err.contains("GitHub answered 404 without a sign-in") && err.contains(want) && err.contains("gh auth login"), "{err}");
+        }
+    }
+
+    fn private(c: &Case) -> Fallback<FakeNet, FakeNet> {
+        Fallback { anon: FakeNet::default(), signed_in: FakeNet { bodies: c.net.bodies.clone(), ..FakeNet::default() } }
+    }
+
+    #[test]
+    fn an_install_through_gh_is_verified_the_same_way() {
+        let c = case("");
+        let net = private(&c);
+        install(&net, &c.tools, &c.release, &c.paths, &|_| {}).unwrap();
+        assert_eq!(c.dest_version(), "binary 0.3.0");
+        assert_eq!(c.log(), ["attach", "copy", "detach", "codesign", "xattr"]);
+        assert_eq!((net.anon.calls.borrow().len(), net.signed_in.calls.borrow().len()), (2, 2));
+        assert!(c.clean());
+
+        let mut c = case("");
+        let url = c.release.sum.url.clone();
+        c.net.bodies.insert(url, Ok(format!("{}  {}\n", sha256_hex(b"something else"), c.release.dmg.name).into_bytes()));
+        let err = install(&private(&c), &c.tools, &c.release, &c.paths, &|_| {}).unwrap_err();
+        assert_untouched(&c, &err, "does not match its checksum");
+        assert!(c.log().is_empty());
+
+        let c = case("codesign");
+        let err = install(&private(&c), &c.tools, &c.release, &c.paths, &|_| {}).unwrap_err();
+        assert_untouched(&c, &err, "codesign failed");
+    }
+
+    #[test]
+    fn gh_runs_only_in_its_two_fixed_forms() {
+        assert_eq!(gh_args(API_URL, Kind::Api).unwrap(), ["api", "repos/jpoirier-nfit/margin/releases/latest"]);
+        for name in ["Margin_0.3.0_universal.dmg", "Margin_0.3.0_universal.dmg.sha256"] {
+            assert_eq!(gh_args(&download_url("v0.3.0", name), Kind::Asset).unwrap(),
+                ["release", "download", "v0.3.0", "--repo", REPO, "--pattern", name, "--output", "-"]);
+        }
+        for (url, kind) in [
+            (API_URL.to_string(), Kind::Asset),
+            (download_url("v0.3.0", "Margin_0.3.0_universal.dmg"), Kind::Api),
+            ("https://api.github.com/repos/jpoirier-nfit/margin/releases".to_string(), Kind::Api),
+            (download_url("v0.3.0", "Margin_0.3.1_universal.dmg"), Kind::Asset),
+            (download_url("v0.3.0", "Margin_0.3.0_universal.app.tar.gz"), Kind::Asset),
+            (download_url("v0.3.0", "*"), Kind::Asset),
+            (download_url("v0.3.0", "../Margin_0.3.0_universal.dmg"), Kind::Asset),
+            (download_url("v0.3.0", "x/Margin_0.3.0_universal.dmg"), Kind::Asset),
+            (download_url("0.3.0", "Margin_0.3.0_universal.dmg"), Kind::Asset),
+            (download_url("--repo", "Margin_0.3.0_universal.dmg"), Kind::Asset),
+            ("https://github.com/someone/margin/releases/download/v0.3.0/Margin_0.3.0_universal.dmg".to_string(), Kind::Asset),
+            ("https://evil.example/x".to_string(), Kind::Asset),
+        ] {
+            assert!(gh_args(&url, kind).is_err(), "{url} {kind:?}");
+        }
+    }
+
+    #[test]
+    fn gh_failures_are_read() {
+        assert_eq!(gh_failure("gh: Not Found (HTTP 404)\n"), NetError::Status(404));
+        assert_eq!(gh_failure("release not found"), NetError::Status(404));
+        assert_eq!(gh_failure("no assets match the file pattern"), NetError::Status(404));
+        assert_eq!(gh_failure("To get started with GitHub CLI, please run:  gh auth login"), NetError::Other(GH_SIGNED_OUT.into()));
+        assert_eq!(gh_failure(" boom \n"), NetError::Other("gh failed: boom".into()));
     }
 
     #[test]

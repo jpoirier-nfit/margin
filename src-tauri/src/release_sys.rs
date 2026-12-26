@@ -1,14 +1,124 @@
-//! The real network client and system tools behind `release_update`'s `Net` and `Tools`. Every
-//! request is an unauthenticated https GET to GitHub, and every tool runs from `/usr/bin` with its
-//! arguments passed one by one, never through a shell built from data.
+//! The real network clients and system tools behind `release_update`'s `Net` and `Tools`. A request
+//! is first an unauthenticated https GET to GitHub; when GitHub refuses it, the owner's `gh` (at a fixed
+//! path) makes it signed in, so Margin never holds a token. Every tool runs from a fixed absolute path
+//! with its arguments passed one by one, never through a shell built from data.
 
-use crate::release_update::{self, Answer, Kind, Net, NetError, Tools};
+use crate::release_update::{self, Answer, Fallback, Kind, Net, NetError, Tools};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
+
+/// GitHub as the updater reaches it: without a token first, then through the owner's signed-in `gh`.
+pub fn github() -> Fallback<Http, GhCli> {
+    Fallback { anon: Http::new(), signed_in: GhCli::new() }
+}
+
+/// Where Margin looks for `gh`: an app opened from Finder has no Homebrew PATH, so only these.
+pub const GH_PATHS: &[&str] = &["/opt/homebrew/bin/gh", "/usr/local/bin/gh"];
+
+/// The owner's `gh`, signed in. It makes the request itself, so Margin never sees, stores or passes a
+/// token; it runs with the fixed arguments `release_update::gh_args` allows and no shell.
+pub struct GhCli {
+    paths: Vec<PathBuf>,
+}
+
+impl GhCli {
+    pub fn new() -> GhCli {
+        GhCli::at(GH_PATHS.iter().map(|p| PathBuf::from(*p)).collect())
+    }
+
+    /// Looks for `gh` at `paths`, in order.
+    pub fn at(paths: Vec<PathBuf>) -> GhCli {
+        GhCli { paths }
+    }
+
+    fn command(gh: &Path) -> Command {
+        let mut cmd = Command::new(gh);
+        cmd.env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("NO_COLOR", "1");
+        cmd
+    }
+}
+
+impl Net for GhCli {
+    fn get(&self, url: &str, kind: Kind, limit: u64, out: &mut dyn Write) -> Result<u64, NetError> {
+        let args = release_update::gh_args(url, kind)?;
+        let gh = self.paths.iter().find(|p| p.is_file()).ok_or_else(|| NetError::Other(release_update::GH_MISSING.into()))?;
+        if run(GhCli::command(gh).args(["auth", "status", "--hostname", "github.com"]), "gh auth status", QUICK).is_err() {
+            return Err(NetError::Other(release_update::GH_SIGNED_OUT.into()));
+        }
+        let time = match kind {
+            Kind::Api => Duration::from_secs(60),
+            Kind::Asset => Duration::from_secs(30 * 60),
+        };
+        stream(GhCli::command(gh).args(&args), limit, time, out)
+    }
+}
+
+/// Runs `cmd`, copying at most `limit` bytes of its standard output to `out`, and stops it when it
+/// writes more or runs longer than `time`. A failure is read from its standard error.
+fn stream(cmd: &mut Command, limit: u64, time: Duration, out: &mut dyn Write) -> Result<u64, NetError> {
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| NetError::Other(format!("could not run gh: {e}")))?;
+    let mut stdout = child.stdout.take().ok_or_else(|| NetError::Other("could not read gh's output".into()))?;
+    let mut stderr = child.stderr.take();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(s) = stderr.as_mut() {
+            let _ = s.take(64 * 1024).read_to_string(&mut text);
+        }
+        text
+    });
+    let child = Arc::new(Mutex::new(child));
+    let (done, wait) = mpsc::channel::<()>();
+    let watchdog = {
+        let child = Arc::clone(&child);
+        std::thread::spawn(move || {
+            let late = matches!(wait.recv_timeout(time), Err(mpsc::RecvTimeoutError::Timeout));
+            if late {
+                kill(&child);
+            }
+            late
+        })
+    };
+    let copied = release_update::copy_limited(&mut stdout, out, limit);
+    drop(stdout);
+    if copied.is_err() {
+        kill(&child);
+    }
+    let status = loop {
+        match child.lock().map(|mut c| c.try_wait()) {
+            Ok(Ok(Some(status))) => break Some(status),
+            Ok(Ok(None)) => std::thread::sleep(Duration::from_millis(50)),
+            _ => break None,
+        }
+    };
+    let _ = done.send(());
+    let late = watchdog.join().unwrap_or(false);
+    let err = reader.join().unwrap_or_default();
+    if late {
+        return Err(NetError::Other(format!("gh took longer than {} seconds and was stopped", time.as_secs())));
+    }
+    let n = copied.map_err(|e| NetError::Other(format!("the download stopped ({e})")))?;
+    match status {
+        Some(s) if s.success() => Ok(n),
+        Some(_) => Err(release_update::gh_failure(&err)),
+        None => Err(NetError::Other("could not wait for gh".into())),
+    }
+}
+
+fn kill(child: &Mutex<std::process::Child>) {
+    if let Ok(mut c) = child.lock() {
+        let _ = c.kill();
+    }
+}
 
 /// HTTPS through rustls with the system's trust store; no proxy, no cookies, no token, and redirects
 /// followed only to the hosts `Kind` allows.
@@ -345,6 +455,56 @@ mod tests {
         let err = run(Command::new("/bin/sh").args(["-c", "echo nope >&2; exit 3"]), "Failing", QUICK).unwrap_err();
         assert_eq!(err, "Failing failed: nope");
         assert!(run(&mut Command::new("/usr/bin/true"), "True", QUICK).is_ok());
+    }
+
+    /// A stand-in `gh` in `dir`: a script that records its arguments in `dir/args`, answers `auth status`
+    /// with `auth_exit` and prints `dir/body` for anything else.
+    fn fake_gh(dir: &Path, auth_exit: u8) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let gh = dir.join("gh");
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{d}/args'\nif [ \"$1\" = auth ]; then\n  [ {auth_exit} = 0 ] || echo 'You are not logged into any GitHub hosts. To log in, run: gh auth login' >&2\n  exit {auth_exit}\nfi\ncat '{d}/body'\n",
+            d = dir.display()
+        );
+        fs::write(&gh, script).unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        gh
+    }
+
+    #[test]
+    fn gh_fetches_signed_in_with_fixed_arguments() {
+        let t = tempfile::tempdir().unwrap();
+        let gh = fake_gh(t.path(), 0);
+        fs::write(t.path().join("body"), "{\"answer\":1}").unwrap();
+        let cli = GhCli::at(vec![t.path().join("missing/gh"), gh]);
+        let mut out = Vec::new();
+        assert_eq!(cli.get(ru::API_URL, Kind::Api, 1024, &mut out).unwrap(), 12);
+        assert_eq!(out, b"{\"answer\":1}");
+        let url = ru::download_url("v0.3.0", "Margin_0.3.0_universal.dmg");
+        let mut out = Vec::new();
+        cli.get(&url, Kind::Asset, 1024, &mut out).unwrap();
+        assert_eq!(out, b"{\"answer\":1}");
+        assert_eq!(
+            fs::read_to_string(t.path().join("args")).unwrap(),
+            "auth status --hostname github.com\napi repos/jpoirier-nfit/margin/releases/latest\n\
+             auth status --hostname github.com\nrelease download v0.3.0 --repo jpoirier-nfit/margin --pattern Margin_0.3.0_universal.dmg --output -\n"
+        );
+        assert!(cli.get(ru::API_URL, Kind::Api, 5, &mut Vec::new()).is_err(), "the limit holds");
+        assert!(cli.get("https://evil.example/x", Kind::Asset, 1024, &mut Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_missing_or_signed_out_gh_is_explained() {
+        let t = tempfile::tempdir().unwrap();
+        let none = GhCli::at(vec![t.path().join("nope/gh")]);
+        assert_eq!(none.get(ru::API_URL, Kind::Api, 1024, &mut Vec::new()).unwrap_err(), NetError::Other(ru::GH_MISSING.into()));
+        let gh = fake_gh(t.path(), 1);
+        fs::write(t.path().join("body"), "should not be read").unwrap();
+        let mut out = Vec::new();
+        let err = GhCli::at(vec![gh]).get(ru::API_URL, Kind::Api, 1024, &mut out).unwrap_err();
+        assert_eq!(err, NetError::Other(ru::GH_SIGNED_OUT.into()));
+        assert!(out.is_empty());
+        assert_eq!(fs::read_to_string(t.path().join("args")).unwrap(), "auth status --hostname github.com\n", "nothing is fetched signed out");
     }
 
     #[test]
