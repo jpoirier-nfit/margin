@@ -202,13 +202,14 @@ function PdfBody({ path, rev, zoom, onText, onMedia }: { path: string; rev: numb
 }
 
 /** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. `onText` gets each text
- *  load and `onMedia` a framed PDF, which loads no text. */
-export function Body({ path, rev, zoom = false, onText, onMedia }: { path: string; rev: number; zoom?: boolean; onText?: OnText; onMedia?: () => void }) {
+ *  load and `onMedia` a framed PDF, which loads no text. `opened` is when the file was opened here: `rev` does not count
+ *  changes made while another file was shown, and WebKit may still hold the old picture for an address used before. */
+export function Body({ path, rev, opened, zoom = false, onText, onMedia }: { path: string; rev: number; opened?: number; zoom?: boolean; onText?: OnText; onMedia?: () => void }) {
   const kind = kindOf(path)
   const named = useMediaPath(path, kind === 'image' || kind === 'video' || kind === 'audio', rev)
   if (named === null) return <div className="empty">Loading…</div>
   if (named === false) return <div className="empty">This file cannot be shown.</div>
-  const src = `${api.assetUrl(named)}?v=${rev}`
+  const src = `${api.assetUrl(named)}?v=${opened ? `${opened}-` : ''}${rev}`
   if (zoom && (kind === 'image' || kind === 'video')) return <ZoomMedia path={path} src={src} type={kind} />
   switch (kind) {
     case 'image':
@@ -247,6 +248,7 @@ export function ViewerPane() {
   const path = app.selected
   const [meta, setMeta] = useState<Entry | null>(null)
   const rev = useFileRev(path, app.tick, app.changed)
+  const opened = useMemo(() => Date.now(), [path])
   const scroll = useTabScroll(path)
   const editing = path !== null && app.editPath === path && app.root !== null
   const zoomTarget = viewerZoomTarget(path, editing, useDiffShown(path))
@@ -312,7 +314,7 @@ export function ViewerPane() {
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />
         ) : (
           <GitTabs path={path} rev={rev}>
-            <Body key={path} path={path} rev={rev} zoom />
+            <Body key={path} path={path} rev={rev} opened={opened} zoom />
           </GitTabs>
         )}
       </div>

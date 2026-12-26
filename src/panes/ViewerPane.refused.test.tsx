@@ -18,3 +18,9 @@ it('names the canonical path the backend allowed, not the path in the tree', () 
   const html = renderToStaticMarkup(<Body path="/r/link.png" rev={2} />)
   expect(html).toContain('src="asset://localhost//real/r/link.png?v=2"')
 })
+
+it('opening an image again uses a new address, so a change made while it was closed shows', () => {
+  const at = (opened: number) => renderToStaticMarkup(<Body path="/r/link.png" rev={0} opened={opened} />)
+  expect(at(7)).toContain('src="asset://localhost//real/r/link.png?v=7-0"')
+  expect(at(8)).toContain('src="asset://localhost//real/r/link.png?v=8-0"')
+})

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Stands in for React's state and effect hooks, as in ViewerPane.effects.test.tsx: an effect runs after a render whose
 // dependencies changed.
@@ -10,6 +10,7 @@ const hooks = vi.hoisted(() => {
   let effectSlot = 0
   return {
     reset() {
+      for (const e of effects) e.cleanup?.()
       states = []
       effects = []
       pending = []
@@ -52,7 +53,7 @@ vi.mock('./api', () => ({
   },
 }))
 
-const { useFileRev } = await import('./fileRev')
+const { POLL_MS, useFileRev } = await import('./fileRev')
 const { BATCH_CAP } = await import('./gitCache')
 
 const NOTE = '/dev/tassadar/ledger/standup/today.md'
@@ -128,6 +129,52 @@ describe('an open file that is rewritten on disk', () => {
     write(2)
     batch(full)
     expect(await drawn()).toBe(1)
+  })
+})
+
+describe('an open file the watcher says nothing about', () => {
+  const page = new EventTarget()
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('document', page)
+  })
+  afterEach(() => {
+    hooks.reset()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+  const later = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    return render()
+  }
+
+  it('reloads within a second of a write or a replace by rename, once per change', async () => {
+    render()
+    expect(await later(2000)).toBe(0)
+    write(2)
+    expect(await later(POLL_MS)).toBe(1)
+    expect(await later(2000)).toBe(1)
+    // A rename puts another file at the path; between the two there may be none.
+    disk.files.clear()
+    expect(await later(POLL_MS)).toBe(1)
+    disk.files.set(NOTE, { mtime: 1, size: 99 })
+    expect(await later(POLL_MS)).toBe(2)
+    expect(POLL_MS).toBeLessThan(1000)
+  })
+
+  it('is checked at once when the window shows again', async () => {
+    render()
+    await later(0)
+    write(2)
+    page.dispatchEvent(new Event('visibilitychange'))
+    expect(await later(0)).toBe(1)
+  })
+
+  it('is no longer checked once closed', async () => {
+    render()
+    await later(0)
+    hooks.reset()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
 

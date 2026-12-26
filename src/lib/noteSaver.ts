@@ -84,6 +84,18 @@ export class NoteSaver {
     return this.inFlight
   }
 
+  /** Whether the file on disk is not the one last read or saved here. `mtimeNow` reads its time. A save of our own that
+   *  runs meanwhile is waited for, so it never counts as someone else's change. */
+  async changedOnDisk(mtimeNow: () => Promise<number>): Promise<boolean> {
+    for (;;) {
+      if (this.inFlight) await this.inFlight
+      const known = this.mtime
+      const now = await mtimeNow()
+      if (this.inFlight || this.mtime !== known) continue
+      return known === null || Math.abs(now - known) >= 0.001
+    }
+  }
+
   /** Saves until nothing is left or a save needs the user. Resolves to whether everything was saved. */
   async flush(): Promise<boolean> {
     while (this.dirty && !this.stuck) await this.save()

@@ -255,6 +255,7 @@ describe('the Preview pane', () => {
           if (!(i in states)) states[i] = init
           return [states[i], (v: unknown) => void (states[i] = typeof v === 'function' ? v(states[i]) : v)]
         },
+        useMemo: (make: () => unknown) => make(),
         useEffect: (fn: () => void, d: unknown[]) => {
           const i = effect++
           if (deps[i]?.every((x, k) => Object.is(x, d[k]))) return
