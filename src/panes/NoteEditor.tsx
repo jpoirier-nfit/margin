@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { typeLabel } from '../lib/fileKind'
 import { setNoteDirty } from '../lib/store'
@@ -18,6 +18,12 @@ const LABEL: Record<Status, string> = {
   error: 'Not saved',
 }
 
+/** New text in a textarea moves the caret to its end, which can scroll it. */
+export function restorePlace(el: Pick<HTMLTextAreaElement, 'scrollTop' | 'setSelectionRange'>, at: { top: number; start: number; end: number }) {
+  el.setSelectionRange(at.start, at.end)
+  el.scrollTop = at.top
+}
+
 export function NoteEditor({ root, path, rev }: { root: string; path: string; rev: number }) {
   const [text, setText] = useState<string | null>(null)
   const [status, setStatus] = useState<Status>('saved')
@@ -25,6 +31,13 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
   const [preview, setPreview] = useState(true)
   const saver = useRef<NoteSaver | null>(null)
   const untrack = useRef<(() => void) | null>(null)
+  const area = useRef<HTMLTextAreaElement>(null)
+  /** Where the text was scrolled and the caret stood before a reload, put back once the new text is in. */
+  const place = useRef<{ top: number; start: number; end: number } | null>(null)
+  useLayoutEffect(() => {
+    if (area.current && place.current) restorePlace(area.current, place.current)
+    place.current = null
+  }, [text])
 
   const onStatus = (s: Status, err: string | null) => {
     setStatus(s)
@@ -36,7 +49,9 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
   const load = async (discardEdits = false) => {
     const before = saver.current?.version
     try {
-      const [file, meta] = await Promise.all([api.readText(path, MAX_NOTE), api.stat(path)])
+      // The time first: a write between the two then shows as a change, never as text we already have.
+      const meta = await api.stat(path)
+      const file = await api.readText(path, MAX_NOTE)
       if (file.truncated || file.binary) throw new Error('This file is too large or not text, so it opens read-only.')
       if (file.lossy) throw new Error('This file is not UTF-8 text, so it opens read-only.')
       if (!discardEdits && saver.current) {
@@ -52,6 +67,8 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
       saver.current = s
       untrack.current?.()
       untrack.current = trackSaver(path, s)
+      const el = area.current
+      if (el && el.value !== s.text) place.current = { top: el.scrollTop, start: el.selectionStart, end: el.selectionEnd }
       setText(s.text)
       onStatus(draft ? 'unsaved' : 'saved', null)
     } catch (e) {
@@ -74,10 +91,11 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
   // A change on disk we did not make: reload if there is nothing to lose, otherwise flag the conflict.
   useEffect(() => {
     if (text === null || rev === 0) return
-    api.stat(path).then((meta) => {
-      const s = saver.current
-      if (s && s.mtime !== null && Math.abs(meta.mtime - s.mtime) < 0.001) return
-      if (s?.dirty) setStatus('conflict')
+    const s = saver.current
+    if (!s) return
+    s.changedOnDisk(async () => (await api.stat(path)).mtime).then((changed) => {
+      if (!changed || saver.current !== s) return
+      if (s.dirty) setStatus('conflict')
       else void load()
     }).catch(() => undefined)
   }, [rev]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -115,6 +133,7 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
       {status === 'error' && error && <div className="note-conflict">{error}</div>}
       <div className={`note-panes${isMarkdown && preview ? ' split' : ''}`}>
         <textarea
+          ref={area}
           autoFocus
           spellCheck
           value={text}

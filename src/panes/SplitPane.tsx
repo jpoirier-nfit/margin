@@ -1,5 +1,5 @@
 import type { IDockviewPanelProps } from 'dockview-react'
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { AiMark } from '../AiPresence'
 import { api, type TextFile } from '../lib/api'
 import { useFileRev } from '../lib/fileRev'
@@ -24,6 +24,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
   const path = typeof params.path === 'string' ? params.path : null
   const aiPath = params.owner === true ? null : path
   const rev = useFileRev(path, app.tick, app.changed)
+  const opened = useMemo(() => Date.now(), [path])
   const body = useRef<HTMLDivElement>(null)
   useKeepReadingPosition(body)
   const { model, measured } = usePaneControl(aiPath, body)
@@ -72,10 +73,10 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
         <div className="viewer-body pane-body" ref={body} data-sel-path={path}>
           {zoomTargetOf(kindOf(path)) === 'text' ? (
             <TextZoom>
-              <Body key={path} path={path} rev={rev} onText={onText} onMedia={onMedia} />
+              <Body key={path} path={path} rev={rev} opened={opened} onText={onText} onMedia={onMedia} />
             </TextZoom>
           ) : (
-            <Body key={path} path={path} rev={rev} onText={onText} onMedia={onMedia} />
+            <Body key={path} path={path} rev={rev} opened={opened} onText={onText} onMedia={onMedia} />
           )}
           <OverlaySvg items={items.lines} layer="lines" />
         </div>
