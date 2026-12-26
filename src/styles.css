@@ -114,12 +114,14 @@ label { color: var(--dim); white-space: nowrap; }
 .tree-crumbs .crumb-up { flex: none; font-size: 13px; }
 .tree-crumbs .crumb-up:disabled { opacity: .4; }
 .crumb-list { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; }
-.crumb-list li { display: flex; align-items: center; min-width: 0; }
-.crumb-list li:first-child { flex-shrink: 0; }
-.crumb-list li:last-child { flex-shrink: 0; max-width: 60%; }
-.crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+/* Names shorten only when the row is too narrow: the folders above give way first, down to 24px, then the current one.
+   No percentage widths here: the list is as wide as its content, so a percentage cuts names even with room to spare. */
+.crumb-list li { display: flex; align-items: center; flex-shrink: 1000; min-width: 24px; }
+.crumb-list li:first-child, .crumb-list li:has(.crumb-more-wrap) { flex-shrink: 0; min-width: 0; }
+.crumb-list li:last-child { flex-shrink: 1; min-width: 0; }
+.crumb { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb.current { color: var(--fg); padding: 1px 3px; }
-.crumb-sep { padding: 0 2px; opacity: .7; }
+.crumb-sep { flex: none; padding: 0 2px; opacity: .7; }
 .crumb-more-wrap { flex: none; }
 .tree-crumbs .crumb-more.on { color: var(--accent); }
 .crumb-menu { position: absolute; left: 8px; top: calc(100% + 2px); z-index: var(--z-popup); display: flex; flex-direction: column; min-width: 140px; max-width: min(320px, calc(100% - 16px)); padding: 4px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
