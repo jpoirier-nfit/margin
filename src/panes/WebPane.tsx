@@ -7,7 +7,7 @@ import { api as backend } from '../lib/api'
 import { getDock } from '../lib/dock'
 import { useSettings } from '../lib/settingsStore'
 import { paneGesture } from '../lib/webGesture'
-import { goInPane, noteFrameGone, noteFrameLoaded, noteHistory, useWebHistory, type Direction } from '../lib/webHistory'
+import { goInPane, noteFrameGone, noteFrameLoaded, noteFrameShown, notePointer, useWebHistory, type Direction } from '../lib/webHistory'
 import { appOrigin, blockedNoticePane, initialWebPaneView, resolveWebPane, webPaneStep, type WebPaneTarget, type WebPaneView } from '../lib/webPanes'
 import { checkWebUrl } from '../lib/webUrl'
 
@@ -181,7 +181,9 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
   const hasFrame = target.ok && (view.phase === 'loading' || view.phase === 'ready')
 
   useEffect(() => {
-    if (hasFrame) return () => noteFrameGone(api.id)
+    if (!hasFrame) return
+    noteFrameShown(api.id)
+    return () => noteFrameGone(api.id)
   }, [hasFrame, api])
   const armGestures = (on: boolean) => void backend.webPaneGestures(on ? api.id : null).catch(() => undefined)
   useEffect(() => {
@@ -247,9 +249,8 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
         }}
         can={can}
         onGo={(to) => goInPane(api.id, to)}
-        // Entries added while the pointer is over the page are the page's, including ones that load nothing.
         onPointer={(over) => {
-          noteHistory(over ? null : api.id)
+          notePointer(api.id, over)
           armGestures(over && webGestures)
         }}
       />

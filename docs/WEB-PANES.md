@@ -139,8 +139,12 @@ when there is nowhere to go. All frames in the window share one session history,
 newest entry: after you follow a link in a second web pane, the first pane's Back waits until the second has gone back.
 Reload, and switching tabs away and back, make a new frame, whose history starts empty.
 
-Margin cannot read the page's history, only count entries (`src/lib/webHistory.ts`). A page that calls
-`history.back()` itself can leave a button enabled or disabled wrongly until the next link.
+Views that change only the `#` part of the address count as pages. Margin cannot read the page's history, only count
+entries (`src/lib/webHistory.ts`), and the count stays the same when such a view is opened right after Back, or when
+the history is full (100 entries). So after the pointer has been over the page, a button can be enabled with nowhere
+to go, and pressing it then does nothing. With two web panes on screen, a `#` view opened after Back can still be
+missed when the entry before it is the other pane's. A page that calls `history.back()` itself can leave a button
+enabled or disabled wrongly until the next link.
 
 Mouse gestures: hold the right button over the page and drag left to go back, or right to go forward, at least 50
 points and mostly sideways. Turn them off in Settings, under Web panes. While they are on, a plain right click opens its
