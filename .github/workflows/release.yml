@@ -83,6 +83,17 @@ jobs:
           node-version: 24
           cache: npm
 
+      # Built here from the git history and handed on as a file, so the release job runs no project code.
+      - name: write the release notes
+        id: notes
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          node scripts/release-notes.mjs "$TAG" > "${RUNNER_TEMP}/release-notes.md"
+          cat "${RUNNER_TEMP}/release-notes.md"
+
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.100.1
@@ -119,6 +130,12 @@ jobs:
           path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
   # Stays GitHub-hosted whatever MARGIN_RUNNER says: it holds a contents: write token (kept off the runner
   # where the build job ran project code), and it uses sha256sum, which macOS does not ship.
   release:
@@ -134,6 +151,11 @@ jobs:
         with:
           name: dmg
           path: dmg
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: notes
 
       # The app installs only Margin_<version>_universal.dmg checked against this file.
       - name: checksum
@@ -165,5 +187,5 @@ jobs:
           dmg="dmg/Margin_${TAG#v}_universal.dmg"
           url="$(gh release create "$TAG" "$dmg" "${dmg}.sha256" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
             --title "margin ${TAG}" \
-            --notes "Download the .dmg, open it, and drag Margin to Applications. See the README for first-launch steps.")"
+            --notes-file notes/release-notes.md)"
           echo "url=${url}" >> "$GITHUB_OUTPUT"

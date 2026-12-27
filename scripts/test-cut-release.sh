@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the shell of the Cut release steps (cut-release.yml: gate, commit, tag) and of release.yml's gate,
-# checksum and draft steps, taken from the workflow files as they are, against temporary git repositories.
+# notes, checksum and draft steps, taken from the workflow files as they are, against temporary git repositories.
 # scripts/test-fake-gh.py and a smaller fake gh stand in for GitHub, so what GitHub itself does is not tested here. Nothing here uses the network
 # or this repository's refs. CUT_RELEASE_WORKFLOW and RELEASE_WORKFLOW point it at other copies of the
 # workflows; test function names as arguments run only those tests.
@@ -39,7 +39,8 @@ step_body() {
     }' "$1"
 }
 for spec in "${cut_wf}:gate:check-gate" "${cut_wf}:released:released" "${cut_wf}:commit:commit" "${cut_wf}:tag:tag" \
-  "${release_wf}:gate:release-gate" "${release_wf}:checksum:release-checksum" "${release_wf}:draft:release-draft"; do
+  "${release_wf}:gate:release-gate" "${release_wf}:checksum:release-checksum" "${release_wf}:draft:release-draft" \
+  "${release_wf}:notes:release-notes"; do
   file="${spec%%:*}"; rest="${spec#*:}"
   step_body "$file" "${rest%%:*}" >"${tmp}/${rest#*:}.sh"
   [[ -s "${tmp}/${rest#*:}.sh" ]] || { echo "no run script for step ${rest%%:*} in ${file}" >&2; exit 1; }
@@ -510,6 +511,8 @@ test_release_uploads_the_checksum() {
   want_args="$(printf '%s\n' "v${next}" "dmg/${name}" "dmg/${name}.sha256")"
   check "release draft: uploads the dmg and its .sha256" '[[ "$rc" == 0 && "$(head -n 3 "${cdir}/runner/gh-args")" == "$want_args" ]]'
   check "release draft: as a draft" 'grep -qx -- --draft "${cdir}/runner/gh-args"'
+  check "release draft: with the notes file from the build job" \
+    '[[ "$(grep -A1 -x -- --notes-file "${cdir}/runner/gh-args" | tail -n 1)" == notes/release-notes.md ]]'
   check "release draft: hands on the draft's URL" '[[ "$(output url)" == https://github.com/owner/margin/releases/tag/untagged-1 ]]'
   rm "${cdir}/runner/gh-args"
   release_job release-draft FAKE_RELEASE_EXISTS=1
@@ -526,12 +529,32 @@ test_release_uploads_the_checksum() {
   check "release checksum: a second dmg is refused" '[[ "$rc" != 0 && ! -e "${cdir}/job/dmg/${name}.sha256" ]]'
 }
 
+# The notes step in a real repository: a merge since the last tag is listed, one before it is not.
+test_release_notes() {
+  local co="${cdir}/co" old new notes
+  new_case
+  old="$(origin commit-tree "${sha}^{tree}" -p "$sha" -p "$sha" -m "Merge pull request #1 from owner/feat/old" -m "feat: old")"
+  origin tag "v${base}" "$old"
+  new="$(origin commit-tree "${sha}^{tree}" -p "$old" -p "$sha" -m "Merge pull request #2 from owner/fix/new" -m "fix: new")"
+  origin tag "v${next}" "$new"
+  git clone -q "${cdir}/origin.git" "$co"
+  cp "${here}/release-notes.mjs" "${co}/scripts/"
+  run_step release-notes "$co" TAG="v${next}"
+  # shellcheck disable=SC2034 # notes is read by the check expressions
+  notes="$(cat "${cdir}/runner/release-notes.md")"
+  check "release notes: open with the fix since the last tag" '[[ "$rc" == 0 && "$notes" == "## Fixed"*"- New"*"- #2 fix: new"* ]]'
+  check "release notes: leave out what the last release had" '[[ "$notes" != *"#1"* ]]'
+  run_step release-notes "$co" TAG=v0.0.0
+  check "release notes: a tag that does not exist fails the step" '[[ "$rc" != 0 ]]'
+}
+
 # Runs every test, or only the ones named as arguments, all at once: each in its own directory, each
 # reporting its counts in a file.
 tests=(test_commit_bumps_main test_commit_refuses_a_main_it_did_not_make test_current test_commit_when_main_moves
   test_commit_recomputes_the_version test_commit_checks_what_the_files_mean test_commit_checks_the_artifact_files
   test_commit_checks_the_checked_commit test_commit_checks_what_the_api_returns test_tag_refuses_a_tag_it_did_not_make
-  test_rerun_after_a_failed_tag_step test_released_tree test_gate test_release_gate test_release_uploads_the_checksum)
+  test_rerun_after_a_failed_tag_step test_released_tree test_gate test_release_gate test_release_uploads_the_checksum
+  test_release_notes)
 [[ $# -eq 0 ]] || tests=("$@")
 for t in "${tests[@]}"; do
   (cdir="${tmp}/${t}"; "$t"; echo "${passed} ${failed}" >"${tmp}/${t}.count") 2>"${tmp}/${t}.log" &
