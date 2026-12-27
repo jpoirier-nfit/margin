@@ -86,6 +86,11 @@ describe('the address field', () => {
     ['a file', 'file:///etc/passwd', NOT_WEB],
     ['a file with a space in its name', 'file:///Users/me/My page.html', NOT_WEB],
     ['a script', 'javascript:alert(1)', NOT_WEB],
+    ['a word', 'hello', NOT_WEB],
+    ['words', 'hello world', NOT_WEB],
+    ['another host without its scheme', 'example.com', OTHER_HOST],
+    ['another host and port without its scheme', 'example.com:8080/x', OTHER_HOST],
+    ['a look-alike without its scheme', '127.0.0.1.evil.example', OTHER_HOST],
     ['a name and password', 'http://user:pass@127.0.0.1:8080/', CREDENTIALS],
     ['a name', 'http://user@localhost:8080/', CREDENTIALS],
   ]

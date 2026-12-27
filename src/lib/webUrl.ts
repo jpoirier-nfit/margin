@@ -19,8 +19,18 @@ const OTHER_HOST = 'Web panes open only pages on this Mac. Use your browser for 
 const NOT_WEB = 'That is not a web page address.'
 const CREDENTIALS = 'Take the name and password out of the address.'
 
-/** Starts with a scheme other than http and https (`localhost:8080` is a host and port, not a scheme). */
-const OTHER_SCHEME = /^(?!https?:|localhost:)[a-z][a-z0-9+.-]*:/i
+/** Starts like a web address (`http:`, `//`) or with an allowed host missing its scheme (`localhost:8080`). */
+const NEARLY_WEB = /^(?:https?:|\/\/|(?:localhost|127\.0\.0\.1)(?:[:/?#]|$))/i
+/** Starts with a dotted host name and no scheme (`example.com:8080/x`). */
+const BARE_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:[:/?#]|$)/i
+
+/** Why text that does not start like a web address is refused, or null when it does and a closer reason fits. */
+function notWebReason(raw: string): string | null {
+  const text = raw.trim()
+  if (NEARLY_WEB.test(text)) return null
+  return BARE_HOST.test(text) ? OTHER_HOST : NOT_WEB
+}
+
 /** A backslash or non-ASCII character before the first `/`, `?` or `#`: a host made to look like another. */
 const LOOKALIKE_HOST = /^https?:\/\/[^/?#]*[\\\u0080-\uffff]/
 
@@ -37,13 +47,14 @@ export function checkWebUrl(raw: unknown, appOrigin?: string): WebUrlCheck {
   for (let i = 0; i < raw.length; i++) {
     const c = raw.charCodeAt(i)
     if (c <= 0x20 || c >= 0x7f || c === 0x5c) {
-      if (OTHER_SCHEME.test(raw)) return refuse(NOT_WEB)
+      const notWeb = notWebReason(raw)
+      if (notWeb) return refuse(notWeb)
       if (LOOKALIKE_HOST.test(raw)) return refuse(OTHER_HOST)
       return refuse('The address has a space, a control character, a backslash or a non-ASCII character.')
     }
   }
   const scheme = raw.startsWith('http://') ? 'http://' : raw.startsWith('https://') ? 'https://' : null
-  if (!scheme) return refuse(OTHER_SCHEME.test(raw) ? NOT_WEB : 'Only http:// and https:// addresses are allowed, written in lowercase.')
+  if (!scheme) return refuse(notWebReason(raw) ?? 'Only http:// and https:// addresses are allowed, written in lowercase.')
   const rest = raw.slice(scheme.length)
   const end = rest.search(/[/?#]/)
   const authority = end === -1 ? rest : rest.slice(0, end)
