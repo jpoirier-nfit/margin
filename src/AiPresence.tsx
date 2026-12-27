@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { CONNECT_TITLE, useConnectAgent } from './ConnectClaude'
 import { bridgeStatus, refreshActivity } from './lib/bridge'
 import { baseName } from './lib/pins'
-import { agoText, PRESENCE_LABEL, usePresence, type Activity } from './lib/presence'
+import { ageText, agoText, PRESENCE_LABEL, usePresence, type Activity } from './lib/presence'
 import { closeFileTab, restoreTab, useApp } from './lib/store'
 import { isHiddenTab, type Tab } from './lib/tabs'
+
+const CONNECT_LABEL = 'Connect AI agent'
 
 /** A plain eight-point spark, drawn here, marking a tab the AI opened through the bridge. */
 export function AiMark() {
@@ -17,12 +20,14 @@ export function AiMark() {
 
 /**
  * The toolbar's connection indicator. It reflects authenticated bridge calls only, so it cannot tell
- * whether the AI is thinking between them. A click shows the bridge address, the last call and the count.
+ * whether the AI is thinking between them. A click shows the full line, the bridge address, the last call, the count
+ * and Connect AI agent. With no agent connected the pill is that button: a click copies the command and shows the same.
  */
 export function AiPresence() {
   const { kind, ageSecs, activity } = usePresence()
   const [open, setOpen] = useState(false)
   const [port, setPort] = useState<number | null>(null)
+  const { note, connect } = useConnectAgent()
 
   useEffect(() => {
     if (!open) return
@@ -33,34 +38,47 @@ export function AiPresence() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
-  const ago = ageSecs === null ? null : `last command ${agoText(ageSecs)}`
+  const connected = ageSecs !== null
+  const ago = connected ? `last command ${agoText(ageSecs)}` : null
   return (
     <span className="shortcuts-wrap">
       <button
         className={`ai-presence ai-${kind}${open ? ' on' : ''}`}
-        aria-label={ago ? `${PRESENCE_LABEL[kind]}, ${ago}` : PRESENCE_LABEL[kind]}
+        aria-label={ago ? `${PRESENCE_LABEL[kind]}, ${ago}` : CONNECT_LABEL}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        title={connected ? undefined : CONNECT_TITLE}
+        onClick={() => {
+          if (!connected && !open) void connect()
+          setOpen(!open)
+        }}
       >
         <span className="ai-dot" aria-hidden="true" />
-        {PRESENCE_LABEL[kind]}
-        {ago && <span className="dim"> · {ago}</span>}
+        {connected ? PRESENCE_LABEL[kind] : CONNECT_LABEL}
+        {connected && <span className="dim"> · {ageText(ageSecs)}</span>}
       </button>
       {open && (
         <>
           <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
-          <PresencePopover activity={activity} port={port} ageSecs={ageSecs} />
+          <PresencePopover activity={activity} port={port} ageSecs={ageSecs}>
+            <div className="ai-line">{ago ? `${PRESENCE_LABEL[kind]} · ${ago}` : PRESENCE_LABEL[kind]}</div>
+            <div className="ai-connect">
+              <button title={CONNECT_TITLE} onClick={() => void connect()}>{CONNECT_LABEL}</button>
+              {note && <span className="dim" role="status">{note}</span>}
+            </div>
+          </PresencePopover>
         </>
       )}
     </span>
   )
 }
 
-/** The indicator's popover: where the bridge listens (never its token), the last call, its time and the count. */
-export function PresencePopover({ activity, port, ageSecs }: { activity: Activity | null; port: number | null; ageSecs: number | null }) {
+/** The indicator's popover: `children` first, then where the bridge listens (never its token), the last call, its time
+ *  and the count. */
+export function PresencePopover({ activity, port, ageSecs, children }: { activity: Activity | null; port: number | null; ageSecs: number | null; children?: ReactNode }) {
   const at = activity?.lastAtMs ? new Date(activity.lastAtMs).toLocaleTimeString() : null
   return (
     <div className="shortcuts ai-pop" role="dialog" aria-label="Claude bridge activity">
+      {children}
       <dl>
         <dt>Bridge</dt>
         <dd>{port === null ? 'not running' : `127.0.0.1:${port}`}</dd>

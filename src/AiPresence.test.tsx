@@ -55,7 +55,7 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('the toolbar indicator, on the real store and clock', () => {
   it.each([
-    [null, 'AI not connected', null],
+    [null, 'Connect AI agent', null],
     [0, 'AI active', 'last command 0s ago'],
     [59, 'AI active', 'last command 59s ago'],
     [60, 'AI connected', 'last command 1m ago'],

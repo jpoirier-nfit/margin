@@ -77,6 +77,8 @@
 .ai-connected .ai-dot { background: var(--accent); border-color: var(--accent); }
 .ai-idle .ai-dot { background: var(--dim); }
 .ai-pop { width: 320px; }
+.ai-line { font-weight: 600; }
+.ai-connect { display: flex; gap: 8px; align-items: center; margin: 6px 0 8px; }
 .ai-pop dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0 0 8px; }
 .ai-pop dt { color: var(--dim); }
 .ai-pop dd { margin: 0; overflow-wrap: anywhere; }

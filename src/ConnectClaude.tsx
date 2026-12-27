@@ -21,8 +21,12 @@ export function BridgeMovedBanner() {
   )
 }
 
-/** Copies the `claude mcp add` command to the clipboard. The token is never rendered. */
-export function ConnectClaude() {
+/** What connecting allows, on every Connect AI agent button. */
+export const CONNECT_TITLE =
+  'After you paste the copied command in a terminal, Claude Code can see what you have open here, read any text file in the open folder (including files such as .env), and open a file for you. It cannot change anything.'
+
+/** Copies the `claude mcp add` command to the clipboard; `note` says how that went. The token is never rendered. */
+export function useConnectAgent() {
   const [note, setNote] = useState<string | null>(null)
 
   const connect = async () => {
@@ -35,17 +39,7 @@ export function ConnectClaude() {
     setTimeout(() => setNote(null), 6000)
   }
 
-  return (
-    <>
-      <button
-        onClick={() => void connect()}
-        title="After you paste the copied command in a terminal, Claude Code can see what you have open here, read any text file in the open folder (including files such as .env), and open a file for you. It cannot change anything."
-      >
-        Connect AI agent
-      </button>
-      {note && <span className="dim">{note}</span>}
-    </>
-  )
+  return { note, connect }
 }
 
 /** What the "For AI agents" section in Settings says above its Copy button. */

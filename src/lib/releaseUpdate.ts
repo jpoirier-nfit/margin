@@ -1,4 +1,4 @@
-/** Updating a downloaded copy from the latest published GitHub release: the states the toolbar shows and the flow between them (no I/O). */
+/** Updating a downloaded copy from the latest published GitHub release: the states Settings, Updates shows and the flow between them (no I/O). */
 
 export type ReleasePhase = 'downloading' | 'verifying' | 'installing'
 
@@ -54,9 +54,14 @@ export function releaseLabel(s: ReleaseState): string | null {
 /** A check or an install is running, so another click does nothing. */
 export const isBusy = (s: ReleaseState) => s.kind === 'checking' || s.kind === 'working'
 
-/** Whether an AI request may start a check: not while one runs, an install runs, the Install dialog is open or an
- *  install waits for a restart. The check only ever leads to the dialog; it never installs. */
-export const aiMayCheck = (s: ReleaseState) => s.kind === 'idle' || s.kind === 'upToDate' || s.kind === 'failed'
+/** The version of an update that is ready to install, or installed and waiting for a restart. */
+export const readyVersion = (s: ReleaseState): string | null =>
+  s.kind === 'available' ? s.check.latest : s.kind === 'installed' ? s.version : null
+
+/** Whether an AI request may start a check: not while one runs, an install runs, the Install dialog is open (`asking`)
+ *  or an install waits for a restart. The check only ever leads to the dialog; it never installs. */
+export const aiMayCheck = (s: ReleaseState, asking = true) =>
+  s.kind === 'idle' || s.kind === 'upToDate' || s.kind === 'failed' || (s.kind === 'available' && !asking)
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : typeof e === 'string' ? e : String(e))
 

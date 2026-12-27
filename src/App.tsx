@@ -2,8 +2,8 @@ import { DockviewReact, type DockviewApi, type DockviewReadyEvent } from 'dockvi
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useEffect, useRef, useState } from 'react'
-import { UpdateBar } from './UpdateBar'
-import { BridgeMovedBanner, ConnectClaude } from './ConnectClaude'
+import { UpdateNotices, useUpdates } from './UpdateBar'
+import { BridgeMovedBanner } from './ConnectClaude'
 import { AiHiddenStrip, AiPresence } from './AiPresence'
 import { HiddenMenu } from './HiddenMenu'
 import { ConflictDialog, EDIT_MENU, FileOpsToast, useFileOpsShortcuts } from './FileOpsUI'
@@ -17,7 +17,7 @@ import { confirmUnsaved } from './lib/unsavedPrompt'
 import { QuickLook } from './QuickLook'
 import { openGitAuthDialog } from './lib/gitAuth'
 import { GitAuthDialog } from './panes/GitAuthDialog'
-import { HistoryButtons, ShortcutsHelp, ThemeToggle, useGlobalShortcuts } from './ToolbarExtras'
+import { HistoryButtons, useGlobalShortcuts } from './ToolbarExtras'
 import { useTheme } from './lib/theme'
 import { SearchBox } from './SearchBox'
 import { components, PANES } from './paneComponents'
@@ -51,6 +51,7 @@ export default function App() {
   const [, force] = useState(0)
   const [viewOpen, setViewOpen] = useState(false)
   const theme = useTheme()
+  const updates = useUpdates()
   useGlobalShortcuts()
   useFileOpsShortcuts()
   useViewShortcuts()
@@ -147,10 +148,13 @@ export default function App() {
   return (
     <div className="shell">
       <div className="toolbar">
-        <HistoryButtons />
-        <RootBar onShowHidden={() => setViewOpen(true)} />
+        <span className="toolbar-left">
+          <HistoryButtons />
+          <RootBar onShowHidden={() => setViewOpen(true)} />
+        </span>
         <SearchBox />
         <span className="toolbar-right">
+          <AiPresence />
           <span className="shortcuts-wrap">
             <button className={viewOpen ? 'on' : ''} onClick={() => setViewOpen(!viewOpen)}>View</button>
             {viewOpen && (
@@ -194,14 +198,10 @@ export default function App() {
               </>
             )}
           </span>
-          <SettingsMenu onShowHidden={() => setViewOpen(true)} />
-          <AiPresence />
-          <ConnectClaude />
-          <ThemeToggle />
-          <ShortcutsHelp />
-          <UpdateBar />
+          <SettingsMenu onShowHidden={() => setViewOpen(true)} updates={updates} />
         </span>
       </div>
+      <UpdateNotices updates={updates} />
       {app.error && (
         <div className="error" onClick={dismissError}>{app.error} (click to dismiss)</div>
       )}

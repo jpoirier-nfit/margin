@@ -111,7 +111,8 @@ Works on macOS 12 or later, Apple silicon or Intel.
 
 ### Updating
 
-Click **Check for update** in the toolbar. Margin asks GitHub for the latest published release and, if it is
+Click **Check for update** in *Settings > Updates*. A dot on *Settings* means a check found an update you have not
+installed yet. Margin asks GitHub for the latest published release and, if it is
 newer, shows the version with a link to its release notes and asks before installing anything. When you click
 **Install**, it downloads the .dmg, checks it against the checksum published with it, replaces the copy you are
 running, saves your open notes and restarts. If a step fails, the copy you have stays as it was; in the rare
@@ -122,7 +123,7 @@ back, quit Margin and move that over Margin in Applications.
 A connected AI can start the same check with the `margin_check_for_updates` tool (at most 60 display actions a
 minute, shared with the other display tools). It only runs Check for update and shows the same dialog; nothing
 is downloaded or installed until you click **Install**. A copy built from a local checkout ignores the request
-and says so in the toolbar, because its check builds and installs `main` without asking.
+and says so under the toolbar, because its check builds and installs `main` without asking.
 
 Margin must be in a folder you can write to (your Applications folder on an admin account), not on the .dmg
 or another disk under `/Volumes/`. If macOS refuses the replacement, allow Margin under **System Settings >
@@ -131,7 +132,7 @@ and the checksum only proves the download arrived whole, not who made it.
 
 ### Connect AI agent (optional)
 
-Click **Connect AI agent** in the toolbar, then paste what it copied into a terminal. Claude Code can then see
+Click **Connect AI agent** in the toolbar (once an agent has connected, click the AI status there first), then paste what it copied into a terminal. Claude Code can then see
 what you have open in Margin, read text files in the open folder, and ask it to show you a file or a diff. The connection stays on your Mac and needs the
 token stored in `~/Library/Application Support/Margin/`. If Margin ever says the Claude connection moved, click **Connect AI agent**
 and paste again.
@@ -142,10 +143,10 @@ ask you to connect it.
 
 ### Working with an AI
 
-- **The indicator.** Next to *Connect AI agent* the toolbar says *AI active* (Claude called Margin in the last minute),
-  *AI connected* (in the last five minutes), *AI idle* (longer ago) or *AI not connected* (no call since Margin
-  started), with how long ago the last command was. Click it for the bridge address, the last command, its time and
-  the number of calls this session. It shows calls to Margin's bridge and nothing else: it cannot know whether the AI
+- **The indicator.** The toolbar says *AI active* (Claude called Margin in the last minute), *AI connected* (in the
+  last five minutes) or *AI idle* (longer ago), with how long ago the last command was: *AI idle · 16m*. With no call
+  since Margin started it reads *Connect AI agent*. Click it for the full line, *Connect AI agent*, the bridge address,
+  the last command, its time and the number of calls this session. It shows calls to Margin's bridge and nothing else: it cannot know whether the AI
   is thinking, working somewhere else or waiting for you. A call counts only with the token, so a web page poking at
   the port never lights it.
 - **The origin icon.** A file Claude opened in Margin gets a small spark on its tab, labelled "Opened by the AI".
