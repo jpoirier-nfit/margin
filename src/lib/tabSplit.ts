@@ -38,23 +38,33 @@ export function splitTab(path: string, zone: SplitZone): boolean {
 /** The owner dropped the tab of `path` on `zone`: its file moves to a split pane, and the tab goes once a pane shows it. */
 export const moveTabToSplit = (path: string, zone: SplitZone): Promise<boolean> => moveFileTabOut(path, () => splitTab(path, zone))
 
-/** Whether a drop landed on the preview's file tabs. They sit at the top of the pane's content, where dockview reads a
- *  drop as one on the pane's top edge. */
+/** Whether a drop on the preview's content landed on its file tabs or the pinned bar above them. They sit at the top of
+ *  the content, where dockview reads a drop as one on the pane's top edge. */
 function onFileTabs(e: Pick<DockviewWillDropEvent, 'group' | 'nativeEvent'>): boolean {
   const strip = e.group?.element.querySelector('.doc-tabs-wrap')?.getBoundingClientRect()
   const { clientX: x, clientY: y } = e.nativeEvent
-  return strip !== undefined && x >= strip.left && x <= strip.right && y >= strip.top && y <= strip.bottom
+  return strip !== undefined && x >= strip.left && x <= strip.right && y <= strip.bottom
+}
+
+/** The pane a drag carries. One started on the empty bar beside the tabs carries the whole group, with no pane id: that
+ *  is the group's pane when it holds just one. */
+function draggedId(api: Pick<DockviewApi, 'getGroup'>, data: ReturnType<DockviewWillDropEvent['getData']>): string | null {
+  if (!data) return null
+  if (data.panelId) return data.panelId
+  const held = api.getGroup(data.groupId)?.panels ?? []
+  return held.length === 1 ? held[0].id : null
 }
 
 /**
- * Lets the owner drag a split pane's tab back: dropped on the preview's tab, its file tabs or its middle, the file is a
- * tab of the preview again and the split pane closes. When the tab cap refuses the file, the pane stays. Every other
+ * Lets the owner drag a split pane back, by its tab or the empty bar beside it: dropped on the preview's tab, its file
+ * tabs or its middle, the file is a tab of the preview again and the split pane closes. When the tab cap refuses the file, the pane stays. Every other
  * drop (onto another pane, an edge, or along the same tab strip) is dockview's own move.
  */
-export function bindTabReturn(api: Pick<DockviewApi, 'onWillDrop' | 'getPanel'>) {
+export function bindTabReturn(api: Pick<DockviewApi, 'onWillDrop' | 'getPanel' | 'getGroup'>) {
   return api.onWillDrop((e) => {
     const data = e.getData()
-    const panel = data?.panelId && isSplitPane(data.panelId) ? api.getPanel(data.panelId) : undefined
+    const id = draggedId(api, data)
+    const panel = id && isSplitPane(id) ? api.getPanel(id) : undefined
     if (!panel || !e.group?.panels.some((p) => p.id === PREVIEW_PANE)) return
     if (e.kind === 'content' ? e.position !== 'center' && !onFileTabs(e) : data?.groupId === e.group.id) return
     const path = splitPath(panel)

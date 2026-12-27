@@ -144,10 +144,11 @@ describe('a split pane\'s tab dragged by the owner', () => {
   const tabs = () => getApp().tabs.tabs.map((t) => t.path)
 
   /** Drops the tab of `panelId` on the group holding `onto`; true when Margin took the drop over from dockview. */
-  const drop = (panelId: string | null, onto: string[], over: { position?: string; kind?: string; y?: number; from?: string } = {}) => {
+  const drop = (panelId: string | null, onto: string[], over: { position?: string; kind?: string; y?: number; from?: string; holds?: string[] } = {}) => {
     let handler: (e: unknown) => void = () => undefined
     const api = {
       onWillDrop: (f: typeof handler) => ((handler = f), { dispose: () => undefined }),
+      getGroup: () => ({ panels: (over.holds ?? []).map((id) => ({ id })) }),
       getPanel: (id: string) => {
         const p = panels.find((x) => x.id === id)
         return p && { ...p, api: { close: () => void panels.splice(panels.indexOf(p), 1), setActive: () => active(id) } }
@@ -180,6 +181,7 @@ describe('a split pane\'s tab dragged by the owner', () => {
     ['the middle of the preview', {}],
     ['the Preview tab', { kind: 'tab' }],
     ['the file tab strip, though dockview calls that the top edge', { position: 'top', y: 60 }],
+    ['the pinned bar just above the file tabs', { position: 'top', y: 35 }],
   ])('dropped on %s becomes a file tab again', (_where, over) => {
     expect(drop('split:1', ['viewer'], over)).toBe(true)
     expect(splits()).toEqual([])
@@ -206,9 +208,17 @@ describe('a split pane\'s tab dragged by the owner', () => {
     expect(tabs()).toEqual([])
   })
 
-  it('leaves other panes and whole groups to dockview', () => {
+  it('comes back too when dragged by the empty bar beside its tab, which dockview reports as the whole group', () => {
+    expect(drop(null, ['viewer'], { position: 'top', y: 60, holds: ['split:1'] })).toBe(true)
+    expect(splits()).toEqual([])
+    expect(tabs()).toEqual([FILE])
+  })
+
+  it('leaves other panes and groups of several panes to dockview', () => {
     expect(drop('git', ['viewer'])).toBe(false)
-    expect(drop(null, ['viewer'])).toBe(false)
+    expect(drop(null, ['viewer'], { holds: ['git'] })).toBe(false)
+    expect(drop(null, ['viewer'], { holds: ['split:1', 'git'] })).toBe(false)
+    expect(splits()).toHaveLength(1)
   })
 
   it('stays open when the tab cap refuses the file', () => {
