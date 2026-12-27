@@ -1,6 +1,7 @@
 mod bridge;
 mod fetch_error;
 mod file_ops;
+mod folders;
 mod fs_ops;
 mod git_auth;
 mod git_ops;
@@ -20,6 +21,7 @@ mod web_gesture;
 mod web_pane;
 
 use file_ops::{Conflict, OpRecord};
+use folders::{cache_dir, state_dir};
 use fs_ops::{Entry, Recent, TextFile};
 use git_ops::{Compare, GitInfo, RepoScan};
 use search_ops::{ContentHit, NameHit};
@@ -392,11 +394,6 @@ async fn search_contents(
     .map_err(|e| format!("search: {e}"))?
 }
 
-fn state_dir() -> std::path::PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    Path::new(&home).join("Library/Application Support/Margin")
-}
-
 /// The updater's status file (see scripts/status.sh), or null when no update has run.
 #[tauri::command]
 async fn update_status() -> Option<serde_json::Value> {
@@ -478,11 +475,6 @@ async fn install_release(app: AppHandle, tag: String) -> Result<String, String> 
         Ok(release.version.to_string())
     })
     .await
-}
-
-fn cache_dir() -> std::path::PathBuf {
-    let home = std::env::var("HOME").unwrap_or_default();
-    Path::new(&home).join("Library/Caches/Margin")
 }
 
 /// Records the installed tag and an `ok` status the new copy shows after it starts. Best effort: the

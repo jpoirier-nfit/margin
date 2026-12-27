@@ -637,7 +637,7 @@ fn under_git(root: &Path, p: &Path) -> bool {
 }
 
 fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").and_then(|h| fs::canonicalize(h).ok())
+    crate::folders::home().and_then(|h| fs::canonicalize(h).ok())
 }
 
 /// Resolves every source before anything changes, refusing duplicates and nesting, and repeated names

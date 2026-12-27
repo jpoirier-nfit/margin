@@ -194,7 +194,7 @@ impl Host for SystemHost {
     }
 
     fn home(&self) -> Option<PathBuf> {
-        std::env::var_os("HOME").map(PathBuf::from)
+        crate::folders::home()
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
