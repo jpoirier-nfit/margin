@@ -6,7 +6,7 @@ import { reopenTabCommand } from './lib/reopenTab'
 import { getApp, navigateHistory, openFile, useApp } from './lib/store'
 import { nextSetting, setThemeSetting, useThemeSetting } from './lib/theme'
 
-/** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history; Cmd-W closes the open tab and Cmd-Shift-T
+/** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history; Cmd-W closes the focused tab or pane and Cmd-Shift-T
  *  reopens the last closed one. */
 export function onGlobalKey(e: KeyboardEvent) {
   if (!e.metaKey || e.ctrlKey || e.altKey) return
@@ -59,7 +59,7 @@ const SHORTCUTS: [string, string][] = [
   ['Space', 'Quick look at the selected file (outside text fields)'],
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
-  ['Cmd-W', 'Close the open file tab (not while typing in a field)'],
+  ['Cmd-W', 'Close what has focus: the file tab in the preview, or a split, web or extra Files pane (not while typing in a field)'],
   ['Cmd-Shift-T', 'Reopen the last closed file tab or split pane; again for the one before (not while typing in a field)'],
   ['Cmd-T', 'New Files view of the current root, beside it (not while typing in a field)'],
   ['Cmd-O', 'Open a folder as a new Files view beside the current one (not while typing in a field)'],

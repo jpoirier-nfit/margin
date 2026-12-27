@@ -1,15 +1,29 @@
 import { Menu, MenuItem } from '@tauri-apps/api/menu'
+import { getDock } from './dock'
 import { isTextEntry, isWebContent } from './keys'
-import { reopenTabCommand } from './reopenTab'
+import { isCloseablePane, isSplitPane, isWebPane, PREVIEW_PANE } from './panes'
+import { closeSplitByOwner, reopenTabCommand } from './reopenTab'
+import { getSettings } from './settingsStore'
 import { closeFileTab, getApp } from './store'
+import { closeWebPane, confirmCloseLocked } from './webPanes'
 
 let lastClose = 0
 
-/** Closes the active tab. Does nothing while a text field or a web pane has focus, so Cmd-W never takes keys from
- *  typing or closes a file tab while a page is in use. */
+/** Closes what has focus: the shown file tab in the preview, else the active pane as its tab's x does. A pane without
+ *  an x (Files, Recent edits, Git, Changes) stays, and so does the preview's tab. Does nothing while a text field or a
+ *  web pane's page has focus, so Cmd-W never takes keys from typing or from a page in use. */
 export function closeActiveTab() {
   const now = Date.now()
   if (now - lastClose < 150 || isTextEntry(document.activeElement) || isWebContent(document.activeElement)) return
+  const panel = getDock()?.activePanel
+  if (panel && panel.id !== PREVIEW_PANE) {
+    if (!isCloseablePane(panel.id)) return
+    lastClose = now
+    if (isSplitPane(panel.id)) closeSplitByOwner(panel.params, () => panel.api.close())
+    else if (isWebPane(panel.id)) void closeWebPane(panel, getSettings().webBookmarks, confirmCloseLocked)
+    else panel.api.close()
+    return
+  }
   const active = getApp().tabs.active
   if (!active) return
   lastClose = now
@@ -25,7 +39,7 @@ export interface MenuReplacement {
 
 /**
  * macOS binds Cmd-W to the menu's Close Window, which closes the app window before the page sees the key.
- * This swaps that menu item for one that closes the active tab, puts Reopen Closed Tab under the first of them, and
+ * This swaps that menu item for one that closes the focused tab or pane, puts Reopen Closed Tab under the first of them, and
  * swaps any item named in `extra` (by its current text) for the replacement given. Outside Tauri it does nothing.
  */
 export async function bindCloseTabToMenu(extra: Record<string, MenuReplacement> = {}): Promise<void> {

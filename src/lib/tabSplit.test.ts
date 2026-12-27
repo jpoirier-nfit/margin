@@ -17,10 +17,10 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
 
-const { splitTab, splitZone, zoneBox } = await import('./tabSplit')
+const { bindTabReturn, splitTab, splitZone, zoneBox } = await import('./tabSplit')
 const { isAiSplit, setDock } = await import('./dock')
 const { bridgeSnapshot, handleDisplay } = await import('./bridge')
-const { getApp, setRoot, setTabNotice } = await import('./store')
+const { closeAllTabs, getApp, openFile, setNoteDirty, setRoot, setTabNotice } = await import('./store')
 
 const AREA = { left: 100, top: 50, width: 400, height: 200 }
 const FILE = '/a/one.ts'
@@ -103,5 +103,90 @@ describe('a tab the owner dropped', () => {
     for (const n of [1, 2, 3, 4]) splitTab(`/a/${n}.ts`, 'right')
     expect(splits()).toHaveLength(3)
     expect(getApp().tabNotice).toContain('at most 3 split panes')
+  })
+})
+
+describe('a split pane\'s tab dragged by the owner', () => {
+  const STRIP = { left: 100, right: 500, top: 50, bottom: 80 }
+  const active = vi.fn()
+  const tabs = () => getApp().tabs.tabs.map((t) => t.path)
+
+  /** Drops the tab of `panelId` on the group holding `onto`; true when Margin took the drop over from dockview. */
+  const drop = (panelId: string | null, onto: string[], over: { position?: string; kind?: string; y?: number; from?: string } = {}) => {
+    let handler: (e: unknown) => void = () => undefined
+    const api = {
+      onWillDrop: (f: typeof handler) => ((handler = f), { dispose: () => undefined }),
+      getPanel: (id: string) => {
+        const p = panels.find((x) => x.id === id)
+        return p && { ...p, api: { close: () => void panels.splice(panels.indexOf(p), 1), setActive: () => active(id) } }
+      },
+    }
+    bindTabReturn(api as unknown as DockviewApi)
+    const preventDefault = vi.fn()
+    handler({
+      kind: over.kind ?? 'content',
+      position: over.position ?? 'center',
+      nativeEvent: { clientX: 200, clientY: over.y ?? 300 },
+      group: {
+        id: 'target',
+        panels: onto.map((id) => ({ id })),
+        element: { querySelector: () => (onto.includes('viewer') ? { getBoundingClientRect: () => STRIP } : null) },
+      },
+      getData: () => ({ panelId, groupId: over.from ?? 'source' }),
+      preventDefault,
+    })
+    return preventDefault.mock.calls.length === 1
+  }
+
+  beforeEach(() => {
+    closeAllTabs()
+    active.mockClear()
+    splitTab(FILE, 'right')
+  })
+
+  it.each([
+    ['the middle of the preview', {}],
+    ['the Preview tab', { kind: 'tab' }],
+    ['the file tab strip, though dockview calls that the top edge', { position: 'top', y: 60 }],
+  ])('dropped on %s becomes a file tab again', (_where, over) => {
+    expect(drop('split:1', ['viewer'], over)).toBe(true)
+    expect(splits()).toEqual([])
+    expect(tabs()).toEqual([FILE])
+    expect(getApp().tabs.active).toBe(FILE)
+    expect(active).toHaveBeenCalledWith('viewer')
+  })
+
+  it('shows the tab the file still has in the preview, without a second one', () => {
+    openFile(FILE, true)
+    openFile('/a/two.ts', true)
+    drop('split:1', ['viewer'])
+    expect(tabs()).toEqual([FILE, '/a/two.ts'])
+    expect(getApp().tabs.active).toBe(FILE)
+  })
+
+  it.each([
+    ['another split pane', 'split:1', ['split:2'], {}],
+    ['an edge of the preview', 'split:1', ['viewer'], { position: 'right' }],
+    ['its place among the tabs of one group', 'split:1', ['viewer', 'split:1'], { kind: 'tab', from: 'target' }],
+  ])('is left to dockview to move to %s', (_where, id, onto, over) => {
+    expect(drop(id, onto, over)).toBe(false)
+    expect(splits()).toHaveLength(1)
+    expect(tabs()).toEqual([])
+  })
+
+  it('leaves other panes and whole groups to dockview', () => {
+    expect(drop('git', ['viewer'])).toBe(false)
+    expect(drop(null, ['viewer'])).toBe(false)
+  })
+
+  it('stays open when the tab cap refuses the file', () => {
+    for (let i = 0; i < 20; i++) {
+      openFile(`/a/d${i}.md`, true)
+      setNoteDirty(`/a/d${i}.md`, true)
+    }
+    expect(drop('split:1', ['viewer'])).toBe(true)
+    expect(splits()).toHaveLength(1)
+    expect(getApp().tabNotice).not.toBeNull()
+    for (let i = 0; i < 20; i++) setNoteDirty(`/a/d${i}.md`, false)
   })
 })

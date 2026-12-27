@@ -1,5 +1,7 @@
-/** What a web pane shows and how it closes: pure logic over its saved params and the bookmarks, no I/O. */
+/** What a web pane shows and how it closes: logic over its saved params and the bookmarks. Its only I/O is the question
+ *  `confirmCloseLocked` asks. */
 
+import { ask } from '@tauri-apps/plugin-dialog'
 import { isWebPane } from './panes'
 import type { WebBookmark } from './webBookmarks'
 import { checkWebUrl } from './webUrl'
@@ -47,6 +49,10 @@ export const webPaneShowing = <P extends PanelLike>(panels: readonly P[], bookma
     const t = resolveWebPane(p.params, bookmarks, undefined)
     return t.ok && t.url === url
   })
+
+/** Asks before the tab's x or Cmd-W closes a locked web pane. True means close. */
+export const confirmCloseLocked = (name: string): Promise<boolean> =>
+  ask(`"${name}" is a locked web pane. Close it anyway?`, { title: 'Locked web pane', kind: 'warning', okLabel: 'Close', cancelLabel: 'Keep open' })
 
 /** Closes a web pane from its tab. A locked one closes only after `confirm` says yes. True when it closed. */
 export async function closeWebPane(
