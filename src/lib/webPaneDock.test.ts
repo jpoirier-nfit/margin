@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DockviewApi } from 'dockview-react'
 import type { WebBookmark } from './webBookmarks'
 
@@ -113,6 +113,61 @@ describe('restoreLayout', () => {
     const splits = Object.fromEntries([1, 2, 3, 4].map((i) => [`split:${i}`, { component: 'split', params: { path: `/a/${i}` } }]))
     d.restoreLayout(api as unknown as DockviewApi, () => saved(splits), [], [B1, B2])
     expect(ids(api)).toEqual(['tree', 'viewer', 'split:1', 'split:2', 'split:3'])
+  })
+})
+
+describe('with web panes turned off', () => {
+  const data: Record<string, string> = {}
+  const bookmarks = [B1, B2]
+  /** Loads the modules again, as a restart does; only what was saved carries over. */
+  const restart = async () => {
+    vi.resetModules()
+    d = await import('./dock')
+    return import('./settingsStore')
+  }
+  beforeEach(() => {
+    for (const k of Object.keys(data)) delete data[k]
+    vi.stubGlobal('localStorage', { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v) })
+  })
+  afterEach(() => void vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined }))
+
+  it('closes every open web pane, locked or not, and leaves the other panes', async () => {
+    await restart()
+    const api = fakeApi()
+    for (const id of ['tree', 'viewer', 'split:1']) api.addPanel({ id })
+    d.setDock(api as unknown as DockviewApi)
+    d.openWebPane('b1', bookmarks)
+    d.openWebPane('b2', bookmarks)
+    expect(ids(api)).toEqual(['tree', 'viewer', 'split:1', 'web:1', 'web:2'])
+    d.closeWebPanes()
+    expect(ids(api)).toEqual(['tree', 'viewer', 'split:1'])
+  })
+
+  it('opens nothing, also after a restart, until it is on again', async () => {
+    let store = await restart()
+    store.setWebBookmarks(bookmarks)
+    store.setWebPanes(false)
+    for (const again of [false, true]) {
+      if (again) store = await restart()
+      const api = fakeApi()
+      api.addPanel({ id: 'viewer' })
+      d.setDock(api as unknown as DockviewApi)
+      expect(store.getSettings().webPanes).toBe(false)
+      expect(d.openWebPane('b1', store.getSettings().webBookmarks)).toBe('off')
+      expect(ids(api)).toEqual(['viewer'])
+    }
+    store.setWebPanes(true)
+    expect(store.getSettings().webBookmarks).toEqual(bookmarks)
+    expect(d.openWebPane('b1', store.getSettings().webBookmarks)).toBe('opened')
+  })
+
+  it('a restart drops web panes still in the saved layout and keeps the rest of it', async () => {
+    ;(await restart()).setWebPanes(false)
+    await restart()
+    const api = fakeApi()
+    const lost = d.restoreLayout(api as unknown as DockviewApi, () => saved({ 'web:1': { component: 'web', params: { bookmark: 'b1' } } }), [], bookmarks)
+    expect(ids(api)).toEqual(['tree', 'viewer'])
+    expect(lost).toEqual([])
   })
 })
 

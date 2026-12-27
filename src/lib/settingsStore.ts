@@ -26,6 +26,11 @@ export function setWebGestures(webGestures: boolean) {
   update({ ...settings, webGestures })
 }
 
+/** Saves the web pane switch only; `switchWebPanes` also closes the open panes. */
+export function setWebPanes(webPanes: boolean) {
+  update({ ...settings, webPanes })
+}
+
 export function setAiPanels(aiPanels: boolean) {
   update({ ...settings, aiPanels })
 }

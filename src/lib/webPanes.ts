@@ -78,6 +78,7 @@ export function blockedNoticePane(panes: readonly { id: string; visible: boolean
 
 /** The notice for an `openWebPane` result that opened nothing. */
 export function openWebPaneNotice(result: string, cap: number): string | null {
+  if (result === 'off') return 'Web panes are turned off in Settings.'
   if (result === 'full') return `Margin shows at most ${cap} web panes. Close one to open another.`
   if (result === 'refused') return "This bookmark's address is not allowed in a web pane."
   if (result === 'unknown') return 'That bookmark no longer exists.'

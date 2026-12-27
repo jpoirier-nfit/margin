@@ -156,6 +156,13 @@ menu when you release the button, not when you press it, and a page does not see
 The gesture is read by the app from macOS's own mouse events (`src-tauri/src/web_gesture.rs`), only while the pointer
 is over a web pane's page. No script goes into the page, no permission is needed, and a page cannot fake one.
 
+## Turn web panes off
+
+Settings, Web panes, "Allow web panes" is on by default. Turning it off closes every open web pane at once, locked
+ones too and without asking, hides the bookmarks, and lets no web pane open, also after a restart. The bookmarks stay
+saved and come back when you turn it on; the closed panes do not reopen by themselves. The AI has no tool that changes
+this switch. If its saved value is damaged, web panes are off.
+
 ## Bookmarks and locking
 
 Bookmarks live in Settings, under Web panes: a name, an address and a Lock switch, saved with the other settings.
@@ -186,6 +193,7 @@ Select All do not undo file operations.
 | "Nothing is answering at ..." with Retry | No server listens on that port. Start it, check the port, then Retry. |
 | "Blocked a page from going to ..." (shown in the web pane in front, or the only one on screen) | The page or its server tried to go to an address outside the allowed hosts, often a redirect to a login page or to `0.0.0.0`. Change the server to stay on 127.0.0.1 or localhost. Open in browser shows the page outside Margin. |
 | "This address is not allowed" | The bookmark's address no longer passes the check, or it is Margin's own address. Edit the bookmark. |
+| "Web panes are turned off in Settings." | Turn on "Allow web panes" in Settings, under Web panes. |
 | "This bookmark was removed" | The pane's bookmark was deleted. Close the pane, or add the bookmark again. |
 | The page loads but scripts or styles are missing | An `https://` page that loads `http://` resources from another host is blocked as mixed content, as in a browser. Serve the page and its resources over the same scheme. |
 | "More than 4 servers are being checked at once" after Retry | Margin checks at most 4 servers at a time. Retry again. |

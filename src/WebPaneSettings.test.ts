@@ -1,13 +1,14 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
 vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: async () => true }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: async () => undefined }))
 vi.mock('./lib/api', () => ({ api: {} }))
 
-const { changeBookmark, WebPaneSettings } = await import('./WebPaneSettings')
+const { changeBookmark, openBookmark, switchWebPanes, WebPaneMenu, WebPaneSettings } = await import('./WebPaneSettings')
+const { setDock } = await import('./lib/dock')
 const store = await import('./lib/settingsStore')
 
 const LOCKED = { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }
@@ -26,6 +27,48 @@ describe('the mouse gestures setting', () => {
     expect(checkbox()).not.toContain('checked')
     expect(store.getSettings().webBookmarks).toEqual([LOCKED, OPEN])
     store.setWebGestures(true)
+  })
+})
+
+describe('the Allow web panes switch', () => {
+  const settings = () => renderToStaticMarkup(createElement(WebPaneSettings, { onOpen: () => {} }))
+  const menu = () => renderToStaticMarkup(createElement(WebPaneMenu, { onOpen: () => {} }))
+  const checkbox = () => settings().match(/<input type="checkbox"[^>]*>(?=<span>Allow web panes)/)?.[0]
+  afterEach(() => {
+    switchWebPanes(true)
+    setDock(null)
+  })
+
+  it('is on by default', () => {
+    expect(store.getSettings().webPanes).toBe(true)
+    expect(checkbox()).toContain('checked')
+  })
+
+  it('off closes the open panes, locked ones too, blocks opening and hides the bookmarks; on brings them back', () => {
+    const panels = [{ id: 'viewer' }, { id: 'web:1', params: { bookmark: 'b1' } }, { id: 'web:2', params: { bookmark: 'b2' } }]
+    const dock = { panels, removePanel: (p: { id: string }) => void panels.splice(panels.findIndex((x) => x.id === p.id), 1) }
+    setDock(dock as unknown as Parameters<typeof setDock>[0])
+    switchWebPanes(false)
+    expect(panels.map((p) => p.id)).toEqual(['viewer'])
+    expect(openBookmark('b1')).toMatch(/turned off/)
+    expect(checkbox()).toBeDefined()
+    expect(checkbox()).not.toContain('checked')
+    for (const html of [settings(), menu()]) expect(html).not.toContain('Dashboard')
+    expect(menu()).toContain('turned off')
+    expect(settings()).not.toContain('Bookmark address')
+
+    switchWebPanes(true)
+    expect(store.getSettings().webBookmarks).toEqual([LOCKED, OPEN])
+    for (const html of [settings(), menu()]) expect(html).toContain('Dashboard')
+  })
+
+  it('is out of reach of the code that carries out AI requests', async () => {
+    const sources = [
+      (await import('./lib/bridge.ts?raw')).default,
+      (await import('./lib/paneControlStore.ts?raw')).default,
+      (await import('./lib/panelPicture.ts?raw')).default,
+    ]
+    for (const src of sources) expect(src).not.toMatch(/setWebPanes|switchWebPanes|saveSettings|SETTINGS_KEY|margin\.settings/)
   })
 })
 
