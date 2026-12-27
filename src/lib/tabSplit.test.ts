@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
 
-const { bindTabReturn, splitTab, splitZone, zoneBox } = await import('./tabSplit')
+const { bindTabReturn, moveTabToSplit, splitTab, splitZone, zoneBox } = await import('./tabSplit')
 const { isAiSplit, setDock } = await import('./dock')
 const { bridgeSnapshot, handleDisplay } = await import('./bridge')
 const { closeAllTabs, getApp, openFile, setNoteDirty, setRoot, setTabNotice } = await import('./store')
@@ -103,6 +103,38 @@ describe('a tab the owner dropped', () => {
     for (const n of [1, 2, 3, 4]) splitTab(`/a/${n}.ts`, 'right')
     expect(splits()).toHaveLength(3)
     expect(getApp().tabNotice).toContain('at most 3 split panes')
+  })
+})
+
+describe('a tab moved to a split', () => {
+  const tabs = () => getApp().tabs.tabs.map((t) => t.path)
+  beforeEach(() => {
+    closeAllTabs()
+    openFile(FILE, true)
+  })
+
+  it('leaves the preview, also when a split already shows the file', async () => {
+    splitTab(FILE, 'right')
+    expect(await moveTabToSplit(FILE, 'right')).toBe(true)
+    expect(splits()).toHaveLength(1)
+    expect(tabs()).toEqual([])
+  })
+
+  it('keeps its tab when there is no room for another split', async () => {
+    for (const n of [1, 2, 3]) splitTab(`/a/${n}.ts`, 'right')
+    expect(await moveTabToSplit(FILE, 'right')).toBe(false)
+    expect(tabs()).toEqual([FILE])
+  })
+
+  it('keeps its tab when its unsaved text cannot be saved', async () => {
+    const notes = await import('./noteSaver')
+    vi.spyOn(notes, 'unsavedNotes').mockReturnValue([FILE])
+    vi.spyOn(notes, 'flushNotes').mockResolvedValue([FILE])
+    expect(await moveTabToSplit(FILE, 'right')).toBe(false)
+    vi.restoreAllMocks()
+    expect(splits()).toEqual([])
+    expect(tabs()).toEqual([FILE])
+    expect(getApp().tabNotice).toContain('could not be saved')
   })
 })
 

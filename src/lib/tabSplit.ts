@@ -2,7 +2,7 @@ import type { DockviewApi, DockviewWillDropEvent } from 'dockview-react'
 import { openSplitPane, splitPath } from './dock'
 import type { Box } from './dockLayout'
 import { isSplitPane, MAX_SPLIT_PANES, PREVIEW_PANE } from './panes'
-import { getApp, openFile, setTabNotice } from './store'
+import { getApp, moveFileTabOut, openFile, setTabNotice } from './store'
 import { isUnder } from './tabs'
 
 export type SplitZone = 'right' | 'below'
@@ -27,13 +27,16 @@ export const zoneBox = (zone: SplitZone, area: Box): Box =>
     ? { ...area, left: area.left + area.width / 2, width: area.width / 2 }
     : { ...area, top: area.top + area.height / 2, height: area.height / 2 }
 
-/** The owner dropped the tab of `path` on `zone`: its file opens in a split pane of the owner's; the tab stays. False
- *  when no pane shows it. */
+/** Opens `path` in a split pane of the owner's and leaves its tab, if any, where it is: an Option-drop, and Reopen
+ *  Closed Tab. False when no pane shows it. */
 export function splitTab(path: string, zone: SplitZone): boolean {
   const result = openSplitPane(path, zone, false, true)
   if (result === 'full') setTabNotice(`Margin shows at most ${MAX_SPLIT_PANES} split panes; close one first.`)
   return result === 'opened' || result === 'shown'
 }
+
+/** The owner dropped the tab of `path` on `zone`: its file moves to a split pane, and the tab goes once a pane shows it. */
+export const moveTabToSplit = (path: string, zone: SplitZone): Promise<boolean> => moveFileTabOut(path, () => splitTab(path, zone))
 
 /** Whether a drop landed on the preview's file tabs. They sit at the top of the pane's content, where dockview reads a
  *  drop as one on the pane's top edge. */

@@ -93,8 +93,8 @@ How to write one: [docs/WEB-PANES.md](docs/WEB-PANES.md).
 
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Drag
-a file's tab onto the right or bottom half of the preview to keep that file open, read-only, beside it; drag
-that pane's tab back onto the preview or its tabs to return it, or onto another pane to move it. The *View* menu hides and shows the main panels, Files and Preview included; a hidden Preview comes back when Claude shows you
+a file's tab onto the right or bottom half of the preview to move that file, read-only, beside it (hold Option as
+you drop to keep its tab too); drag that pane's tab back onto the preview or its tabs to return it, or onto another pane to move it. The *View* menu hides and shows the main panels, Files and Preview included; a hidden Preview comes back when Claude shows you
 something. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you
 prefer). Dark and light themes.
 Margin remembers your layout, your open files and its window.
