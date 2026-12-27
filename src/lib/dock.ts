@@ -178,7 +178,7 @@ export function openSplitPane(path: string, direction: 'right' | 'below', backgr
   if (splits.length >= MAX_SPLIT_PANES) return 'full'
   const id = nextSplitPaneId(dock.panels.map((p) => p.id))
   const position = dock.getPanel('viewer') ? { referencePanel: 'viewer', direction } : { direction: 'right' as const }
-  dock.addPanel({ id, component: SPLIT_PANE, title: baseName(path), params: { path, ...(owner && { owner }) }, position, inactive: background, ...minimumsFor(id) })
+  dock.addPanel({ id, component: SPLIT_PANE, title: baseName(path), params: { path, direction, ...(owner && { owner }) }, position, inactive: background, ...minimumsFor(id) })
   return 'opened'
 }
 
