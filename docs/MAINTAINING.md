@@ -298,7 +298,9 @@ Full detail, including recovery after a failed run, is in CLAUDE.md "Releasing".
    (a temporary HOME, so the runner's installed Margin is untouched) and requires it to be running after 30
    seconds (then stops it), and only then puts the .dmg and its `.sha256` into a **draft** Release. An app
    that exits at start fails the build job and no draft is made. `scripts/test-start-test.sh` tests the
-   start script on fake bundles.
+   start script on fake bundles. The draft's notes come from `scripts/release-notes.mjs`, which the build job
+   runs on the git history since the last release tag: "Added" from `feat:` titles, "Fixed" from `fix:` titles,
+   then every pull request. A pull request title is what the owner reads there, so write it in plain words.
 6. Owner reviews and **publishes** the draft. The in-app updater sees published releases only.
 
 ### What is proven and what is not
