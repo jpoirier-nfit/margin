@@ -72,6 +72,7 @@ label { color: var(--dim); white-space: nowrap; }
 .hex { margin: 0; padding: 10px; font: var(--preview-font, 12px)/1.5 ui-monospace, Menlo, monospace; }
 .media { display: flex; justify-content: center; align-items: center; padding: 16px; min-height: 100%; background: repeating-conic-gradient(#171b21 0% 25%, #12151a 0% 50%) 50% / 20px 20px; }
 .media img, .media video { max-width: 100%; max-height: calc(100vh - 140px); }
+.pane-body .media img.vector { width: 100%; height: auto; max-height: none; }
 .viewer-body:focus { outline: none; }
 .media.zoomable { position: relative; height: 100%; min-height: 120px; padding: 0; overflow: hidden; touch-action: none; }
 .media.zoomable .zoom-content.placed { position: absolute; max-width: none; max-height: none; }
@@ -149,7 +150,7 @@ label { color: var(--dim); white-space: nowrap; }
 .pin-close:hover { color: var(--del); }
 .doc-tabs-wrap { display: flex; align-items: flex-end; flex-shrink: 0; border-bottom: 1px solid var(--line); }
 .doc-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; padding: 4px 8px 0; gap: 1px; scrollbar-width: none; }
-.doc-tab { display: flex; align-items: center; gap: 6px; flex: 0 1 180px; min-width: 96px; padding: 4px 6px 4px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; color: var(--dim); cursor: pointer; white-space: nowrap; user-select: none; touch-action: none; }
+.doc-tab { display: flex; align-items: center; gap: 6px; flex: 0 1 180px; min-width: 96px; padding: 4px 6px 4px 10px; border: 1px solid transparent; border-bottom: 0; border-radius: 5px 5px 0 0; color: var(--dim); cursor: pointer; white-space: nowrap; user-select: none; -webkit-user-select: none; touch-action: none; }
 .doc-tab:hover { color: var(--fg); }
 .doc-tab.on { color: var(--fg); border-color: var(--line); background: var(--panel); box-shadow: inset 0 2px 0 var(--accent); }
 .doc-tab.preview .doc-name { font-style: italic; }
@@ -383,9 +384,13 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown > hr:first-child { margin-top: .25em; }
 .markdown > blockquote:first-child { margin-top: 6px; }
 
-/* Viewer header: a narrow pane wraps the buttons below the title instead of crushing it. */
-.viewer-head { flex-wrap: wrap; row-gap: 4px; }
-.viewer-head .viewer-title { min-width: 140px; }
+/* Viewer header: always one row. The title shortens, and a narrow pane leaves out the controls that have another way in:
+   Reveal and Copy path are in the tab's menu, and zoom has its keys and the wheel. */
+.viewer-head { container: pane-head / inline-size; overflow: hidden; flex-shrink: 0; }
+@container pane-head (max-width: 620px) { .viewer-head .head-size, .viewer-head .head-reveal { display: none; } }
+@container pane-head (max-width: 520px) { .viewer-head .head-copy { display: none; } }
+@container pane-head (max-width: 400px) { .viewer-head .zoom-controls.text, .viewer-head .zoom-controls button:nth-child(n+4) { display: none; } }
+@container pane-head (max-width: 240px) { .viewer-head .zoom-controls { display: none; } }
 .viewer-head .viewer-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-head button, .viewer-head > .dim { white-space: nowrap; flex: none; }
 /* Find in the preview (FindBar.tsx): the anchor takes no height, so the box lies over the top right of the body. */
@@ -480,8 +485,8 @@ button.primary:hover { filter: brightness(1.08); }
 .web-loading { position: absolute; inset: 0; pointer-events: none; }
 .web-url { user-select: text; }
 .web-tools { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
-.web-tools button { padding: 0 6px; font-size: 11px; line-height: 18px; }
-.web-tools .web-step { width: 22px; padding: 0; font-size: 14px; }
+.web-tools button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; font-size: 11px; line-height: 18px; }
+.web-tools .web-step { flex: none; width: 22px; padding: 0; font-size: 14px; }
 .web-tools button:disabled { opacity: .4; cursor: default; }
 .web-message { padding: 24px; max-width: 520px; line-height: 1.5; }
 .web-message p { margin: 6px 0 12px; color: var(--dim); }

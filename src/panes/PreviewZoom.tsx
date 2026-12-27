@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
-import { kindOf } from '../lib/fileKind'
+import { isVector, kindOf } from '../lib/fileKind'
 import { isTextEntry } from '../lib/keys'
 import {
   getFontSize, onBeforeFontChange, panMedia, resetFontSize, setFontSize, setGeom, setMediaZoom, shownScale, stepFontSize,
@@ -205,8 +205,9 @@ export function mediaDrag(path: string, type: MediaType) {
 /**
  * An image or video that zooms (see `mediaZoomInput`) and pans by dragging once zoomed past the pane (see
  * `mediaDrag`). The element is sized, not transformed, so images stay sharp and video controls keep their size.
+ * `path` names its zoom: the file's path, or `splitZoomId` of it in a split pane.
  */
-export function ZoomMedia({ path, src, type }: { path: string; src: string; type: MediaType }) {
+export function ZoomMedia({ path, src, type, alt = path }: { path: string; src: string; type: MediaType; alt?: string }) {
   const box = useRef<HTMLDivElement>(null)
   const media = useRef<HTMLImageElement & HTMLVideoElement>(null)
   const natural = useRef<{ w: number; h: number } | null>(null)
@@ -216,7 +217,7 @@ export function ZoomMedia({ path, src, type }: { path: string; src: string; type
   const measure = useCallback(() => {
     const b = box.current
     const n = natural.current
-    if (b && n) setGeom(path, type, { nw: n.w, nh: n.h, bw: b.clientWidth, bh: b.clientHeight })
+    if (b && n) setGeom(path, type, { nw: n.w, nh: n.h, bw: b.clientWidth, bh: b.clientHeight, ...(isVector(path) && { fit: 'width' }) })
   }, [path, type])
 
   useEffect(() => {
@@ -250,7 +251,7 @@ export function ZoomMedia({ path, src, type }: { path: string; src: string; type
       onPointerCancel={drag.up}
     >
       {type === 'image' ? (
-        <img ref={media} className={cls} src={src} alt={path} style={style} draggable={false}
+        <img ref={media} className={cls} src={src} alt={alt} style={style} draggable={false}
           onLoad={(e) => loaded(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} />
       ) : (
         <video ref={media} className={cls} src={src} style={style} controls
@@ -287,16 +288,16 @@ export function mediaZoomButtons(path: string, type: MediaType, z: MediaZoom): Z
     { label: '-', title: 'Zoom out (Cmd--)', disabled: scale === null || scale <= ZOOM_MIN, onClick: () => stepMediaZoom(path, type, -1) },
     { label: shown, title: 'Zoom: click for 100% (Cmd-0)', value: true, onClick: () => setMediaZoom(path, type, 1) },
     { label: '+', title: 'Zoom in (Cmd-+)', disabled: scale === null || scale >= ZOOM_MAX, onClick: () => stepMediaZoom(path, type, 1) },
-    { label: 'Fit', title: 'Fit the whole file in the pane', on: z.view.zoom === 'fit', onClick: () => setMediaZoom(path, type, 'fit') },
+    { label: 'Fit', title: isVector(path) ? 'Fit the width of the pane' : 'Fit the whole file in the pane', on: z.view.zoom === 'fit', onClick: () => setMediaZoom(path, type, 'fit') },
   ]
   if (!z.geom || hasPixels(z.geom))
     buttons.push({ label: '100%', title: '100%: one image pixel per point', on: z.view.zoom === 1, onClick: () => setMediaZoom(path, type, 1) })
   return buttons
 }
 
-function Buttons({ buttons }: { buttons: ZoomButton[] }) {
+function Buttons({ buttons, text = false }: { buttons: ZoomButton[]; text?: boolean }) {
   return (
-    <span className="zoom-controls">
+    <span className={`zoom-controls${text ? ' text' : ''}`}>
       {buttons.map((b) => (
         <button key={b.label + b.title} className={b.value ? 'zoom-value' : b.on ? 'on' : undefined} title={b.title}
           disabled={b.disabled} onClick={b.onClick}>
@@ -308,7 +309,7 @@ function Buttons({ buttons }: { buttons: ZoomButton[] }) {
 }
 
 function TextZoomControls() {
-  return <Buttons buttons={textZoomButtons(useSettings().preview.fontSize)} />
+  return <Buttons text buttons={textZoomButtons(useSettings().preview.fontSize)} />
 }
 
 function MediaZoomControls({ path, type }: { path: string; type: MediaType }) {

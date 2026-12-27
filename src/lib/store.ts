@@ -438,6 +438,18 @@ export async function closeFileTab(path: string, force = false) {
   }
   closeByOwner(closeTab(state.tabs, path))
 }
+/** Takes a tab out of the strip because its file moved to a split pane. It is not a close: Reopen Closed Tab does not
+ *  bring it back, and an AI tab does not become a chip. A note with unsaved edits is saved first; false, and the tab
+ *  stays, when that is refused. `move` opens the split pane; the tab stays when it returns false. */
+export async function moveFileTabOut(path: string, move: () => boolean): Promise<boolean> {
+  if (unsavedNotes().includes(path) && (await flushNotes([path])).length) {
+    setTabNotice(`"${path.slice(path.lastIndexOf('/') + 1)}" could not be saved, so it was not moved.`)
+    return false
+  }
+  if (!move()) return false
+  setTabs(closeTab(state.tabs, path))
+  return true
+}
 /** Shows a hidden tab again and makes it the active one. */
 export const restoreTab = (path: string) => openFile(path)
 export const closeOtherTabs = (path: string) => closeByOwner(closeOthers(state.tabs, path, protection()))

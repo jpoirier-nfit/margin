@@ -55,6 +55,9 @@ export function kindOf(path: string): FileKind {
   return BY_EXT[extOf(path).replace(/^\./, '')] ?? 'other'
 }
 
+/** An SVG: a picture that stays sharp at any size. */
+export const isVector = (path: string) => extOf(path) === 'svg'
+
 export function parseCsv(text: string, delimiter: string): string[][] {
   const rows: string[][] = []
   let row: string[] = []

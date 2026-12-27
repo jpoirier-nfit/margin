@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
 
-const { bindTabReturn, splitTab, splitZone, zoneBox } = await import('./tabSplit')
+const { bindTabReturn, moveTabToSplit, splitTab, splitZone, zoneBox } = await import('./tabSplit')
 const { isAiSplit, setDock } = await import('./dock')
 const { bridgeSnapshot, handleDisplay } = await import('./bridge')
 const { closeAllTabs, getApp, openFile, setNoteDirty, setRoot, setTabNotice } = await import('./store')
@@ -106,16 +106,49 @@ describe('a tab the owner dropped', () => {
   })
 })
 
+describe('a tab moved to a split', () => {
+  const tabs = () => getApp().tabs.tabs.map((t) => t.path)
+  beforeEach(() => {
+    closeAllTabs()
+    openFile(FILE, true)
+  })
+
+  it('leaves the preview, also when a split already shows the file', async () => {
+    splitTab(FILE, 'right')
+    expect(await moveTabToSplit(FILE, 'right')).toBe(true)
+    expect(splits()).toHaveLength(1)
+    expect(tabs()).toEqual([])
+  })
+
+  it('keeps its tab when there is no room for another split', async () => {
+    for (const n of [1, 2, 3]) splitTab(`/a/${n}.ts`, 'right')
+    expect(await moveTabToSplit(FILE, 'right')).toBe(false)
+    expect(tabs()).toEqual([FILE])
+  })
+
+  it('keeps its tab when its unsaved text cannot be saved', async () => {
+    const notes = await import('./noteSaver')
+    vi.spyOn(notes, 'unsavedNotes').mockReturnValue([FILE])
+    vi.spyOn(notes, 'flushNotes').mockResolvedValue([FILE])
+    expect(await moveTabToSplit(FILE, 'right')).toBe(false)
+    vi.restoreAllMocks()
+    expect(splits()).toEqual([])
+    expect(tabs()).toEqual([FILE])
+    expect(getApp().tabNotice).toContain('could not be saved')
+  })
+})
+
 describe('a split pane\'s tab dragged by the owner', () => {
   const STRIP = { left: 100, right: 500, top: 50, bottom: 80 }
   const active = vi.fn()
   const tabs = () => getApp().tabs.tabs.map((t) => t.path)
 
   /** Drops the tab of `panelId` on the group holding `onto`; true when Margin took the drop over from dockview. */
-  const drop = (panelId: string | null, onto: string[], over: { position?: string; kind?: string; y?: number; from?: string } = {}) => {
+  const drop = (panelId: string | null, onto: string[], over: { position?: string; kind?: string; y?: number; from?: string; holds?: string[] } = {}) => {
     let handler: (e: unknown) => void = () => undefined
     const api = {
       onWillDrop: (f: typeof handler) => ((handler = f), { dispose: () => undefined }),
+      getGroup: () => ({ panels: (over.holds ?? []).map((id) => ({ id })) }),
       getPanel: (id: string) => {
         const p = panels.find((x) => x.id === id)
         return p && { ...p, api: { close: () => void panels.splice(panels.indexOf(p), 1), setActive: () => active(id) } }
@@ -148,6 +181,7 @@ describe('a split pane\'s tab dragged by the owner', () => {
     ['the middle of the preview', {}],
     ['the Preview tab', { kind: 'tab' }],
     ['the file tab strip, though dockview calls that the top edge', { position: 'top', y: 60 }],
+    ['the pinned bar just above the file tabs', { position: 'top', y: 35 }],
   ])('dropped on %s becomes a file tab again', (_where, over) => {
     expect(drop('split:1', ['viewer'], over)).toBe(true)
     expect(splits()).toEqual([])
@@ -174,9 +208,17 @@ describe('a split pane\'s tab dragged by the owner', () => {
     expect(tabs()).toEqual([])
   })
 
-  it('leaves other panes and whole groups to dockview', () => {
+  it('comes back too when dragged by the empty bar beside its tab, which dockview reports as the whole group', () => {
+    expect(drop(null, ['viewer'], { position: 'top', y: 60, holds: ['split:1'] })).toBe(true)
+    expect(splits()).toEqual([])
+    expect(tabs()).toEqual([FILE])
+  })
+
+  it('leaves other panes and groups of several panes to dockview', () => {
     expect(drop('git', ['viewer'])).toBe(false)
-    expect(drop(null, ['viewer'])).toBe(false)
+    expect(drop(null, ['viewer'], { holds: ['git'] })).toBe(false)
+    expect(drop(null, ['viewer'], { holds: ['split:1', 'git'] })).toBe(false)
+    expect(splits()).toHaveLength(1)
   })
 
   it('stays open when the tab cap refuses the file', () => {

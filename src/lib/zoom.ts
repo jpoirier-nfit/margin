@@ -140,6 +140,8 @@ export interface Geom {
   nh: number
   bw: number
   bh: number
+  /** `width` for an SVG: Fit fills the box's width, past 100% too, since it stays sharp at any size. */
+  fit?: 'width'
 }
 
 /** A file's zoom and the top-left corner of the content inside the box (ignored while `fit`). */
@@ -151,12 +153,13 @@ export interface MediaView {
 
 const size = (v: number) => (Number.isFinite(v) && v > 0 ? v : 0)
 
-/** The largest zoom that shows the whole file inside the box with a margin, never above 100%. */
+/** The largest zoom that shows the whole file inside the box with a margin, never above 100%; see `Geom.fit` for an SVG. */
 export function fitScale(g: Geom): number {
   const nw = size(g.nw)
   const nh = size(g.nh)
   if (!nw || !nh) return 1
   const room = (b: number) => Math.max(1, size(b) - 2 * FIT_MARGIN)
+  if (g.fit === 'width') return clampZoom(room(g.bw) / nw)
   return clampZoom(Math.min(1, room(g.bw) / nw, room(g.bh) / nh))
 }
 

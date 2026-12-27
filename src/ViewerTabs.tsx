@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom'
 import { baseName } from './lib/pins'
 import { isClaudeTab, restoresScroll, visibleTabs } from './lib/tabs'
 import type { Box } from './lib/dockLayout'
-import { splitTab, splitZone, zoneBox, type SplitZone } from './lib/tabSplit'
+import { moveTabToSplit, splitTab, splitZone, zoneBox, type SplitZone } from './lib/tabSplit'
+import { holdTextSelection } from './lib/textSelection'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
 import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
@@ -135,8 +136,12 @@ export function ViewerTabs() {
     const target = over instanceof HTMLElement ? over.dataset.path : undefined
     if (target && target !== d.path) reorderTab(d.path, target)
   }
-  const endDrag = (dropped: boolean) => {
-    if (dropped && drag.current?.moved && drop) splitTab(drag.current.path, drop.zone)
+  // A drop on the preview moves the file to a split pane; with Option held it opens there and the tab stays too.
+  const endDrag = (dropped: boolean, copy = false) => {
+    if (dropped && drag.current?.moved && drop) {
+      if (copy) splitTab(drag.current.path, drop.zone)
+      else void moveTabToSplit(drag.current.path, drop.zone)
+    }
     setDrop(null)
     justDragged.current = drag.current?.moved ?? false
     drag.current = null
@@ -155,10 +160,12 @@ export function ViewerTabs() {
               className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}`}
               title={isClaudeTab(t) ? `Opened by the AI\n${t.path}` : t.path}
               onPointerDown={(e) => {
-                if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, y: e.clientY, moved: false }
+                if (e.button !== 0 || (e.target as HTMLElement).closest('.doc-close')) return
+                drag.current = { path: t.path, x: e.clientX, y: e.clientY, moved: false }
+                holdTextSelection(e.currentTarget.ownerDocument)
               }}
               onPointerMove={onPointerMove}
-              onPointerUp={() => endDrag(true)}
+              onPointerUp={(e) => endDrag(true, e.altKey)}
               onPointerCancel={() => endDrag(false)}
               onClick={() => !justDragged.current && openFile(t.path)}
               onDoubleClick={() => claimFileTab(t.path)}

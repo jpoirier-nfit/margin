@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { api, type Entry, type TextFile } from '../lib/api'
 import { dropLinkRequests } from '../lib/followLink'
-import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, kindOf, parseCsv } from '../lib/fileKind'
+import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, isVector, kindOf, parseCsv } from '../lib/fileKind'
 import { useFileRev } from '../lib/fileRev'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
@@ -203,19 +203,21 @@ function PdfBody({ path, rev, zoom, onText, onMedia }: { path: string; rev: numb
 
 /** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. `onText` gets each text
  *  load and `onMedia` a framed PDF, which loads no text. `opened` is when the file was opened here: `rev` does not count
- *  changes made while another file was shown, and WebKit may still hold the old picture for an address used before. */
-export function Body({ path, rev, opened, zoom = false, onText, onMedia }: { path: string; rev: number; opened?: number; zoom?: boolean; onText?: OnText; onMedia?: () => void }) {
+ *  changes made while another file was shown, and WebKit may still hold the old picture for an address used before.
+ *  `zoomId` zooms a picture under that name instead of its path: an SVG in a split pane. */
+export function Body({ path, rev, opened, zoom = false, zoomId, onText, onMedia }: { path: string; rev: number; opened?: number; zoom?: boolean; zoomId?: string; onText?: OnText; onMedia?: () => void }) {
   const kind = kindOf(path)
   const named = useMediaPath(path, kind === 'image' || kind === 'video' || kind === 'audio', rev)
   if (named === null) return <div className="empty">Loading…</div>
   if (named === false) return <div className="empty">This file cannot be shown.</div>
   const src = `${api.assetUrl(named)}?v=${opened ? `${opened}-` : ''}${rev}`
+  if (zoomId && kind === 'image') return <ZoomMedia path={zoomId} src={src} type={kind} alt={path} />
   if (zoom && (kind === 'image' || kind === 'video')) return <ZoomMedia path={path} src={src} type={kind} />
   switch (kind) {
     case 'image':
       return (
         <div className="media">
-          <img src={src} alt={path} />
+          <img className={isVector(path) ? 'vector' : undefined} src={src} alt={path} />
         </div>
       )
     case 'video':
@@ -297,7 +299,7 @@ export function ViewerPane() {
           </div>
           <PreviewPath path={path} root={app.root} />
         </div>
-        <span className="dim">{meta && formatSize(meta.size)}</span>
+        <span className="dim head-size">{meta && formatSize(meta.size)}</span>
         <ZoomControls path={path} target={zoomTarget} />
         {isNote(path) && (
           <button className={editing ? 'on' : ''} onClick={() => setEditPath(editing ? null : path)}>
@@ -305,8 +307,8 @@ export function ViewerPane() {
           </button>
         )}
         <button onClick={() => togglePin(path)}>{app.pinned.includes(path) ? 'Unpin' : 'Pin'}</button>
-        <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
-        <button onClick={() => revealItemInDir(path)}>Reveal</button>
+        <button className="head-copy" onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
+        <button className="head-reveal" onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
       {find > 0 && !editing && <FindBar key={path} body={scroll.ref} focus={find} onClose={closeFind} />}
       <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path} tabIndex={-1}>

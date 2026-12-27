@@ -96,6 +96,36 @@ describe('the preview body', () => {
   })
 })
 
+describe('an SVG', () => {
+  const SVG = '/r/icon.svg'
+  /** A 24x12 icon drawn in a pane 232 wide: 200 of room. */
+  const html = () => {
+    z.setGeom(SVG, 'image', { nw: 24, nh: 12, bw: 232, bh: 182, fit: 'width' })
+    return renderToStaticMarkup(<ui.ZoomMedia path={SVG} src="s" type="image" />)
+  }
+
+  it('fills the pane width at Fit, however small it was drawn', () => {
+    expect(html()).toContain('left:16px;top:41px;width:200px;height:100px')
+  })
+
+  it('starts at Fit whatever zoom pictures were left at, and its own zoom is not saved for them', () => {
+    z.setMediaZoom(IMG, 'image', 0.5)
+    expect(html()).toContain('width:200px')
+    z.stepMediaZoom(SVG, 'image', 1)
+    expect(Number(/width:([\d.]+)px/.exec(html())![1])).toBeCloseTo(250)
+    expect(z.mediaZoom('/r/next.png', 'image').view.zoom).toBe(0.5)
+  })
+
+  it('keeps its zoom in a split pane when the preview forgets its closed tabs', () => {
+    const id = z.splitZoomId(SVG)
+    z.setMediaZoom(id, 'image', 3)
+    z.keepMediaZoom([])
+    expect(z.mediaZoom(id, 'image').view.zoom).toBe(3)
+    z.forgetMediaZoom(id)
+    expect(z.mediaZoom(id, 'image').view.zoom).toBe('fit')
+  })
+})
+
 describe('what the Preview pane zooms', () => {
   it.each([
     [null, false, false, null],

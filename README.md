@@ -36,7 +36,7 @@ Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos 
 Spreadsheets as real tables. Even files that aren't text. Make text larger or smaller with the - and + in the
 preview's header, Cmd-+ and Cmd--, or Cmd-scroll; the text reflows and Margin keeps the size. Scroll or pinch on
 a picture or video to zoom in where the pointer is, Shift-scroll or drag to move around a zoomed one (on a video,
-drag above its controls), and pick *Fit* or *100%*.
+drag above its controls), and pick *Fit* or *100%*. An SVG opens as wide as the pane.
 In Markdown, a link to another file in the open folder opens it in Margin (`#L42` lands on that line), a
 `#heading` link scrolls to the heading, and a web link opens in your browser.
 
@@ -93,8 +93,8 @@ How to write one: [docs/WEB-PANES.md](docs/WEB-PANES.md).
 
 **Yours to arrange.**
 Drag the panels wherever you like, split them, resize them, float them, close the extras you don't need. Drag
-a file's tab onto the right or bottom half of the preview to keep that file open, read-only, beside it; drag
-that pane's tab back onto the preview or its tabs to return it, or onto another pane to move it. The *View* menu hides and shows the main panels, Files and Preview included; a hidden Preview comes back when Claude shows you
+a file's tab onto the right or bottom half of the preview to move that file, read-only, beside it (hold Option as
+you drop to keep its tab too); drag that pane's tab back onto the preview or its tabs to return it, or onto another pane to move it. The *View* menu hides and shows the main panels, Files and Preview included; a hidden Preview comes back when Claude shows you
 something. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you
 prefer). Dark and light themes.
 Margin remembers your layout, your open files and its window.

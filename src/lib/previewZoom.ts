@@ -3,10 +3,12 @@
  * the file's tab is open. A file shown for the first time starts at its type's saved zoom, and every zoom
  * change is saved as that type's zoom (`fit` included), so both survive a restart through `settingsStore`. A zoom
  * reached from Fit is saved as the scale it shows (Fit at 40% zoomed once is saved as 50%), so the next file of that
- * type opens at 50% of its own pixels, not at Fit.
+ * type opens at 50% of its own pixels, not at Fit. An SVG always starts at Fit and saves no zoom: its own size says
+ * little about how large it should show.
  */
 
 import { useSyncExternalStore } from 'react'
+import { isVector } from './fileKind'
 import type { MediaType } from './settings'
 import { getSettings, setPreview } from './settingsStore'
 import {
@@ -56,7 +58,7 @@ export const resetFontSize = () => setFontSize(FONT_DEFAULT)
 export function mediaZoom(path: string, type: MediaType): MediaZoom {
   let z = media.get(path)
   if (!z || z.type !== type) {
-    z = { type, view: { zoom: getSettings().preview.mediaZoom[type], x: 0, y: 0 }, geom: null }
+    z = { type, view: { zoom: isVector(path) ? 'fit' : getSettings().preview.mediaZoom[type], x: 0, y: 0 }, geom: null }
     media.set(path, z)
   }
   return z
@@ -65,7 +67,7 @@ export function mediaZoom(path: string, type: MediaType): MediaZoom {
 function commit(path: string, z: MediaZoom, view: MediaView) {
   media.set(path, { ...z, view })
   const saved = getSettings().preview.mediaZoom
-  if (saved[z.type] !== view.zoom) setPreview({ mediaZoom: { ...saved, [z.type]: view.zoom } })
+  if (!isVector(path) && saved[z.type] !== view.zoom) setPreview({ mediaZoom: { ...saved, [z.type]: view.zoom } })
   emit()
 }
 
@@ -112,10 +114,17 @@ export function panMedia(path: string, type: MediaType, dx: number, dy: number) 
 /** The files whose zoom is kept: every open tab, and the shown file even when it has no tab. */
 export const mediaZoomKeep = (tabs: readonly string[], shown: string | null): string[] => (shown ? [...tabs, shown] : [...tabs])
 
-/** Forgets the zoom of files whose tabs closed, so a file opened again starts at its type's saved zoom. */
+const SPLIT = 'split:'
+/** The name a split pane's zoom of `path` goes by, apart from the preview's: the two boxes differ in size. */
+export const splitZoomId = (path: string) => SPLIT + path
+/** Forgets one zoom: a split pane's, when the pane closes. */
+export const forgetMediaZoom = (id: string) => void media.delete(id)
+
+/** Forgets the zoom of files whose tabs closed, so a file opened again starts at its type's saved zoom. Split panes keep
+ *  theirs. */
 export function keepMediaZoom(open: Iterable<string>) {
   const keep = new Set(open)
-  for (const p of media.keys()) if (!keep.has(p)) media.delete(p)
+  for (const p of media.keys()) if (!keep.has(p) && !p.startsWith(SPLIT)) media.delete(p)
 }
 
 /** The file's zoom for rendering; re-renders on any zoom change. */
