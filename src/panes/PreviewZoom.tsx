@@ -294,9 +294,9 @@ export function mediaZoomButtons(path: string, type: MediaType, z: MediaZoom): Z
   return buttons
 }
 
-function Buttons({ buttons }: { buttons: ZoomButton[] }) {
+function Buttons({ buttons, text = false }: { buttons: ZoomButton[]; text?: boolean }) {
   return (
-    <span className="zoom-controls">
+    <span className={`zoom-controls${text ? ' text' : ''}`}>
       {buttons.map((b) => (
         <button key={b.label + b.title} className={b.value ? 'zoom-value' : b.on ? 'on' : undefined} title={b.title}
           disabled={b.disabled} onClick={b.onClick}>
@@ -308,7 +308,7 @@ function Buttons({ buttons }: { buttons: ZoomButton[] }) {
 }
 
 function TextZoomControls() {
-  return <Buttons buttons={textZoomButtons(useSettings().preview.fontSize)} />
+  return <Buttons text buttons={textZoomButtons(useSettings().preview.fontSize)} />
 }
 
 function MediaZoomControls({ path, type }: { path: string; type: MediaType }) {

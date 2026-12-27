@@ -297,7 +297,7 @@ export function ViewerPane() {
           </div>
           <PreviewPath path={path} root={app.root} />
         </div>
-        <span className="dim">{meta && formatSize(meta.size)}</span>
+        <span className="dim head-size">{meta && formatSize(meta.size)}</span>
         <ZoomControls path={path} target={zoomTarget} />
         {isNote(path) && (
           <button className={editing ? 'on' : ''} onClick={() => setEditPath(editing ? null : path)}>
@@ -305,8 +305,8 @@ export function ViewerPane() {
           </button>
         )}
         <button onClick={() => togglePin(path)}>{app.pinned.includes(path) ? 'Unpin' : 'Pin'}</button>
-        <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
-        <button onClick={() => revealItemInDir(path)}>Reveal</button>
+        <button className="head-copy" onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
+        <button className="head-reveal" onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
       {find > 0 && !editing && <FindBar key={path} body={scroll.ref} focus={find} onClose={closeFind} />}
       <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path} tabIndex={-1}>

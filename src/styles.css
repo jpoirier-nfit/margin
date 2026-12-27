@@ -383,9 +383,13 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown > hr:first-child { margin-top: .25em; }
 .markdown > blockquote:first-child { margin-top: 6px; }
 
-/* Viewer header: a narrow pane wraps the buttons below the title instead of crushing it. */
-.viewer-head { flex-wrap: wrap; row-gap: 4px; }
-.viewer-head .viewer-title { min-width: 140px; }
+/* Viewer header: always one row. The title shortens, and a narrow pane leaves out the controls that have another way in:
+   Reveal and Copy path are in the tab's menu, and zoom has its keys and the wheel. */
+.viewer-head { container: pane-head / inline-size; overflow: hidden; flex-shrink: 0; }
+@container pane-head (max-width: 620px) { .viewer-head .head-size, .viewer-head .head-reveal { display: none; } }
+@container pane-head (max-width: 520px) { .viewer-head .head-copy { display: none; } }
+@container pane-head (max-width: 400px) { .viewer-head .zoom-controls.text, .viewer-head .zoom-controls button:nth-child(n+4) { display: none; } }
+@container pane-head (max-width: 240px) { .viewer-head .zoom-controls { display: none; } }
 .viewer-head .viewer-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .viewer-head button, .viewer-head > .dim { white-space: nowrap; flex: none; }
 /* Find in the preview (FindBar.tsx): the anchor takes no height, so the box lies over the top right of the body. */
@@ -480,8 +484,8 @@ button.primary:hover { filter: brightness(1.08); }
 .web-loading { position: absolute; inset: 0; pointer-events: none; }
 .web-url { user-select: text; }
 .web-tools { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
-.web-tools button { padding: 0 6px; font-size: 11px; line-height: 18px; }
-.web-tools .web-step { width: 22px; padding: 0; font-size: 14px; }
+.web-tools button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; font-size: 11px; line-height: 18px; }
+.web-tools .web-step { flex: none; width: 22px; padding: 0; font-size: 14px; }
 .web-tools button:disabled { opacity: .4; cursor: default; }
 .web-message { padding: 24px; max-width: 520px; line-height: 1.5; }
 .web-message p { margin: 6px 0 12px; color: var(--dim); }
