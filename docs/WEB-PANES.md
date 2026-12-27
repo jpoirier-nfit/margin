@@ -147,7 +147,7 @@ missed when the entry before it is the other pane's. A page that calls `history.
 enabled or disabled wrongly until the next link.
 
 Mouse gestures: hold the right button over the page and drag left to go back, or right to go forward, at least 50
-points and mostly sideways. Turn them off in Settings, under Web panes. While they are on, a plain right click opens its
+points and mostly sideways. A line follows the pointer until you release the button. Turn them off in Settings, under Web panes. While they are on, a plain right click opens its
 menu when you release the button, not when you press it, and a page does not see right-button drags.
 
 The gesture is read by the app from macOS's own mouse events (`src-tauri/src/web_gesture.rs`), only while the pointer

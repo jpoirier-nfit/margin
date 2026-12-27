@@ -7,7 +7,8 @@
 //!
 //! While armed, a press is held back. Released near where it went down, it is a click: the press is sent on, then the
 //! release, and the page or WebKit shows its menu. Otherwise the page gets neither, and the UI gets how far the pointer
-//! went (`web-pane-gesture`) and decides what that means (`src/lib/webGesture.ts`).
+//! went (`web-pane-gesture`) and decides what that means (`src/lib/webGesture.ts`). Once the drag is longer than a click,
+//! the UI also gets each place the pointer passes (`web-pane-trail`), then null when the button is released.
 
 use std::sync::Mutex;
 
@@ -55,11 +56,44 @@ mod mac {
         dy: f64,
     }
 
+    /// A place in the web view, in points from its top left (CSS pixels at page zoom 1).
+    #[derive(Clone, serde::Serialize)]
+    struct Place {
+        x: f64,
+        y: f64,
+    }
+
+    /// Where the pointer is during a gesture; no place once it ended.
+    #[derive(Clone, serde::Serialize)]
+    struct Trail {
+        pane: String,
+        at: Option<Place>,
+    }
+
     /// A press not sent on yet.
     struct Held {
         press: Retained<AnyObject>,
         pane: String,
         at: CGPoint,
+        /// Whether the UI is drawing this drag's trail.
+        trailing: bool,
+    }
+
+    fn end_trail(app: &AppHandle, held: &Held) {
+        if held.trailing {
+            let _ = app.emit("web-pane-trail", Trail { pane: held.pane.clone(), at: None });
+        }
+    }
+
+    /// A window location as a place in `webview`.
+    ///
+    /// # Safety
+    /// `webview` is a live WKWebView and this runs on the main thread.
+    unsafe fn place_in(webview: &AnyObject, at: CGPoint) -> Place {
+        // SAFETY: the caller's contract; NSView's documented method, where a nil view means window coordinates.
+        // WKWebView is a flipped view, so its y runs down from the top.
+        let p: CGPoint = unsafe { msg_send![webview, convertPoint: at, fromView: null_mut::<AnyObject>()] };
+        Place { x: p.x, y: p.y }
     }
 
     /// Starts watching the window's right-button events, for as long as Margin runs.
@@ -73,9 +107,10 @@ mod mac {
     /// `webview` is a live WKWebView in its window, and this runs on the main thread.
     unsafe fn monitor(webview: *mut AnyObject, app: AppHandle) {
         // SAFETY: the caller's contract.
-        let Some(webview) = (unsafe { webview.as_ref() }) else { return };
+        // Kept by the handler, so it is alive whenever an event comes.
+        let Some(webview) = (unsafe { Retained::retain(webview) }) else { return };
         // Only compared with an event's window, never followed.
-        let own: *mut AnyObject = unsafe { msg_send![webview, window] };
+        let own: *mut AnyObject = unsafe { msg_send![&*webview, window] };
         let held: RefCell<Option<Held>> = RefCell::new(None);
         let resending = Cell::new(false);
         let handler = RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
@@ -89,7 +124,10 @@ mod mac {
                 let kind: usize = msg_send![e, type];
                 match kind {
                     RIGHT_DOWN => {
-                        held.replace(None);
+                        // A drag whose release never came ends here.
+                        if let Some(old) = held.replace(None) {
+                            end_trail(&app, &old);
+                        }
                         let window: *mut AnyObject = msg_send![e, window];
                         let pane = ARMED.lock().ok().and_then(|armed| armed.clone());
                         let (Some(pane), Some(press)) = (pane, Retained::retain(event)) else { return event };
@@ -97,13 +135,31 @@ mod mac {
                             return event;
                         }
                         let at: CGPoint = msg_send![e, locationInWindow];
-                        held.replace(Some(Held { press, pane, at }));
+                        held.replace(Some(Held { press, pane, at, trailing: false }));
                         null_mut()
                     }
-                    RIGHT_DRAGGED if held.borrow().is_some() => null_mut(),
+                    RIGHT_DRAGGED => {
+                        // Taken out while the UI is told, then put back.
+                        let Some(mut h) = held.replace(None) else { return event };
+                        let to: CGPoint = msg_send![e, locationInWindow];
+                        let send = |at: CGPoint| {
+                            let _ = app.emit("web-pane-trail", Trail { pane: h.pane.clone(), at: Some(place_in(&webview, at)) });
+                        };
+                        let started = !h.trailing && !is_click(to.x - h.at.x, h.at.y - to.y);
+                        if started {
+                            send(h.at);
+                        }
+                        if started || h.trailing {
+                            send(to);
+                        }
+                        h.trailing |= started;
+                        held.replace(Some(h));
+                        null_mut()
+                    }
                     RIGHT_UP => {
                         // Taken out before anything is sent, which may come back here.
                         let Some(h) = held.replace(None) else { return event };
+                        end_trail(&app, &h);
                         let to: CGPoint = msg_send![e, locationInWindow];
                         let (dx, dy) = (to.x - h.at.x, h.at.y - to.y);
                         if !is_click(dx, dy) {
