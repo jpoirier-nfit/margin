@@ -3,6 +3,9 @@
 A web pane shows a page served on your own machine, such as a dashboard, a build status page or a docs preview,
 in a pane beside your files. You open it from a bookmark.
 
+**Do not use a web pane as a full browser.** For security, connect only to local services and things you control. Use
+your normal browser for everything else.
+
 ## Allowed addresses
 
 A web pane shows only `http://` or `https://` addresses on one of two hosts, on any port:

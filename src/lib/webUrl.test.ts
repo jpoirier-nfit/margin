@@ -33,8 +33,11 @@ describe('checkWebUrl', () => {
       const r = checkWebUrl(u)
       return r.ok ? null : r.reason
     }
-    expect(reason('file:///etc/passwd')).toMatch(/http:\/\/ and https:\/\//)
-    expect(reason('http://127.0.0.1@evil.example/')).toMatch(/127\.0\.0\.1 and localhost/)
+    expect(reason('file:///etc/passwd')).toBe('That is not a web page address.')
+    expect(reason('http://127.0.0.1@evil.example/')).toMatch(/only pages on this Mac/)
+    expect(reason('http://evil.example@127.0.0.1/')).toMatch(/name and password/)
+    // A web address only missing its scheme, or with it in capitals, is told how to write it.
+    for (const u of ['127.0.0.1:8080', 'localhost:8080', 'HTTP://localhost/']) expect(reason(u)).toMatch(/http:\/\/ and https:\/\//)
     expect(reason('http://localhost:0/')).toMatch(/port/)
     expect(reason('http://localhost:65536/')).toMatch(/port/)
     expect(reason('http://localhost/ x')).toMatch(/space/)

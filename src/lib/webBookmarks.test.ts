@@ -68,8 +68,9 @@ describe('bookmark list edits', () => {
   })
 
   it.each([
-    ['an address outside the allowlist', { name: 'x', url: 'https://example.com/' }, /127\.0\.0\.1/],
-    ['an address with a user name', { name: 'x', url: 'http://localhost@evil.example/' }, /127\.0\.0\.1/],
+    ['an address outside the allowlist', { name: 'x', url: 'https://example.com/' }, /only pages on this Mac/],
+    ['a local name in front of another host', { name: 'x', url: 'http://localhost@evil.example/' }, /only pages on this Mac/],
+    ['an address with a user name', { name: 'x', url: 'http://me@localhost:3000/' }, /name and password/],
     ['an address with spaces around it', { name: 'x', url: ' http://localhost:3000/ ' }, /space/],
     ['an empty name', { name: ' ', url: 'http://localhost:1/' }, /name/],
     ['an address another bookmark has', { name: 'x', url: 'http://127.0.0.1:8080' }, /"Dashboard" already opens/],
