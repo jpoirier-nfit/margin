@@ -1,6 +1,5 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import { listen } from '@tauri-apps/api/event'
-import { ask } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { api as backend } from '../lib/api'
@@ -37,9 +36,7 @@ export function LockMark() {
   )
 }
 
-/** Asks before the tab's x closes a locked web pane. True means close. */
-export const confirmCloseLocked = (name: string): Promise<boolean> =>
-  ask(`"${name}" is a locked web pane. Close it anyway?`, { title: 'Locked web pane', kind: 'warning', okLabel: 'Close', cancelLabel: 'Keep open' })
+export { confirmCloseLocked } from '../lib/webPanes'
 
 /** Opens a web pane's address in the default browser, only when `checkWebUrl` allows it. */
 export function openInBrowser(url: string, open: (url: string) => Promise<void> = openUrl): Promise<void> | undefined {
