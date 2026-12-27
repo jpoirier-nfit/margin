@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { MenuReplacement } from './lib/closeTab'
+import { getDock } from './lib/dock'
 import { dismissToast, getFileOps, redo, setSelection, undo, useFileOps } from './lib/fileOpsStore'
 import { useHidden } from './lib/hiddenStore'
 import { isTextEntry, isWebContent } from './lib/keys'
@@ -29,18 +30,37 @@ function once(cmd: string, run: () => void) {
   run()
 }
 
-/** Undo, Redo and Select All from the Edit menu: a text field keeps its own, the tree gets file undo and its rows, and
- *  a web pane with focus gets nothing, so no file operation is undone while a page is in use. */
+const DOCUMENT = '[data-sel-path]'
+
+/** Selects the text of the document with focus, else what the active pane shows. The browser's own command would select
+ *  every pane in the window. */
+function selectDocument() {
+  const el = document.activeElement
+  const focused = el instanceof HTMLElement ? (el.closest(DOCUMENT) ?? el.closest('.viewer')?.querySelector(DOCUMENT)) : null
+  const pane = getDock()?.activePanel?.view.content.element
+  const target = focused ?? pane?.querySelector(DOCUMENT) ?? pane
+  if (target) document.getSelection()?.selectAllChildren(target)
+}
+
+/** Undo, Redo and Select All from the Edit menu: a text field keeps its own, the tree gets file undo and its rows, a
+ *  document gets its own text selected, and a web pane with focus gets nothing, so no file operation is undone while a
+ *  page is in use. */
 export function editCommand(cmd: 'undo' | 'redo' | 'selectAll') {
   if (isWebContent(document.activeElement)) return
-  const inText = isTextEntry(document.activeElement)
-  if (inText || !getSettings().fileOps.master) return void document.execCommand(cmd)
+  const { master } = getSettings().fileOps
+  if (isTextEntry(document.activeElement)) return void document.execCommand(cmd)
   if (cmd === 'selectAll') {
-    const pane = focusedTreePane()
-    return pane ? once('selectAll', () => setSelection(pane, selectAll(visibleRows(pane)))) : void document.execCommand(cmd)
+    const pane = master ? focusedTreePane() : null
+    return pane ? once('selectAll', () => setSelection(pane, selectAll(visibleRows(pane)))) : selectDocument()
   }
+  if (!master) return void document.execCommand(cmd)
   once(cmd, () => void (cmd === 'undo' ? undo() : redo()))
 }
+
+/** Cmd-A or Ctrl-A outside a text field and a web page, not already handled (the tree takes its own). */
+const isSelectAllKey = (e: KeyboardEvent) =>
+  !e.defaultPrevented && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a' &&
+  !isTextEntry(document.activeElement) && !isWebContent(document.activeElement)
 
 /** Edit menu items swapped in at launch so Cmd-Z, Cmd-Shift-Z and Cmd-A reach the tree. */
 export const EDIT_MENU: Record<string, MenuReplacement> = {
@@ -49,10 +69,15 @@ export const EDIT_MENU: Record<string, MenuReplacement> = {
   'Select All': { id: 'edit-select-all', text: 'Select All', accelerator: 'CmdOrCtrl+A', action: () => editCommand('selectAll') },
 }
 
-/** Cmd-Z and Cmd-Shift-Z undo and redo file operations, except while a text field has focus. */
+/** Cmd-Z and Cmd-Shift-Z undo and redo file operations, and Cmd-A or Ctrl-A selects the focused document, except while a
+ *  text field has focus. */
 export function useFileOpsShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isSelectAllKey(e)) {
+        e.preventDefault()
+        return editCommand('selectAll')
+      }
       if (!getSettings().fileOps.master) return
       const cmd = undoKey(e, isTextEntry(document.activeElement))
       if (!cmd) return
