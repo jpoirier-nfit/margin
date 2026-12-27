@@ -61,6 +61,23 @@ describe('a split pane the owner made', () => {
   })
 })
 
+describe('an SVG in a split pane', () => {
+  const own = (path: string) =>
+    renderToStaticMarkup(<split.SplitPane {...({ params: { path, owner: true } } as unknown as IDockviewPanelProps<{ path?: unknown }>)} />)
+
+  it('zooms in the owner\'s pane, with the controls in its header', () => {
+    expect(own('/r/a.svg')).toContain('class="media zoomable"')
+    expect(own('/r/a.svg')).toContain('zoom-controls')
+    expect(own('/r/a.png')).not.toContain('zoom')
+  })
+
+  it('fits the width of the AI\'s pane, which does not zoom under its drawings', () => {
+    expect(render('/r/a.svg')).toContain('class="vector"')
+    expect(render('/r/a.svg')).not.toContain('zoom')
+    expect(render('/r/a.png')).not.toContain('vector')
+  })
+})
+
 describe('the AI split pane overlay', () => {
   it('wraps the scrolled body in a stage for the pane layer, and draws nothing before the AI does', () => {
     const html = render('/r/src/a.ts')

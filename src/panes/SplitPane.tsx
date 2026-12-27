@@ -7,17 +7,18 @@ import { baseName } from '../lib/pins'
 import { paneLoaded, paneMedia } from '../lib/paneControlStore'
 import { useApp } from '../lib/store'
 import { isUnder } from '../lib/tabs'
-import { kindOf } from '../lib/fileKind'
+import { isVector, kindOf } from '../lib/fileKind'
+import { forgetMediaZoom, splitZoomId } from '../lib/previewZoom'
 import { zoomTargetOf } from '../lib/zoom'
 import { OverlaySvg, usePaneControl, usePaneLayout } from './PaneOverlay'
-import { TextZoom, useKeepReadingPosition } from './PreviewZoom'
+import { TextZoom, useKeepReadingPosition, ZoomControls } from './PreviewZoom'
 import { Body } from './ViewerPane'
 
 const MEDIA = ['image', 'video', 'audio']
 
 /** A file the AI split beside the preview, or the owner did by dragging its tab (`params.owner`), read-only. The owner
  *  closes it with the pane's x. Its text takes the preview font size; it has no zoom controls of its own and its images
- *  and video do not zoom. The AI can scroll its own, highlight it and draw over it through the bridge's pane tools
+ *  and video do not zoom, except an SVG in the owner's pane (in the AI's, drawings lie over it). The AI can scroll its own, highlight it and draw over it through the bridge's pane tools
  *  (`PaneOverlay.tsx`); none of that is saved. The owner's pane has no such model (`aiPath` is null). */
 export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owner?: unknown }>) {
   const app = useApp()
@@ -51,6 +52,11 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
     }
   }, [aiPath, rev])
 
+  const zoomId = path && !aiPath && isVector(path) ? splitZoomId(path) : undefined
+  useEffect(() => {
+    if (zoomId) return () => forgetMediaZoom(zoomId)
+  }, [zoomId])
+
   if (!path || !app.root || !isUnder(app.root, path))
     return (
       <div className="viewer">
@@ -67,6 +73,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
           </div>
           <span className="dim ellipsis">{path}</span>
         </div>
+        {zoomId && <ZoomControls path={zoomId} target="image" />}
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
       </div>
       <div className="pane-stage">
@@ -76,7 +83,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
               <Body key={path} path={path} rev={rev} opened={opened} onText={onText} onMedia={onMedia} />
             </TextZoom>
           ) : (
-            <Body key={path} path={path} rev={rev} opened={opened} onText={onText} onMedia={onMedia} />
+            <Body key={path} path={path} rev={rev} opened={opened} zoomId={zoomId} onText={onText} onMedia={onMedia} />
           )}
           <OverlaySvg items={items.lines} layer="lines" />
         </div>
