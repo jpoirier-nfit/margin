@@ -1,6 +1,6 @@
 //! Read-only filesystem queries. Nothing in this module writes to a reviewed tree.
 
-use crate::hidden::Matcher;
+use crate::{folders, hidden::Matcher};
 use ignore::WalkBuilder;
 use serde::Serialize;
 use std::{
@@ -93,21 +93,21 @@ pub fn expand_tilde_with(path: &str, home: &str) -> String {
     }
 }
 
-/// The home folder, canonical, so the UI can show paths under it in `~` form. None when HOME is unset,
+/// The home folder, canonical, so the UI can show paths under it in `~` form. None when it is unset,
 /// relative or missing.
 pub fn home_dir() -> Option<String> {
-    home_dir_from(&std::env::var("HOME").unwrap_or_default())
+    home_dir_from(&folders::home_text())
 }
 
 fn home_dir_from(home: &str) -> Option<String> {
-    if !home.starts_with('/') {
+    if !Path::new(home).is_absolute() {
         return None;
     }
     fs::canonicalize(home).ok().map(|p| p.to_string_lossy().into_owned())
 }
 
 pub fn canonicalize(path: &str) -> Result<String, String> {
-    let expanded = expand_tilde_with(path, &std::env::var("HOME").unwrap_or_default());
+    let expanded = expand_tilde_with(path, &folders::home_text());
     fs::canonicalize(&expanded)
         .map(|p| p.to_string_lossy().into_owned())
         .map_err(|e| format!("{expanded}: {e}"))
