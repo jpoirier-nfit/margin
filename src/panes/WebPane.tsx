@@ -5,7 +5,7 @@ import { useEffect, useReducer, useRef, useState } from 'react'
 import { api as backend } from '../lib/api'
 import { getDock } from '../lib/dock'
 import { useSettings } from '../lib/settingsStore'
-import { paneGesture } from '../lib/webGesture'
+import { paneGesture, trailStep, type Point } from '../lib/webGesture'
 import { goInPane, noteFrameGone, noteFrameLoaded, noteFrameShown, notePointer, useWebHistory, type Direction } from '../lib/webHistory'
 import { appOrigin, blockedNoticePane, initialWebPaneView, resolveWebPane, webPaneStep, type WebPaneTarget, type WebPaneView } from '../lib/webPanes'
 import { checkWebUrl } from '../lib/webUrl'
@@ -166,6 +166,16 @@ export function WebPaneBody({ target, view, notice, onReload, onOpenInBrowser, o
   )
 }
 
+/** The line a mouse gesture has drawn so far, over the pane; nothing when there is no gesture. */
+export function GestureTrail({ points }: { points: Point[] }) {
+  if (points.length === 0) return null
+  return (
+    <svg className="web-trail" aria-hidden="true">
+      <polyline points={points.map((p) => `${p.x},${p.y}`).join(' ')} />
+    </svg>
+  )
+}
+
 /** A bookmark's page in a sandboxed frame. Only the pane in front has a frame; closing the pane removes it. */
 export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknown }>) {
   const { webBookmarks, webGestures } = useSettings()
@@ -174,6 +184,8 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
   const name = target.ok ? target.bookmark.name : null
   const [view, step] = useReducer(webPaneStep, api.isVisible, initialWebPaneView)
   const [notice, setNotice] = useState<string | null>(null)
+  const [trail, setTrail] = useState<Point[]>([])
+  const box = useRef<HTMLDivElement>(null)
   const can = useWebHistory(api.id)
   const hasFrame = target.ok && (view.phase === 'loading' || view.phase === 'ready')
 
@@ -189,9 +201,15 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
       const to = paneGesture(e.payload, api.id, webGestures)
       if (to) goInPane(api.id, to)
     })
+    const offTrail = listen<{ pane: string; at: Point | null }>('web-pane-trail', (e) => {
+      const place = box.current?.getBoundingClientRect()
+      if (place) setTrail((t) => trailStep(t, e.payload, api.id, place))
+    })
     return () => {
       armGestures(false)
+      setTrail([])
       void off.then((f) => f(), () => undefined)
+      void offTrail.then((f) => f(), () => undefined)
     }
   }, [hasFrame, webGestures, api])
   useEffect(() => {
@@ -226,7 +244,7 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
   }, [api])
 
   return (
-    <div className="web-pane" data-web-pane={api.id}>
+    <div className="web-pane" data-web-pane={api.id} ref={box}>
       <WebPaneBody
         target={target}
         view={view}
@@ -251,6 +269,7 @@ export function WebPane({ api, params }: IDockviewPanelProps<{ bookmark?: unknow
           armGestures(over && webGestures)
         }}
       />
+      <GestureTrail points={trail} />
     </div>
   )
 }

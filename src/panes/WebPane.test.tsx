@@ -17,7 +17,7 @@ vi.mock('../lib/settingsStore', async (orig) => {
   const real = await orig<typeof import('../lib/settingsStore')>()
   return { ...real, useSettings: real.getSettings }
 })
-const { BLOCKED_URL_CHARS, blockedLinkToOpen, confirmCloseLocked, openInBrowser, WEB_FRAME_REFERRER_POLICY, WEB_FRAME_SANDBOX, WebPane, WebPaneBody } = await import('./WebPane')
+const { BLOCKED_URL_CHARS, blockedLinkToOpen, confirmCloseLocked, GestureTrail, openInBrowser, WEB_FRAME_REFERRER_POLICY, WEB_FRAME_SANDBOX, WebPane, WebPaneBody } = await import('./WebPane')
 const { setWebBookmarks } = await import('../lib/settingsStore')
 import type { WebPaneTarget, WebPaneView } from '../lib/webPanes'
 
@@ -173,6 +173,15 @@ describe('back and forward buttons', () => {
     ;(frame.onMouseEnter as () => void)()
     ;(frame.onMouseLeave as () => void)()
     expect(onPointer.mock.calls).toEqual([[true], [false]])
+  })
+})
+
+describe('the gesture trail', () => {
+  it('draws a line through its points, and nothing without a gesture', () => {
+    const html = renderToStaticMarkup(<GestureTrail points={[{ x: 50, y: 20 }, { x: 30, y: 25 }]} />)
+    expect(html).toContain('class="web-trail"')
+    expect(html).toContain('points="50,20 30,25"')
+    expect(renderToStaticMarkup(<GestureTrail points={[]} />)).toBe('')
   })
 })
 
