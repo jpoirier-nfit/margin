@@ -53,12 +53,15 @@ export function presenceOf(s: Seen | null, now: number): Presence {
   return { kind, ageSecs: Math.floor(ageMs / 1000) }
 }
 
-/** "12s ago", "4m ago", "2h ago". */
-export function agoText(secs: number): string {
-  if (secs < 60) return `${secs}s ago`
-  if (secs < 3600) return `${Math.floor(secs / 60)}m ago`
-  return `${Math.floor(secs / 3600)}h ago`
+/** "12s", "4m", "2h". */
+export function ageText(secs: number): string {
+  if (secs < 60) return `${secs}s`
+  if (secs < 3600) return `${Math.floor(secs / 60)}m`
+  return `${Math.floor(secs / 3600)}h`
 }
+
+/** "12s ago", "4m ago", "2h ago". */
+export const agoText = (secs: number) => `${ageText(secs)} ago`
 
 let activity: Seen | null = null
 const listeners = new Set<() => void>()

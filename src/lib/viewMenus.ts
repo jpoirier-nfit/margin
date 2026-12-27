@@ -161,7 +161,7 @@ export function handleViewKey(e: Keyish & { repeat?: boolean; isComposing?: bool
 }
 
 /** The dialogs that own the keyboard while open: the conflict question, the update and Git sign-in dialogs, quick
- *  look, Settings and Shortcuts each mark their root `aria-modal="true"`. */
+ *  look and Settings each mark their root `aria-modal="true"`. */
 export const MODAL_SELECTOR = '[aria-modal="true"]'
 
 /** The context of a key press: the field it came from or the one with focus, and any open dialog in `page`. */

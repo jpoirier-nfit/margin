@@ -3,8 +3,11 @@ import { AgentPromptSection } from './ConnectClaude'
 import { openGitAuthDialog } from './lib/gitAuth'
 import { setAutoSync, setSyncMinutes, useGit } from './lib/gitStore'
 import { SYNC_INTERVALS } from './lib/persisted'
+import { readyVersion } from './lib/releaseUpdate'
 import type { FileOpsSettings } from './lib/settings'
 import { setAiPanels, setFileOps, useSettings } from './lib/settingsStore'
+import { ShortcutsSection, ThemeToggle } from './ToolbarExtras'
+import { UpdateSection, type Updates } from './UpdateBar'
 import { WebPaneSettings } from './WebPaneSettings'
 
 const SWITCHES: [keyof FileOpsSettings, string, string][] = [
@@ -15,8 +18,10 @@ const SWITCHES: [keyof FileOpsSettings, string, string][] = [
   ['trash', 'Move to Trash', 'Delete or Cmd-Backspace; never deletes for good'],
 ]
 
-/** The toolbar's Settings popup. Git and Display link to the settings they already have elsewhere. */
-export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
+/** The toolbar's Settings popup. Git and Display link to the settings they already have elsewhere. A dot on the button
+ *  says an update is ready; the Updates section, first in the popup, says which. */
+export function SettingsMenu({ onShowHidden, updates }: { onShowHidden: () => void; updates: Updates }) {
+  const ready = readyVersion(updates.release)
   const [open, setOpen] = useState(false)
   const { fileOps: f, aiPanels } = useSettings()
   const g = useGit()
@@ -29,11 +34,25 @@ export function SettingsMenu({ onShowHidden }: { onShowHidden: () => void }) {
 
   return (
     <span className="shortcuts-wrap">
-      <button className={open ? 'on' : ''} onClick={() => setOpen(!open)}>Settings</button>
+      <button
+        className={open ? 'on' : ''}
+        aria-label={ready ? `Settings, update ${ready} ready` : undefined}
+        title={ready ? `Update ${ready} is ready` : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        Settings
+        {ready && <span className="update-dot" aria-hidden="true" />}
+      </button>
       {open && (
         <>
           <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
           <div className="menu-list settings" role="dialog" aria-modal="true" aria-label="Settings">
+            <UpdateSection updates={updates} />
+            <section>
+              <div className="settings-title">Appearance</div>
+              <ThemeToggle />
+            </section>
+            <ShortcutsSection />
             <section>
               <div className="settings-title">File operations</div>
               <label className="settings-row master">

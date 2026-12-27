@@ -9,7 +9,10 @@ body { background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, B
 :root { --z-dock: 0; --z-popup: 10; --z-modal: 20; --z-overlay: 30; }
 .dock-layer { flex: 1; min-height: 0; position: relative; isolation: isolate; z-index: var(--z-dock); }
 .dock { flex: 1; min-height: 0; }
-.toolbar { display: flex; gap: 8px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+/* Equal sides keep the search in the centre. They never go below their content, so a narrow window takes from the
+   search first. */
+.toolbar { display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(120px, 560px) minmax(max-content, 1fr); gap: 8px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.toolbar-left { display: flex; gap: 8px; align-items: center; }
 .rootbar { display: flex; gap: 6px; flex: 1; max-width: 460px; }
 .rootbar input { flex: 1; }
 .rootbar { min-width: 320px; }
@@ -91,7 +94,8 @@ label { color: var(--dim); white-space: nowrap; }
 .csv th, .csv td { border: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
 .csv th { background: #0f1217; position: sticky; top: 0; }
 .update-note { color: var(--accent); }
-.update-failed { border-color: var(--del); color: var(--del); }
+.update-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
+.update-strip { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
 .markdown blockquote { margin: 12px 0; padding: 2px 14px; border-left: 3px solid var(--accent); color: var(--dim); }
 
 .note-editor { display: flex; flex-direction: column; height: 100%; }
@@ -166,8 +170,9 @@ label { color: var(--dim); white-space: nowrap; }
 .shortcuts-backdrop { position: fixed; inset: 0; z-index: calc(var(--z-popup) - 1); }
 .shortcuts { position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-popup); margin: 0; padding: 8px 10px; list-style: none; width: 400px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .shortcuts-list { margin: 0; padding: 0; list-style: none; }
-.shortcuts li { display: flex; gap: 10px; padding: 3px 0; }
-.shortcuts kbd { flex: 0 0 120px; font: 12px ui-monospace, Menlo, monospace; color: var(--accent); }
+.shortcuts-fold summary { cursor: pointer; color: var(--fg); }
+.shortcuts-list li { display: flex; gap: 10px; padding: 3px 0; }
+.shortcuts-list kbd { flex: 0 0 120px; font: 12px ui-monospace, Menlo, monospace; color: var(--accent); }
 
 :root { --sel: #243049; --ctx-bg: #1c2027; }
 [data-theme="light"] {
@@ -269,9 +274,9 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown { position: relative; }
 .line-mark { position: absolute; z-index: 1; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 
-.search { position: relative; width: 240px; flex: 0 1 240px; }
+.search { position: relative; min-width: 0; }
 .search-input { width: 100%; }
-.search-drop { position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-popup); width: 560px; max-width: 80vw; display: flex; flex-direction: column; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); overflow: hidden; }
+.search-drop { position: absolute; left: 50%; transform: translateX(-50%); top: calc(100% + 6px); z-index: var(--z-popup); width: 560px; max-width: 80vw; display: flex; flex-direction: column; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); overflow: hidden; }
 .search-controls { display: flex; gap: 6px; padding: 6px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .seg { display: flex; }
 .seg button { border-radius: 0; margin-left: -1px; }
@@ -293,11 +298,8 @@ label { color: var(--dim); white-space: nowrap; }
 .search-snippet { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12px ui-monospace, 'SF Mono', Menlo, monospace; color: var(--fg); }
 .search-snippet mark { background: rgba(229, 184, 92, .3); color: var(--fg); border-radius: 2px; }
 
-.toolbar { flex-wrap: wrap; row-gap: 6px; }
 .toolbar button, .toolbar select, .toolbar label { white-space: nowrap; }
-/* The buttons from View onward wrap as one group, right-aligned, so their popups stay on screen; the folder field
-   shrinks before the group leaves the row. */
-.toolbar-right { display: flex; gap: 8px; align-items: center; flex: none; margin-left: auto; }
+.toolbar-right { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
 
 .menu-list { position: absolute; left: 0; top: calc(100% + 6px); z-index: var(--z-popup); min-width: 160px; max-width: 520px; padding: 4px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .menu-list button { display: flex; width: 100%; text-align: left; border: 0; background: none; }
@@ -463,6 +465,8 @@ button.primary:hover { filter: brightness(1.08); }
 .settings-note { margin-top: 6px; }
 .menu-list .settings-link { display: inline-flex; width: auto; padding: 2px 0; color: var(--accent); }
 .menu-list .settings-link:hover { background: none; text-decoration: underline; }
+.settings-link + .settings-link { margin-left: 14px; }
+.settings-update { overflow-wrap: anywhere; }
 [data-theme="light"] .toast, [data-theme="light"] .conflict { box-shadow: 0 8px 24px rgba(0,0,0,.18); }
 [data-theme="light"] .modal-backdrop, [data-theme="light"] .modal-center { background: rgba(20,24,32,.25); }
 [data-theme="light"] button.primary { background: var(--accent); color: #fff; }

@@ -33,7 +33,6 @@ const { ReleaseConfirm } = await import('./UpdateBar')
 const { GitAuthDialog } = await import('./panes/GitAuthDialog')
 const { QuickLook } = await import('./QuickLook')
 const { SettingsMenu } = await import('./SettingsMenu')
-const { ShortcutsHelp } = await import('./ToolbarExtras')
 
 const check = { current: '0.2.1', latest: '0.3.0', tag: 'v0.3.0', notesUrl: 'https://example.com/notes' }
 
@@ -46,8 +45,7 @@ describe('MODAL_SELECTOR', () => {
     ['the update dialog', <ReleaseConfirm check={check as never} onInstall={() => {}} onCancel={() => {}} />],
     ['Git sign-in', <GitAuthDialog />],
     ['quick look', <QuickLook />],
-    ['Settings', <SettingsMenu onShowHidden={() => {}} />],
-    ['Shortcuts', <ShortcutsHelp />],
+    ['Settings', <SettingsMenu onShowHidden={() => {}} updates={{ status: null, release: { kind: 'idle' } } as never} />],
   ])('matches the root of %s, so Cmd-T and Cmd-O wait while it is open', (_, el) => {
     const attr = /^\[([a-z-]+)="([^"]+)"\]$/.exec(MODAL_SELECTOR)
     expect(attr).not.toBeNull()

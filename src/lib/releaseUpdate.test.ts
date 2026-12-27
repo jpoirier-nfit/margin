@@ -62,6 +62,11 @@ describe('aiMayCheck (margin_check_for_updates)', () => {
     expect(aiMayCheck({ kind: 'installed', version: '0.3.0' })).toBe(false)
   })
 
+  it('may check again once the owner closed the dialog without installing', () => {
+    expect(aiMayCheck({ kind: 'available', check: newer }, false)).toBe(true)
+    expect(aiMayCheck({ kind: 'installed', version: '0.3.0' }, false)).toBe(false)
+  })
+
   it('a check it starts ends at the Install dialog and installs nothing', async () => {
     const { d, calls } = deps()
     const r = recorder()

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { closeActiveTab } from './lib/closeTab'
 import { canBack, canForward } from './lib/history'
 import { nthPin } from './lib/pins'
@@ -49,7 +49,7 @@ export function HistoryButtons() {
 export function ThemeToggle() {
   const setting = useThemeSetting()
   return (
-    <button title="Theme: dark, light or follow the system" onClick={() => setThemeSetting(nextSetting(setting))}>
+    <button className="settings-link" title="Theme: dark, light or follow the system" onClick={() => setThemeSetting(nextSetting(setting))}>
       Theme: {setting}
     </button>
   )
@@ -81,29 +81,19 @@ const SHORTCUTS: [string, string][] = [
   ['In a web pane', 'Keys go to the page; Cmd-W and Undo leave Margin alone. How to write one: Settings, Web panes'],
 ]
 
-export function ShortcutsHelp() {
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open])
+/** The Shortcuts section in Settings, folded until asked for. */
+export function ShortcutsSection() {
   return (
-    <span className="shortcuts-wrap">
-      <button className={open ? 'on' : ''} onClick={() => setOpen(!open)}>Shortcuts</button>
-      {open && (
-        <>
-          <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
-          <div className="shortcuts" role="dialog" aria-modal="true" aria-label="Shortcuts">
-            <ul className="shortcuts-list">
-              {SHORTCUTS.map(([keys, what]) => (
-                <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
-              ))}
-            </ul>
-          </div>
-        </>
-      )}
-    </span>
+    <section>
+      <div className="settings-title">Shortcuts</div>
+      <details className="shortcuts-fold">
+        <summary>Show all shortcuts</summary>
+        <ul className="shortcuts-list">
+          {SHORTCUTS.map(([keys, what]) => (
+            <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
+          ))}
+        </ul>
+      </details>
+    </section>
   )
 }
