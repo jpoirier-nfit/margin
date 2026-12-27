@@ -5,6 +5,7 @@ import { baseName } from './lib/pins'
 import { isClaudeTab, restoresScroll, visibleTabs } from './lib/tabs'
 import type { Box } from './lib/dockLayout'
 import { moveTabToSplit, splitTab, splitZone, zoneBox, type SplitZone } from './lib/tabSplit'
+import { holdTextSelection } from './lib/textSelection'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
 import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
@@ -159,7 +160,9 @@ export function ViewerTabs() {
               className={`doc-tab${t.path === tabs.active ? ' on' : ''}${t.permanent ? '' : ' preview'}${isClaudeTab(t) ? ' claude' : ''}${t.path === editPath ? ' editing' : ''}`}
               title={isClaudeTab(t) ? `Opened by the AI\n${t.path}` : t.path}
               onPointerDown={(e) => {
-                if (e.button === 0 && !(e.target as HTMLElement).closest('.doc-close')) drag.current = { path: t.path, x: e.clientX, y: e.clientY, moved: false }
+                if (e.button !== 0 || (e.target as HTMLElement).closest('.doc-close')) return
+                drag.current = { path: t.path, x: e.clientX, y: e.clientY, moved: false }
+                holdTextSelection(e.currentTarget.ownerDocument)
               }}
               onPointerMove={onPointerMove}
               onPointerUp={(e) => endDrag(true, e.altKey)}

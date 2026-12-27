@@ -101,6 +101,32 @@ beforeEach(async () => {
   openFile(TWO, true)
 })
 
+describe('text under a dragged file tab', () => {
+  /** Whether the browser may start selecting text now. */
+  const selects = () => doc.dispatchEvent(new Event('selectstart', { cancelable: true }))
+
+  it('is not selected from the press to the drop, and can be again after it', () => {
+    expect(selects()).toBe(true)
+    render()(TWO).onPointerDown(pointer())
+    expect(selects()).toBe(false)
+    render()(TWO).onPointerMove(pointer({ clientX: 380, clientY: 100 }))
+    expect(selects()).toBe(false)
+    view.dispatchEvent(new Event('pointerup'))
+    expect(selects()).toBe(true)
+  })
+
+  it.each(['pointerup', 'pointercancel', 'blur'])('can be selected again after %s anywhere in the window', (end) => {
+    render()(TWO).onPointerDown(pointer())
+    view.dispatchEvent(new Event(end))
+    expect(selects()).toBe(true)
+  })
+
+  it('is left alone by a right click on a tab', () => {
+    render()(TWO).onPointerDown(pointer({ button: 2 }))
+    expect(selects()).toBe(true)
+  })
+})
+
 describe('a file tab dragged onto the preview', () => {
   it('moves to the split: its tab leaves the strip', () => {
     drag(TWO, { clientX: 380, clientY: 100 })
