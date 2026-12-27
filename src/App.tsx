@@ -29,6 +29,7 @@ import {
 import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
 import { bindFolderDrop } from './lib/viewMenus'
+import { bindTabReturn } from './lib/tabSplit'
 import { keepTreeWidth, parseTreeWidth } from './lib/treeWidth'
 import { isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
@@ -113,6 +114,7 @@ export default function App() {
     const lost = lostLockedNotice(restoreLayout(e.api, () => localStorage.getItem(LAYOUT_KEY), REMOVED_PANES, getSettings().webBookmarks))
     if (lost) setTabNotice(lost)
     bindFolderDrop(e.api)
+    bindTabReturn(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     followActiveTab(e.api)
     const treeWidth = keepTreeWidth(e.api, parseTreeWidth(localStorage.getItem(TREE_WIDTH_KEY)))

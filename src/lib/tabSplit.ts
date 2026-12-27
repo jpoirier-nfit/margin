@@ -1,7 +1,9 @@
-import { openSplitPane } from './dock'
+import type { DockviewApi, DockviewWillDropEvent } from 'dockview-react'
+import { openSplitPane, splitPath } from './dock'
 import type { Box } from './dockLayout'
-import { MAX_SPLIT_PANES } from './panes'
-import { setTabNotice } from './store'
+import { isSplitPane, MAX_SPLIT_PANES, PREVIEW_PANE } from './panes'
+import { getApp, openFile, setTabNotice } from './store'
+import { isUnder } from './tabs'
 
 export type SplitZone = 'right' | 'below'
 
@@ -31,4 +33,34 @@ export function splitTab(path: string, zone: SplitZone): boolean {
   const result = openSplitPane(path, zone, false, true)
   if (result === 'full') setTabNotice(`Margin shows at most ${MAX_SPLIT_PANES} split panes; close one first.`)
   return result === 'opened' || result === 'shown'
+}
+
+/** Whether a drop landed on the preview's file tabs. They sit at the top of the pane's content, where dockview reads a
+ *  drop as one on the pane's top edge. */
+function onFileTabs(e: Pick<DockviewWillDropEvent, 'group' | 'nativeEvent'>): boolean {
+  const strip = e.group?.element.querySelector('.doc-tabs-wrap')?.getBoundingClientRect()
+  const { clientX: x, clientY: y } = e.nativeEvent
+  return strip !== undefined && x >= strip.left && x <= strip.right && y >= strip.top && y <= strip.bottom
+}
+
+/**
+ * Lets the owner drag a split pane's tab back: dropped on the preview's tab, its file tabs or its middle, the file is a
+ * tab of the preview again and the split pane closes. When the tab cap refuses the file, the pane stays. Every other
+ * drop (onto another pane, an edge, or along the same tab strip) is dockview's own move.
+ */
+export function bindTabReturn(api: Pick<DockviewApi, 'onWillDrop' | 'getPanel'>) {
+  return api.onWillDrop((e) => {
+    const data = e.getData()
+    const panel = data?.panelId && isSplitPane(data.panelId) ? api.getPanel(data.panelId) : undefined
+    if (!panel || !e.group?.panels.some((p) => p.id === PREVIEW_PANE)) return
+    if (e.kind === 'content' ? e.position !== 'center' && !onFileTabs(e) : data?.groupId === e.group.id) return
+    const path = splitPath(panel)
+    const { root } = getApp()
+    if (!path || !root || !isUnder(root, path)) return
+    e.preventDefault()
+    openFile(path, true)
+    if (getApp().tabs.active !== path) return
+    panel.api.close()
+    api.getPanel(PREVIEW_PANE)?.api.setActive()
+  })
 }
