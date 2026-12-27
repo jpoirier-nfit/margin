@@ -12,7 +12,16 @@ vi.mock('dockview-react', () => ({
 const dialog = vi.hoisted(() => ({ asked: 0, answer: false }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: async () => (dialog.asked++, dialog.answer) }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: async () => undefined }))
-vi.mock('./lib/api', () => ({ api: {} }))
+vi.mock('./lib/api', () => ({
+  api: {
+    canonicalize: async (p: string) => p,
+    listDir: async () => [],
+    watchRoot: async () => undefined,
+    gitRepoRoot: async () => null,
+    gitReposUnder: async () => ({ repos: [], truncated: false }),
+    gitCancelRepoScan: async () => undefined,
+  },
+}))
 const saved = JSON.stringify({
   webBookmarks: [
     { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true },
@@ -63,8 +72,18 @@ describe('a web pane tab', () => {
   })
 
   it('other panes keep the default close', () => {
-    expect(renderTab('split:1', { path: '/a' }).props.closeActionOverride).toBeUndefined()
+    expect(renderTab('git', {}).props.closeActionOverride).toBeUndefined()
     expect(renderTab('viewer', {}).props.hideClose).toBe(true)
+  })
+
+  it('a split pane closes at once and is remembered for reopening', async () => {
+    const { setRoot } = await import('./lib/store')
+    const { takeClosed } = await import('./lib/closedTabs')
+    await setRoot('/r')
+    const { close, props } = renderTab('split:1', { path: '/r/a', direction: 'below' })
+    props.closeActionOverride!()
+    expect(close).toHaveBeenCalledOnce()
+    expect(takeClosed('/r')).toEqual({ kind: 'split', root: '/r', path: '/r/a', direction: 'below' })
   })
 
   it('a split pane carries the AI mark only when the AI opened it, and closes either way', () => {

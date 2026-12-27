@@ -65,7 +65,7 @@ it in writing.
 | find in the preview (Cmd-F) | `panes/FindBar.tsx`, `lib/findText.ts` (text index, matches, CSS highlights, scrolling); source and rendered Markdown only |
 | layout | `lib/dock.ts`, `lib/dockLayout.ts`, `lib/panes.ts`, `lib/treePanes.ts`, `PaneActions.tsx` |
 | state | `lib/store.ts` (app store), `lib/gitStore.ts`, `lib/fileOpsStore.ts`, `lib/settingsStore.ts`, `lib/hiddenStore.ts`; `lib/persisted.ts` validates every saved key |
-| tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `PinBar.tsx` |
+| tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `lib/closedTabs.ts` and `lib/reopenTab.ts` (Cmd-Shift-T), `PinBar.tsx` |
 | bridge and AI presence | `lib/bridge.ts`, `lib/presence.ts`, `AiPresence.tsx` |
 | AI pane control | `lib/paneControl.ts` (pure reducer: apply, caps, clamping, reload drops, report), `lib/paneControlStore.ts` (models in memory, `handlePaneRequest`, reports), `panes/PaneOverlay.tsx` (measuring hook, layout, SVG), wired in `panes/SplitPane.tsx` and `lib/bridge.ts` |
 | file operations | `lib/fileOps.ts`, `lib/fileOpsStore.ts`, `lib/treeSelection.ts`, `lib/treeMenu.ts`, `lib/conflicts.ts`, `FileOpsUI.tsx` |

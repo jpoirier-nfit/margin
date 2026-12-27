@@ -23,6 +23,7 @@ import {
   promoteTab, restoreTabs, toSaved, unmarkTab, type OpenResult, type SavedTabs, type Tabs,
 } from './tabs'
 import { aiActive } from './presence'
+import { rememberClosed, remapClosed, type ClosedTab } from './closedTabs'
 
 export interface AppState {
   root: string | null
@@ -404,6 +405,26 @@ function setTabs(tabs: Tabs) {
   const closed = new Set(state.tabs.tabs.map((t) => t.path).filter((p) => !shownIn(tabs, p)))
   set({ tabs, selected: tabs.active, ...(state.editPath && closed.has(state.editPath) && { editPath: null }) })
 }
+/** Applies a close the owner asked for and remembers the closed tabs for `reopenFileTab`, the leftmost as the newest, so
+ *  that reopening them one by one puts each back in its place. */
+function closeByOwner(tabs: Tabs) {
+  const { root } = state
+  const gone = state.tabs.tabs.flatMap((t, index): ClosedTab[] =>
+    root && !tabs.tabs.some((x) => x.path === t.path) ? [{ kind: 'tab', root, path: t.path, index }] : [])
+  rememberClosed(...gone.reverse())
+  setTabs(tabs)
+}
+
+/** Opens a closed tab again at `index` and shows it; false when the tab cap refuses it. It comes back permanent and the
+ *  owner's. A pin outlives its tab, so a pinned file is still pinned. */
+export function reopenFileTab(path: string, index: number): boolean {
+  openFile(path, true)
+  if (state.tabs.active !== path) return false
+  const there = state.tabs.tabs[index]
+  if (there) reorderTab(path, there.path)
+  return true
+}
+
 /** Closes a tab. A tab Claude opened is hidden instead while the AI is active (it shows as a chip), unless `force`
  * (a chip's x, Option-click on a tab's x). A note with unsaved edits is saved first; when that is refused, the owner
  * is asked. */
@@ -415,12 +436,12 @@ export async function closeFileTab(path: string, force = false) {
     const message = `"${name}" could not be saved. Close it anyway? Its text is kept until Margin quits and comes back when you open the note again.`
     if (left.length && !(await confirmUnsaved(message))) return
   }
-  setTabs(closeTab(state.tabs, path))
+  closeByOwner(closeTab(state.tabs, path))
 }
 /** Shows a hidden tab again and makes it the active one. */
 export const restoreTab = (path: string) => openFile(path)
-export const closeOtherTabs = (path: string) => setTabs(closeOthers(state.tabs, path, protection()))
-export const closeAllTabs = () => setTabs(closeAll(state.tabs, protection()))
+export const closeOtherTabs = (path: string) => closeByOwner(closeOthers(state.tabs, path, protection()))
+export const closeAllTabs = () => closeByOwner(closeAll(state.tabs, protection()))
 export const reorderTab = (from: string, to: string) => set({ tabs: moveTab(state.tabs, from, to) })
 
 /** Drops tabs whose file is gone, without a message. Called once the root is attached. */
@@ -611,6 +632,7 @@ export function followMoves(pairs: [string, string][]) {
   }
   const pinned = unique(state.pinned.map(at))
   remapDrafts(at)
+  remapClosed(at)
   set({
     tabs,
     selected: tabs.active ?? opt(state.selected),

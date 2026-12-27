@@ -24,7 +24,10 @@ export const zoneBox = (zone: SplitZone, area: Box): Box =>
     ? { ...area, left: area.left + area.width / 2, width: area.width / 2 }
     : { ...area, top: area.top + area.height / 2, height: area.height / 2 }
 
-/** The owner dropped the tab of `path` on `zone`: its file opens in a split pane of the owner's; the tab stays. */
-export function splitTab(path: string, zone: SplitZone) {
-  if (openSplitPane(path, zone, false, true) === 'full') setTabNotice(`Margin shows at most ${MAX_SPLIT_PANES} split panes; close one first.`)
+/** The owner dropped the tab of `path` on `zone`: its file opens in a split pane of the owner's; the tab stays. False
+ *  when no pane shows it. */
+export function splitTab(path: string, zone: SplitZone): boolean {
+  const result = openSplitPane(path, zone, false, true)
+  if (result === 'full') setTabNotice(`Margin shows at most ${MAX_SPLIT_PANES} split panes; close one first.`)
+  return result === 'opened' || result === 'shown'
 }

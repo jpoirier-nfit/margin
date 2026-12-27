@@ -2,30 +2,37 @@ import { useEffect, useState } from 'react'
 import { closeActiveTab } from './lib/closeTab'
 import { canBack, canForward } from './lib/history'
 import { nthPin } from './lib/pins'
+import { reopenTabCommand } from './lib/reopenTab'
 import { getApp, navigateHistory, openFile, useApp } from './lib/store'
 import { nextSetting, setThemeSetting, useThemeSetting } from './lib/theme'
 
-/** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history; Cmd-W closes the open tab. */
+/** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history; Cmd-W closes the open tab and Cmd-Shift-T
+ *  reopens the last closed one. */
+export function onGlobalKey(e: KeyboardEvent) {
+  if (!e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.shiftKey) {
+    if (e.key.toLowerCase() !== 't') return
+    e.preventDefault()
+    reopenTabCommand()
+  } else if (e.key === '[' || e.key === ']') {
+    e.preventDefault()
+    navigateHistory(e.key === '[' ? -1 : 1)
+  } else if (e.key === 'w') {
+    e.preventDefault()
+    closeActiveTab()
+  } else if (/^[1-9]$/.test(e.key)) {
+    const path = nthPin(getApp().pinned, Number(e.key))
+    if (path) {
+      e.preventDefault()
+      openFile(path, true)
+    }
+  }
+}
+
 export function useGlobalShortcuts() {
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-      if (e.key === '[' || e.key === ']') {
-        e.preventDefault()
-        navigateHistory(e.key === '[' ? -1 : 1)
-      } else if (e.key === 'w') {
-        e.preventDefault()
-        closeActiveTab()
-      } else if (/^[1-9]$/.test(e.key)) {
-        const path = nthPin(getApp().pinned, Number(e.key))
-        if (path) {
-          e.preventDefault()
-          openFile(path, true)
-        }
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onGlobalKey)
+    return () => window.removeEventListener('keydown', onGlobalKey)
   }, [])
 }
 
@@ -53,6 +60,7 @@ const SHORTCUTS: [string, string][] = [
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
   ['Cmd-W', 'Close the open file tab (not while typing in a field)'],
+  ['Cmd-Shift-T', 'Reopen the last closed file tab or split pane; again for the one before (not while typing in a field)'],
   ['Cmd-T', 'New Files view of the current root, beside it (not while typing in a field)'],
   ['Cmd-O', 'Open a folder as a new Files view beside the current one (not while typing in a field)'],
   ['Cmd-[', 'Back to the previous file, folder or root'],

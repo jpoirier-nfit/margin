@@ -2,7 +2,8 @@ import { DockviewDefaultTab, type IDockviewHeaderActionsProps, type IDockviewPan
 import { useEffect, useState } from 'react'
 import { dockGroup, floatPane, isAiSplit } from './lib/dock'
 import { AiMark } from './AiPresence'
-import { isCloseablePane, isTreePane, isWebPane, orderTreePanes } from './lib/panes'
+import { isCloseablePane, isSplitPane, isTreePane, isWebPane, orderTreePanes } from './lib/panes'
+import { closeSplitByOwner } from './lib/reopenTab'
 import { getSettings, useSettings } from './lib/settingsStore'
 import { paneView, useApp } from './lib/store'
 import { treePaneTitles } from './lib/treePanes'
@@ -77,7 +78,7 @@ export function PaneTab(props: IDockviewPanelHeaderProps) {
       onDoubleClick={onDoubleClick}
       title={root || undefined}
       hideClose={!isCloseablePane(api.id)}
-      closeActionOverride={web ? closeWeb : undefined}
+      closeActionOverride={web ? closeWeb : isSplitPane(api.id) ? () => closeSplitByOwner(props.params, () => api.close()) : undefined}
     />
   )
   if (locked)
