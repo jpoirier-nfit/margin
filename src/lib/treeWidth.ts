@@ -15,12 +15,22 @@ type Api = Pick<DockviewApi, 'getPanel' | 'hasMaximizedGroup' | 'onDidLayoutChan
  *   so the next close puts the full width back.
  * - A pane opened or closed while a group was maximized or Files floated: the evened-out width was noted on the way
  *   back. Now the put-back waits (`owed`) until Files is in the grid and nothing is maximized.
+ *
+ * Call it once the layout is restored. `saved` is the owner's width from the last run: the layout may have been saved
+ * with a cut-short one, so the width it was restored with is `settled`, not noted. Returns a reader of the owner's
+ * width, to save for the next run.
  */
-export function keepTreeWidth(api: Api) {
-  let width: number | undefined
+export function keepTreeWidth(api: Api, saved?: number): () => number | undefined {
+  let width = saved
   let settled: number | undefined
   let owed = false
-  return api.onDidLayoutChange(({ reasons }) => {
+  const restored = api.getPanel(TREE_PANE)?.group
+  if (restored && (restored.api.location.type !== 'grid' || api.hasMaximizedGroup())) owed = saved !== undefined
+  else if (restored && restored.width > 0) {
+    settled = restored.width
+    width ??= settled
+  }
+  api.onDidLayoutChange(({ reasons }) => {
     const group = api.getPanel(TREE_PANE)?.group
     if (!group) return
     if (group.api.location.type !== 'grid' || api.hasMaximizedGroup()) {
@@ -38,4 +48,11 @@ export function keepTreeWidth(api: Api) {
     settled = undefined
     width = group.width
   })
+  return () => width
+}
+
+/** The saved width, or undefined when there is none or it is not a width. */
+export function parseTreeWidth(raw: string | null): number | undefined {
+  const width = Number(raw)
+  return Number.isFinite(width) && width > 0 ? width : undefined
 }

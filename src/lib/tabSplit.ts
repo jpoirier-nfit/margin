@@ -5,11 +5,12 @@ import { setTabNotice } from './store'
 
 export type SplitZone = 'right' | 'below'
 
-/** How far in from the right or bottom edge of the preview a dropped tab splits it, as a share of its size. */
-const EDGE = 0.4
+/** How far in from the right or bottom edge of the preview a dropped tab splits it, as a share of its size: the half
+ *  the new pane takes. */
+const EDGE = 0.5
 
-/** Where a tab dropped at `x`, `y` splits the preview, whose area under the tab strip is `area`: near its right or
- *  bottom edge, whichever is nearer. Null in the rest of it and outside it. */
+/** Where a tab dropped at `x`, `y` splits the preview, whose area under the tab strip is `area`: in its right or
+ *  bottom half, whichever edge is nearer. Null in the top left quarter and outside it. */
 export function splitZone(x: number, y: number, area: Box): SplitZone | null {
   const right = (area.left + area.width - x) / area.width
   const below = (area.top + area.height - y) / area.height

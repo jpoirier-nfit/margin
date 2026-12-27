@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { DockviewApi } from 'dockview-react'
-import { keepTreeWidth } from './treeWidth'
+import { keepTreeWidth, parseTreeWidth } from './treeWidth'
 
 type Reason = 'geometry' | 'structure' | 'activePanel'
 
 /** The Files group and a layout-change event, as much as keepTreeWidth reads. */
-function fakeDock() {
+function fakeDock(start: { width?: number; saved?: number; maximized?: boolean } = {}) {
   const group = {
-    width: 280,
+    width: start.width ?? 280,
     location: 'grid' as 'grid' | 'floating',
     sets: [] as number[],
     /** The widest the panes to the right let Files be, as dockview's minimums would. */
@@ -15,7 +15,7 @@ function fakeDock() {
   }
   let listener: ((e: { reasons: ReadonlySet<Reason> }) => void) | undefined
   const api = {
-    maximized: false,
+    maximized: start.maximized ?? false,
     getPanel: (id: string) =>
       id === 'tree'
         ? {
@@ -37,10 +37,49 @@ function fakeDock() {
       return { dispose: () => undefined }
     },
   }
-  keepTreeWidth(api as unknown as DockviewApi)
+  const ownerWidth = keepTreeWidth(api as unknown as DockviewApi, start.saved)
   const fire = (...reasons: Reason[]) => listener?.({ reasons: new Set(reasons) })
-  return { api, group, fire }
+  return { api, group, fire, ownerWidth }
 }
+
+describe('the Files column width across a restart', () => {
+  it.each([['412', 412], [null, undefined], ['', undefined], ['wide', undefined], ['-5', undefined]])('reads %j as %j', (raw, width) => {
+    expect(parseTreeWidth(raw)).toBe(width)
+  })
+
+  it('is the restored one when a split pane opens before anything else changes the layout', () => {
+    const { group, fire } = fakeDock({ width: 412 })
+    group.width = 300
+    fire('structure', 'geometry')
+    expect(group.width).toBe(412)
+  })
+
+  it('is the owner\'s, not the cut-short one the layout was saved with', () => {
+    const before = fakeDock()
+    before.group.width = 460
+    before.fire('geometry')
+    before.group.max = 380
+    before.group.width = 300
+    before.fire('structure', 'geometry')
+    expect(before.group.width).toBe(380)
+    expect(before.ownerWidth()).toBe(460)
+
+    const { group, fire, ownerWidth } = fakeDock({ width: 380, saved: before.ownerWidth() })
+    fire('geometry') // the restored layout's own change
+    expect(ownerWidth()).toBe(460)
+    group.width = 350 // the split pane closes
+    fire('structure', 'geometry')
+    expect(group.width).toBe(460)
+  })
+
+  it('is put back when the layout was restored with a group maximized', () => {
+    const { api, group, fire } = fakeDock({ width: 0, saved: 400, maximized: true })
+    api.maximized = false
+    group.width = 320
+    fire('geometry')
+    expect(group.width).toBe(400)
+  })
+})
 
 describe('the Files column width', () => {
   it('is put back to the width the owner dragged it to when a split pane opens and closes', () => {

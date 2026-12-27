@@ -53,6 +53,8 @@ describe('where a dragged tab splits the preview', () => {
   it.each([
     ['near the right edge', 480, 100, 'right'],
     ['near the bottom edge', 200, 240, 'below'],
+    ['just inside the right half', 310, 100, 'right'],
+    ['just inside the bottom half', 150, 160, 'below'],
     ['the corner, nearer the right edge', 499, 230, 'right'],
     ['the middle left', 150, 100, null],
     ['on the tab strip', 480, 40, null],

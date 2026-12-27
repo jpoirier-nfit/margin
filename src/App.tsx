@@ -29,7 +29,7 @@ import {
 import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
 import { bindFolderDrop } from './lib/viewMenus'
-import { keepTreeWidth } from './lib/treeWidth'
+import { keepTreeWidth, parseTreeWidth } from './lib/treeWidth'
 import { isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
 import { useGitAutoSync, useGitRefresh } from './lib/gitStore'
 import {
@@ -37,6 +37,7 @@ import {
 } from './lib/store'
 
 const LAYOUT_KEY = 'margin.layout.v1'
+const TREE_WIDTH_KEY = 'margin.treeWidth.v1'
 type PaneId = keyof typeof PANES
 const PANE_IDS = Object.keys(PANES) as PaneId[]
 const REMOVED_PANES = ['search']
@@ -114,7 +115,7 @@ export default function App() {
     bindFolderDrop(e.api)
     pruneTreePanes(e.api.panels.map((p) => p.id))
     followActiveTab(e.api)
-    keepTreeWidth(e.api)
+    const treeWidth = keepTreeWidth(e.api, parseTreeWidth(localStorage.getItem(TREE_WIDTH_KEY)))
     e.api.onDidRemovePanel((p) => isTreePane(p.id) && p.id !== TREE_PANE && removeTreePane(p.id))
     // A sash drag fires this on every frame: the save waits for a pause, and the View menu re-renders
     // only when the set of open panes changes.
@@ -125,6 +126,8 @@ export default function App() {
       saveTimer = setTimeout(() => {
         try {
           localStorage.setItem(LAYOUT_KEY, JSON.stringify(e.api.toJSON()))
+          const width = treeWidth()
+          if (width !== undefined) localStorage.setItem(TREE_WIDTH_KEY, String(width))
         } catch {
           // Storage full or unavailable: the layout is not saved this time.
         }
