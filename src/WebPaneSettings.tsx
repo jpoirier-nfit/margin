@@ -1,9 +1,9 @@
 import { ask } from '@tauri-apps/plugin-dialog'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { useState } from 'react'
-import { openWebPane } from './lib/dock'
+import { closeWebPanes, openWebPane } from './lib/dock'
 import { MAX_WEB_PANES } from './lib/panes'
-import { getSettings, setWebBookmarks, setWebGestures, useSettings } from './lib/settingsStore'
+import { getSettings, setWebBookmarks, setWebGestures, setWebPanes, useSettings } from './lib/settingsStore'
 import { addBookmark, editBookmark, removeBookmark, setBookmarkLocked, type WebBookmark } from './lib/webBookmarks'
 import { openWebPaneNotice } from './lib/webPanes'
 import { LockMark } from './panes/WebPane'
@@ -13,6 +13,12 @@ export const WEB_PANES_GUIDE = 'https://github.com/jpoirier-nfit/margin/blob/mai
 /** Opens a bookmark's web pane; the notice to show when nothing opened, else null. */
 export function openBookmark(id: string): string | null {
   return openWebPaneNotice(openWebPane(id, getSettings().webBookmarks), MAX_WEB_PANES)
+}
+
+/** The "Allow web panes" switch. Off closes the open web panes, locked ones too; the bookmarks stay saved. */
+export function switchWebPanes(on: boolean) {
+  setWebPanes(on)
+  if (!on) closeWebPanes()
 }
 
 /** Asks before a locked bookmark is deleted or unlocked. True means go ahead. */
@@ -35,8 +41,15 @@ export async function changeBookmark(id: string, what: 'delete' | 'unlock', conf
 
 /** The "Web panes" part of the View menu: one item per bookmark. */
 export function WebPaneMenu({ onOpen }: { onOpen: () => void }) {
-  const { webBookmarks } = useSettings()
+  const { webBookmarks, webPanes } = useSettings()
   const [notice, setNotice] = useState<string | null>(null)
+  if (!webPanes)
+    return (
+      <div className="hidden-menu">
+        <div className="hidden-title">Web panes</div>
+        <div className="dim hidden-help">{openWebPaneNotice('off', MAX_WEB_PANES)}</div>
+      </div>
+    )
   return (
     <div className="hidden-menu">
       <div className="hidden-title">Web panes</div>
@@ -62,7 +75,7 @@ export function WebPaneMenu({ onOpen }: { onOpen: () => void }) {
 
 /** The "Web panes" section of Settings: add, edit, delete and lock bookmarks, and how to write a page for one. */
 export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
-  const { webBookmarks, webGestures } = useSettings()
+  const { webBookmarks, webGestures, webPanes } = useSettings()
   const [editing, setEditing] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [url, setUrl] = useState('')
@@ -83,10 +96,31 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
     clear()
   }
 
-  return (
-    <section>
+  const head = (
+    <>
       <div className="settings-title">Web panes</div>
       <div className="settings-help web-warning"><strong>Do not use a web pane as a full browser.</strong> For security, connect only to local services and things you control. Use your normal browser for everything else.</div>
+      <label className="settings-row">
+        <input
+          type="checkbox"
+          checked={webPanes}
+          onChange={(e) => {
+            switchWebPanes(e.target.checked)
+            clear()
+          }}
+        />
+        <span>
+          Allow web panes
+          <span className="dim settings-help">Off: open web panes close, locked ones too, and none can open. Your bookmarks are kept and come back when you turn this on.</span>
+        </span>
+      </label>
+    </>
+  )
+  if (!webPanes) return <section>{head}</section>
+
+  return (
+    <section>
+      {head}
       <div className="dim settings-help">Local web pages (http or https on 127.0.0.1 or localhost) shown in a pane, for servers you run and trust. A page there cannot call Margin or reach the Claude bridge; see the web panes guide for what it can still learn about your files.</div>
       <ul className="bookmarks">
         {webBookmarks.map((b) => (

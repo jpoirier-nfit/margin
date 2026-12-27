@@ -6,6 +6,7 @@ import {
   nextSplitPaneId, nextWebPaneId, orderTreePanes, PANE_TITLES, PANE_WIDTHS, PREVIEW_PANE, savedTreePanes, SPLIT_PANE, WEB_PANE, withoutPanels,
 } from './panes'
 import { baseName } from './pins'
+import { getSettings } from './settingsStore'
 import { activatePane, addTreePane, getApp, paneView, showError } from './store'
 import type { WebBookmark } from './webBookmarks'
 import { appOrigin, lockedBookmark, webPaneShowing } from './webPanes'
@@ -51,8 +52,8 @@ export function defaultLayout(api: DockviewApi) {
 
 /**
  * Shows the saved layout (`margin.layout.v1`, read by `read`), or the default one when there is none or it cannot be
- * restored, without the `removed` panes; then applies the pane caps and the minimum sizes. A pane the owner hid stays
- * hidden.
+ * restored, without the `removed` panes, or web panes while they are turned off; then applies the pane caps and the
+ * minimum sizes. A pane the owner hid stays hidden.
  */
 export function restoreLayout(api: DockviewApi, read: () => string | null, removed: readonly string[], bookmarks: readonly WebBookmark[]): string[] {
   try {
@@ -67,6 +68,7 @@ export function restoreLayout(api: DockviewApi, read: () => string | null, remov
     defaultLayout(api)
   }
   capSplitPanes(api)
+  if (!getSettings().webPanes) closeWebPanes(api)
   const lost = capWebPanes(api, bookmarks)
   applyMinimums(api)
   return lost
@@ -190,9 +192,10 @@ function addWebPane(api: DockviewApi, bookmark: WebBookmark, background: boolean
 
 /**
  * Opens a bookmark in a web pane, or shows the pane already open at its address. Nothing opens for an address
- * `checkWebUrl` refuses, a bookmark that is gone, or at `MAX_WEB_PANES`.
+ * `checkWebUrl` refuses, a bookmark that is gone, at `MAX_WEB_PANES`, or while web panes are turned off.
  */
-export function openWebPane(id: string, bookmarks: readonly WebBookmark[]): 'opened' | 'shown' | 'full' | 'unknown' | 'refused' | 'no-dock' {
+export function openWebPane(id: string, bookmarks: readonly WebBookmark[]): 'opened' | 'shown' | 'full' | 'unknown' | 'refused' | 'off' | 'no-dock' {
+  if (!getSettings().webPanes) return 'off'
   if (!dock) return 'no-dock'
   const bookmark = bookmarks.find((b) => b.id === id)
   if (!bookmark) return 'unknown'
@@ -206,6 +209,11 @@ export function openWebPane(id: string, bookmarks: readonly WebBookmark[]): 'ope
   if (dock.panels.filter((p) => isWebPane(p.id)).length >= MAX_WEB_PANES) return 'full'
   addWebPane(dock, bookmark, false)
   return 'opened'
+}
+
+/** Closes every web pane, locked ones too, without asking: the owner turned web panes off. */
+export function closeWebPanes(api: Pick<DockviewApi, 'panels' | 'removePanel'> | null = dock) {
+  api?.panels.filter((p) => isWebPane(p.id)).forEach((p) => api.removePanel(p))
 }
 
 /**

@@ -44,6 +44,7 @@ describe('settings', () => {
       webBookmarks: [{ id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: true }],
       webBookmarkSeq: 4,
       webGestures: false,
+      webPanes: false,
       aiPanels: false,
     }
     saveSettings(changed, store)
@@ -73,6 +74,12 @@ describe('settings', () => {
     expect(parseSettings(null).webGestures).toBe(true)
     expect(parseSettings('{"webGestures": "no"}').webGestures).toBe(true)
     expect(parseSettings('{"webGestures": false}').webGestures).toBe(false)
+  })
+
+  it('web panes are allowed by default, and a saved off or a corrupt value is off', () => {
+    expect(parseSettings(null).webPanes).toBe(true)
+    expect(parseSettings('{"webGestures": false}').webPanes).toBe(true)
+    for (const raw of ['{"webPanes": false}', '{"webPanes": "yes"}', '{"webPanes": null}']) expect(parseSettings(raw).webPanes).toBe(false)
   })
 
   it('the AI sees the panes by default, and a saved off or a corrupt value is off', () => {
