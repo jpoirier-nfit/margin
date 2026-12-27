@@ -492,6 +492,7 @@ button.primary:hover { filter: brightness(1.08); }
 .bookmark-form { display: flex; gap: 4px; flex-wrap: wrap; }
 .bookmark-form input { flex: 1; min-width: 120px; }
 .bookmark-problem { color: var(--del); margin-top: 4px; }
+.web-warning { color: var(--fg); margin-bottom: 6px; white-space: normal; }
 .web-guide { margin-top: 8px; }
 .web-guide summary { cursor: pointer; color: var(--fg); }
 .web-guide p { margin: 4px 0; }

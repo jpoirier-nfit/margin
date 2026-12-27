@@ -86,6 +86,7 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
   return (
     <section>
       <div className="settings-title">Web panes</div>
+      <div className="settings-help web-warning"><strong>Do not use a web pane as a full browser.</strong> For security, connect only to local services and things you control. Use your normal browser for everything else.</div>
       <div className="dim settings-help">Local web pages (http or https on 127.0.0.1 or localhost) shown in a pane, for servers you run and trust. A page there cannot call Margin or reach the Claude bridge; see the web panes guide for what it can still learn about your files.</div>
       <ul className="bookmarks">
         {webBookmarks.map((b) => (
@@ -148,6 +149,7 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
         <button type="submit">{editing ? 'Save' : 'Add'}</button>
         {editing && <button type="button" onClick={clear}>Cancel</button>}
       </form>
+      <div className="dim settings-help">Only pages on this Mac: localhost or 127.0.0.1.</div>
       {problem && <div className="settings-help bookmark-problem" role="alert">{problem}</div>}
       <label className="settings-row">
         <input type="checkbox" checked={webGestures} onChange={(e) => setWebGestures(e.target.checked)} />
