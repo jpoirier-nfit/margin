@@ -4,7 +4,8 @@ import Markdown, { defaultUrlTransform, type Components, type UrlTransform } fro
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
-import { rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
+import type { LineRange } from '../lib/lastLook'
+import { rehypeSince, rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
 import { useFileRev } from '../lib/fileRev'
 import { localImagePath, localImageUrl } from '../lib/localImage'
@@ -143,22 +144,23 @@ export const markdownComponents = (path: string | null, root: string | null, box
  * Rendered Markdown in its `.markdown` box. `path` is the file shown (null when unknown) and `root` the open folder:
  * relative links resolve against the file's folder and open only through `openFile` after the root check in
  * `followLink.ts`. Headings get `user-content-` ids. `lineMarks` says the text is the file's own: blocks then carry
- * their file lines, so a click can mark one (`lineMarkerDom.ts`).
+ * their file lines, so a click can mark one (`lineMarkerDom.ts`). With `lineMarks`, blocks holding a line in `since`
+ * are marked as changed since the owner last looked.
  */
-export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean }) {
+export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false, since }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean; since?: readonly LineRange[] }) {
   const box = useRef<HTMLDivElement>(null)
   const components = useMemo(() => markdownComponents(path, root, box), [path, root])
   const body = useMemo(() => (
     <Markdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={lineMarks ? [rehypeHeadingIds, rehypeSourceLines] : [rehypeHeadingIds]}
+      rehypePlugins={lineMarks ? [rehypeHeadingIds, rehypeSourceLines, [rehypeSince, since ?? []]] : [rehypeHeadingIds]}
       remarkRehypeOptions={{ clobberPrefix: FOOTNOTE_ID_PREFIX }}
       urlTransform={urlTransform}
       components={components}
     >
       {text}
     </Markdown>
-  ), [text, components, lineMarks])
+  ), [text, components, lineMarks, since])
   return (
     <div className={className} ref={box}>
       {body}

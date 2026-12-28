@@ -5,6 +5,7 @@ import { api, type Entry, type TextFile } from '../lib/api'
 import { dropLinkRequests } from '../lib/followLink'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, isVector, kindOf, parseCsv } from '../lib/fileKind'
 import { useFileRev } from '../lib/fileRev'
+import { useSinceLook, type LookChanges } from '../lib/lastLook'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
@@ -12,7 +13,7 @@ import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
 import { checkPdf, pdfWrapper, useMediaPath, type PdfCheck } from '../lib/previewAccess'
 import { GitTabs, useDiffShown } from './DiffView'
 import { FindBar, isFindKey } from './FindBar'
-import { SourceLineMark } from './LineMark'
+import { SinceMarks, SourceLineMark } from './LineMark'
 import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
 import { PreviewPath } from './PreviewPath'
@@ -28,8 +29,9 @@ const LANG: Record<string, string> = {
 }
 
 /** `fileLines` says the text shown is the file's own text line for line (not pretty-printed): only then can a selection
- *  in it report line numbers (`data-file-lines`, read by `selectionDom.ts`). */
-export function Code({ text, path, fileLines = true }: { text: string; path: string; fileLines?: boolean }) {
+ *  in it report line numbers (`data-file-lines`, read by `selectionDom.ts`). `since` marks the lines of `text` that
+ *  changed since the owner last looked. */
+export function Code({ text, path, fileLines = true, since }: { text: string; path: string; fileLines?: boolean; since?: LookChanges | null }) {
   const html = useMemo(() => {
     if (!canHighlight(text.length)) return null
     const ext = extOf(path).replace(/^\./, '')
@@ -59,6 +61,7 @@ export function Code({ text, path, fileLines = true }: { text: string; path: str
   }, [flash])
   return (
     <div className="code" ref={ref}>
+      {since && <SinceMarks since={since} />}
       {flash && <div className="jump-line" style={flash} />}
       {fileLines && <SourceLineMark path={path} lines={lines} />}
       <pre className="gutter">{Array.from({ length: lines }, (_, i) => i + 1).join('\n')}</pre>
@@ -97,6 +100,7 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
   const [err, setErr] = useState<string | null>(null)
   const [raw, setRaw] = useState(false)
   const { jumpTo, anchorTo, root } = useApp()
+  const [since, looked] = useSinceLook(path)
   useEffect(() => {
     if (jumpTo?.path === path) setRaw(true)
   }, [jumpTo, path])
@@ -115,6 +119,7 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
       .then(async (f) => {
         if (!live) return
         setFile(f)
+        looked(f.binary ? null : displayedText(kind, f.content, f.truncated).text)
         onText?.(f)
         if (f.binary) setHex(await api.readHex(path, 64 * 1024))
       })
@@ -133,8 +138,15 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
         <pre className="hex">{hex}</pre>
       </>
     )
-  const note = file.truncated && (
-    <div className="note">Showing the first {formatSize(MAX_TEXT)} of {formatSize(file.size)}.</div>
+  const note = (
+    <>
+      {file.truncated && <div className="note">Showing the first {formatSize(MAX_TEXT)} of {formatSize(file.size)}.</div>}
+      {since && (
+        <div className="note since-note">
+          Changed since you last looked: <span className="plus">+{since.added}</span> <span className="minus">{'\u2212'}{since.removed}</span> lines
+        </div>
+      )}
+    </>
   )
   if (kind === 'markdown')
     return (
@@ -144,9 +156,9 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
           <button onClick={() => setRaw(!raw)}>{raw ? 'Rendered' : 'Source'}</button>
         </div>
         {raw ? (
-          <Code text={file.content} path={path} />
+          <Code text={file.content} path={path} since={since} />
         ) : (
-          <MarkdownView text={file.content} path={path} root={root} lineMarks />
+          <MarkdownView text={file.content} path={path} root={root} lineMarks since={since?.ranges} />
         )}
       </>
     )
@@ -161,7 +173,7 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
   return (
     <>
       {note}
-      <Code text={text} path={path} fileLines={fileLines} />
+      <Code text={text} path={path} fileLines={fileLines} since={since} />
     </>
   )
 }

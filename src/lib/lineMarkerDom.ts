@@ -1,4 +1,5 @@
 import type { Element, Root } from 'hast'
+import type { LineRange } from './lastLook'
 import { setLineMarker, type LineMarker } from './lineMarker'
 
 const BLOCK = /^(p|h[1-6]|li|pre|tr|hr)$/
@@ -29,6 +30,28 @@ export function rehypeSourceLines() {
         }
         visit(child)
       }
+    }
+    visit(tree)
+  }
+}
+
+/** A rehype plugin, run after `rehypeSourceLines`, that writes `data-since` on the innermost blocks holding a line in
+ *  `ranges`: the lines changed since the owner last looked. */
+export function rehypeSince(ranges: readonly LineRange[]) {
+  return (tree: Root) => {
+    const visit = (node: Root | Element): boolean => {
+      let marked = false
+      for (const child of node.children) {
+        if (child.type !== 'element') continue
+        const { dataLine: start, dataLineEnd: end } = child.properties
+        let inside = visit(child)
+        if (!inside && typeof start === 'number' && typeof end === 'number' && ranges.some((r) => r.start <= end && start <= r.end)) {
+          child.properties = { ...child.properties, dataSince: 'true' }
+          inside = true
+        }
+        marked ||= inside
+      }
+      return marked
     }
     visit(tree)
   }

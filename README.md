@@ -31,6 +31,12 @@ side-by-side or inline view and jump from change to change. One click on
 remote needs a login, *Git sign-in* (in View or Settings) uses the GitHub CLI, 1Password or your SSH agent, for
 the hosts you approve. A repository whose own settings would run a program during a fetch is not fetched from Margin.
 
+**See what changed since you last looked.**
+Open a text file you have looked at before and Margin marks the lines that are new or different, with no git needed. A
+red line in the source view shows where something was removed. The marks go once you have seen them and open the file
+again. Tables show only the count, and files over 20,000 lines are not tracked. Margin remembers a short fingerprint
+of each line, not the text.
+
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
 Spreadsheets as real tables. Even files that aren't text. Make text larger or smaller with the - and + in the

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { typeLabel } from '../lib/fileKind'
+import { recordOwnSave } from '../lib/lastLook'
 import { setNoteDirty } from '../lib/store'
 import { MarkdownView } from './MarkdownView'
 import {
@@ -63,7 +64,12 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
       }
       const draft = takeDraft(path)
       const fresh = { text: fromDisk(file.content), mtime: meta.mtime, crlf: usesCrlf(file.content) }
-      const s = new NoteSaver((c, m, f) => api.saveNote(root, path, c, m, f), onStatus, draft ?? fresh, !!draft)
+      const write = async (c: string, m: number | null, f: boolean) => {
+        const mtime = await api.saveNote(root, path, c, m, f)
+        recordOwnSave(path, c)
+        return mtime
+      }
+      const s = new NoteSaver(write, onStatus, draft ?? fresh, !!draft)
       saver.current = s
       untrack.current?.()
       untrack.current = trackSaver(path, s)
