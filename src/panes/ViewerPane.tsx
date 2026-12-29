@@ -9,6 +9,7 @@ import { bindLabel, isBind, isControl, isTextEntry } from '../lib/keys'
 import { useSinceLook, type LookChanges } from '../lib/lastLook'
 import { getSettings } from '../lib/settingsStore'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
+import { useSwipes } from '../lib/swipe'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
@@ -284,6 +285,7 @@ export function ViewerPane() {
   const editing = path !== null && app.editPath === path && app.root !== null
   const zoomTarget = viewerZoomTarget(path, editing, useDiffShown(path))
   useTextZoomWheel(scroll.ref, zoomTarget === 'text')
+  useSwipes(scroll.ref, path !== null)
   const open = app.tabs.tabs.map((t) => t.path).join('\n')
   useEffect(() => keepMediaZoom(mediaZoomKeep(open.split('\n'), path)), [open, path])
   useKeepReadingPosition(scroll.ref, (ratio) => scaleSavedScrolls(ratio, path))
