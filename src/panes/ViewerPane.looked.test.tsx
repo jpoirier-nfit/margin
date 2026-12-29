@@ -84,6 +84,8 @@ vi.hoisted(() => {
 
 const { Body } = await import('./ViewerPane')
 const { lookOf, recordOwnSave, setSeen } = await import('../lib/lastLook')
+const { DEFAULT_KEYBINDS } = await import('../lib/keys')
+const { setKeybind } = await import('../lib/settingsStore')
 
 const element = (path: string, rev: number) =>
   hooks.render(() => {
@@ -233,6 +235,22 @@ describe('a file that changed since the owner last looked', () => {
     expect(space()).toBe(true)
     expect(draw('/r/j.ts', 0)).not.toContain('since')
     expect(await reopen('/r/j.ts', 'two\nsame')).not.toContain('since')
+  })
+
+  it('clears the marks with the key set in Settings, and then no longer with Space', async () => {
+    await show('/r/v.ts', 'one\nsame')
+    await reopen('/r/v.ts', 'two\nsame')
+    app.selected = '/r/v.ts'
+    expect(setKeybind('clearMarks', { key: 'j' })).toBeNull()
+    try {
+      expect(draw('/r/v.ts', 0)).toContain('title="Clear the marks (J)"')
+      expect(space()).toBe(false)
+      expect(draw('/r/v.ts', 0)).toContain('since-mark')
+      expect(space({ key: 'j' })).toBe(true)
+      expect(draw('/r/v.ts', 0)).not.toContain('since')
+    } finally {
+      setKeybind('clearMarks', DEFAULT_KEYBINDS.clearMarks)
+    }
   })
 
   it('shows removed text on hover of a small indicator, for removed and for replaced lines', async () => {
