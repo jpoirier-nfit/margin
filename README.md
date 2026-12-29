@@ -31,6 +31,12 @@ side-by-side or inline view and jump from change to change. One click on
 remote needs a login, *Git sign-in* (in View or Settings) uses the GitHub CLI, 1Password or your SSH agent, for
 the hosts you approve. A repository whose own settings would run a program during a fetch is not fetched from Margin.
 
+**See what changed since you last looked.**
+Open a text file you have looked at before and Margin marks the lines that are new or different, with no git needed. A
+small red arrow shows where something was removed; hover it to read the removed text. The marks stay, and later changes
+add to them, until you press *Seen* or Space. Tables show only the count, and files over 20,000 lines are not tracked.
+Margin saves a short fingerprint of each line, not the text, so text removed while Margin was closed cannot be shown.
+
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
 Spreadsheets as real tables. Even files that aren't text. Make text larger or smaller with the - and + in the
@@ -58,7 +64,8 @@ Markdown only, and Margin saves as you go. It is deliberately not a code editor.
 
 **Pin the files you keep coming back to.**
 Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd-2 and so on. Go back and forward
-through what you've looked at, or press Space for a quick look at anything.
+through what you've looked at, or press Shift-Space for a quick look at anything. That key, and Space, which clears change
+marks, can be changed under *Settings > Keybinds*.
 
 **Going up a directory.**
 Each Files pane shows its folder's path above the tree, with `~` for your home folder. Click a folder in the path
@@ -96,7 +103,7 @@ Drag the panels wherever you like, split them, resize them, float them, close th
 a file's tab onto the right or bottom half of the preview to move that file, read-only, beside it (hold Option as
 you drop to keep its tab too); drag that pane's tab back onto the preview or its tabs to return it, or onto another pane to move it. The *View* menu hides and shows the main panels, Files and Preview included; a hidden Preview comes back when Claude shows you
 something. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you
-prefer). Dark and light themes.
+prefer). Dark and light themes. *Settings* opens with a search field: type a word to see only the settings that match.
 Margin remembers your layout, your open files and its window.
 
 ## Get it
@@ -152,8 +159,8 @@ ask you to connect it.
 - **The origin icon.** A file Claude opened in Margin gets a small spark on its tab, labelled "Opened by the AI".
   Files you open yourself never get it. Pin the file and the spark goes: the tab is yours from then on.
 - **Why the x hides an AI tab while the AI is active.** So you do not pull a file out from under Claude mid-task:
-  while the AI is active, closing a tab it opened (the x, Cmd-W or Close) hides it into a chip in the *Hidden AI
-  tabs* strip under the toolbar. Click the chip to get the tab back. To close it anyway, click the chip's x, or
+  while the AI is active, closing a tab it opened (the x, Cmd-W or Close) hides it into a chip under *Hidden AI
+  tabs* in the menu of the AI status button, which says how many are hidden. Click the chip to get the tab back. To close it anyway, click the chip's x, or
   Option-click the tab's x. Once the AI has gone a minute without a call, closing works as usual. Hidden tabs are
   kept when Margin quits and come back as chips; when the tab limit is reached, a hidden tab makes room first. Your
   own tabs always close.

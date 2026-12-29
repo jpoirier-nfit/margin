@@ -8,6 +8,7 @@ import { moveTabToSplit, splitTab, splitZone, zoneBox, type SplitZone } from './
 import { holdTextSelection } from './lib/textSelection'
 import { usePresence } from './lib/presence'
 import { AiMark } from './AiPresence'
+import { MiddleName } from './MiddleName'
 import { claimFileTab, closeAllTabs, closeFileTab, closeOtherTabs, getApp, openFile, reorderTab, useApp } from './lib/store'
 
 const DRAG_PX = 5
@@ -89,7 +90,7 @@ function previewArea(strip: HTMLElement): Box | null {
   return { left: viewer.left, top, width: viewer.width, height: viewer.bottom - top }
 }
 
-/** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. Hidden tabs are chips in `AiHiddenStrip`. */
+/** One tab per open file, between the pinned tabs and the viewer. Italic is a preview tab. Hidden tabs are chips in the AI button's menu (`HiddenChips`). */
 export function ViewerTabs() {
   const { tabs, pinned, dirtyNotes, tabNotice, editPath } = useApp()
   const { kind } = usePresence()
@@ -187,7 +188,7 @@ export function ViewerTabs() {
               )}
               {isClaudeTab(t) && <AiMark />}
               {t.path === editPath && <Pencil />}
-              <span className="doc-name">{label(t.path, i)}</span>
+              <span className="doc-name"><MiddleName name={label(t.path, i)} /></span>
               {dirty && <span className="doc-dot" title="Unsaved changes" />}
               <button
                 className="doc-close"

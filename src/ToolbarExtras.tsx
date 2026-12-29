@@ -1,8 +1,11 @@
 import { useEffect } from 'react'
 import { closeActiveTab } from './lib/closeTab'
 import { canBack, canForward } from './lib/history'
+import { bindLabel } from './lib/keys'
 import { nthPin } from './lib/pins'
 import { reopenTabCommand } from './lib/reopenTab'
+import { matchAll, type Match } from './lib/settingsSearch'
+import { useSettings } from './lib/settingsStore'
 import { getApp, navigateHistory, openFile, useApp } from './lib/store'
 import { nextSetting, setThemeSetting, useThemeSetting } from './lib/theme'
 
@@ -56,7 +59,6 @@ export function ThemeToggle() {
 }
 
 const SHORTCUTS: [string, string][] = [
-  ['Space', 'Quick look at the selected file (outside text fields)'],
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
   ['Cmd-W', 'Close what has focus: the file tab in the preview, or a split, web or extra Files pane (not while typing in a field)'],
@@ -81,15 +83,23 @@ const SHORTCUTS: [string, string][] = [
   ['In a web pane', 'Keys go to the page; Cmd-W and Undo leave Margin alone. How to write one: Settings, Web panes'],
 ]
 
-/** The Shortcuts section in Settings, folded until asked for. */
-export function ShortcutsSection() {
+/** The Shortcuts section in Settings, folded until asked for or searched. */
+export function ShortcutsSection({ match = matchAll }: { match?: Match }) {
+  const { keybinds } = useSettings()
+  const all: [string, string][] = [
+    [bindLabel(keybinds.clearMarks), 'Mark the changes shown in the selected file as seen (outside text fields)'],
+    [bindLabel(keybinds.quickLook), 'Quick look at the selected file (outside text fields)'],
+    ...SHORTCUTS,
+  ]
+  const shown = all.filter(([keys, what]) => match(`Shortcuts keyboard ${keys} ${what}`))
+  if (shown.length === 0) return null
   return (
     <section>
       <div className="settings-title">Shortcuts</div>
-      <details className="shortcuts-fold">
-        <summary>Show all shortcuts</summary>
+      <details className="shortcuts-fold" open={match !== matchAll}>
+        <summary>{match === matchAll ? 'Show all shortcuts' : 'Matching shortcuts'}</summary>
         <ul className="shortcuts-list">
-          {SHORTCUTS.map(([keys, what]) => (
+          {shown.map(([keys, what]) => (
             <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
           ))}
         </ul>

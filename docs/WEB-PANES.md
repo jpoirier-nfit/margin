@@ -137,7 +137,7 @@ Notes:
 
 ## Back and forward
 
-The small buttons under the address go back and forward through the pages visited in that pane. A button is disabled
+The small buttons after the address go back and forward through the pages visited in that pane. A button is disabled
 when there is nowhere to go. All frames in the window share one session history, so a pane steps only over its own
 newest entry: after you follow a link in a second web pane, the first pane's Back waits until the second has gone back.
 Reload, and switching tabs away and back, make a new frame, whose history starts empty.

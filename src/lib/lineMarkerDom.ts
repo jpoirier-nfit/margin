@@ -1,9 +1,10 @@
 import type { Element, Root } from 'hast'
+import { removedTitle, type Cut, type LookChanges } from './lastLook'
 import { setLineMarker, type LineMarker } from './lineMarker'
 
 const BLOCK = /^(p|h[1-6]|li|pre|tr|hr)$/
 
-export const textOf =(node: Element): string =>
+export const textOf = (node: Element): string =>
   node.children.map((c) => (c.type === 'text' ? c.value : c.type === 'element' ? textOf(c) : '')).join('')
 
 /**
@@ -31,6 +32,73 @@ export function rehypeSourceLines() {
       }
     }
     visit(tree)
+  }
+}
+
+/** The innermost block that holds `line`, else the first one after it. A rule (`hr`) can hold nothing. */
+function blockAt(node: Root | Element, line: number): Element | null {
+  for (const child of node.children) {
+    if (child.type !== 'element' || child.tagName === 'hr') continue
+    const { dataLine: start, dataLineEnd: end } = child.properties
+    const inner = blockAt(child, line)
+    if (typeof start !== 'number' || typeof end !== 'number') {
+      if (inner) return inner
+    } else if (end >= line) return inner && Number(inner.properties.dataLine) <= line ? inner : child
+  }
+  return null
+}
+
+/** The last innermost block. */
+function lastBlock(node: Root | Element): Element | null {
+  for (const child of [...node.children].reverse()) {
+    if (child.type !== 'element' || child.tagName === 'hr') continue
+    const inner = lastBlock(child)
+    if (inner) return inner
+    if (typeof child.properties.dataLine === 'number') return child
+  }
+  return null
+}
+
+/** Puts the removed-text indicators into the blocks where the text was. A table row takes them in a cell. */
+function addCuts(tree: Root, cuts: readonly Cut[]) {
+  const cellOf = (block: Element, last: boolean) => {
+    if (block.tagName !== 'tr') return block
+    const cells = block.children.filter((c) => c.type === 'element')
+    return cells[last ? cells.length - 1 : 0] ?? block
+  }
+  // All places first and then in reverse, so indicators sharing a block keep the order of their lines.
+  const placed = cuts.map((cut) => ({ cut, before: blockAt(tree, cut.line) }))
+  const end = lastBlock(tree)
+  const mark = (cut: Cut): Element => ({ type: 'element', tagName: 'span', properties: { className: ['since-cut'], title: removedTitle(cut) }, children: [] })
+  for (const { cut, before } of placed.reverse()) {
+    if (before) cellOf(before, false).children.unshift(mark(cut))
+    else if (end) cellOf(end, true).children.push(mark(cut))
+    else tree.children.push(mark(cut))
+  }
+}
+
+export const isCutMark = (node: Element) => Array.isArray(node.properties.className) && node.properties.className.includes('since-cut')
+
+/** A rehype plugin, run after `rehypeSourceLines`, that writes `data-since` on the innermost blocks holding a line
+ *  changed since the owner marked the file seen, and adds an indicator where text was removed. */
+export function rehypeSince({ ranges, cuts }: Pick<LookChanges, 'ranges' | 'cuts'>) {
+  return (tree: Root) => {
+    const visit = (node: Root | Element): boolean => {
+      let marked = false
+      for (const child of node.children) {
+        if (child.type !== 'element') continue
+        const { dataLine: start, dataLineEnd: end } = child.properties
+        let inside = visit(child)
+        if (!inside && typeof start === 'number' && typeof end === 'number' && ranges.some((r) => r.start <= end && start <= r.end)) {
+          child.properties = { ...child.properties, dataSince: 'true' }
+          inside = true
+        }
+        marked ||= inside
+      }
+      return marked
+    }
+    visit(tree)
+    addCuts(tree, cuts)
   }
 }
 

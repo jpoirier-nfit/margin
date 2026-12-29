@@ -46,6 +46,7 @@ describe('settings', () => {
       webGestures: false,
       webPanes: false,
       aiPanels: false,
+      keybinds: { clearMarks: { key: 'j' }, quickLook: { key: 'y', meta: true as const } },
     }
     saveSettings(changed, store)
     expect(Object.keys(store.data)).toEqual([SETTINGS_KEY])

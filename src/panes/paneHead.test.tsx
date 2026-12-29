@@ -50,6 +50,27 @@ describe('the header of a narrow pane', () => {
     expect(hiddenAt(320)).toEqual(expect.arrayContaining(['.viewer-head .head-copy', '.viewer-head .zoom-controls.text']))
   })
 
+  it('puts the name and the full path side by side on one line', async () => {
+    expect(rule('.viewer-title')['flex-direction'] ?? 'row').toBe('row')
+    expect(rule('.viewer-title')['flex-wrap'] ?? 'nowrap').toBe('nowrap')
+    expect(rule('.preview-path').flex).toBe('1 1 0')
+    expect(rule('.viewer-title .viewer-name')['min-width']).toBe('0')
+    const store = await import('../lib/store')
+    const { ViewerPane } = await import('./ViewerPane')
+    await store.setRoot('/r')
+    store.openFile('/r/docs/a.md', true)
+    const html = renderToStaticMarkup(<ViewerPane />)
+    const title = html.slice(html.indexOf('class="viewer-title"'), html.indexOf('head-size'))
+    expect(title).toContain('<strong>a.md</strong>')
+    expect(title).toContain('title="/r/docs/a.md"')
+  })
+
+  it("a web pane's name, address and buttons share one row under its tab", () => {
+    expect(rule('.web-tools')['margin-top'] ?? '0').toBe('0')
+    expect(rule('.web-url').flex).toBe('1 1 0')
+    expect(rule('.web-url')['min-width']).toBe('0')
+  })
+
   it('marks the controls those rules name, and leaves Pin and Edit note alone', async () => {
     const store = await import('../lib/store')
     const { ViewerPane } = await import('./ViewerPane')

@@ -14,6 +14,16 @@ export function nameError(raw: string): string | null {
   return null
 }
 
+const TAIL_CHARS = 9
+const WHOLE_CHARS = 16
+
+/** A name as the part that may be cut and the end that always shows; the end is empty for a short name. */
+export function splitMiddle(name: string): [string, string] {
+  const chars = Array.from(name)
+  if (chars.length <= WHOLE_CHARS) return [name, '']
+  return [chars.slice(0, -TAIL_CHARS).join(''), chars.slice(-TAIL_CHARS).join('')]
+}
+
 /** The part of a name an inline rename selects: the base name of a file, without its extension, or a
  *  whole folder name. */
 export function baseNameRange(name: string, isDir: boolean): [number, number] {

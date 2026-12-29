@@ -44,7 +44,7 @@ const updates = (over: Partial<Updates> = {}): Updates => ({
   dev: false, mode: 'release', status: null, release: { kind: 'idle' }, message: null, asking: false, failureDismissed: false,
   check: () => {}, ask: () => {}, cancel: () => {}, install: () => {}, restart: () => {}, dismiss: () => {}, ...over,
 })
-const settings = (u = updates()) => renderToStaticMarkup(<SettingsMenu onShowHidden={() => {}} updates={u} />)
+const settings = (u = updates()) => renderToStaticMarkup(<SettingsMenu updates={u} />)
 /** The Settings section titled `title`, up to its end. */
 const section = (html: string, title: string) => html.split('<section>').find((s) => s.includes(`<div class="settings-title">${title}</div>`)) ?? ''
 /** The button in the bar, before the popup. */

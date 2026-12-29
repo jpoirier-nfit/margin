@@ -3,6 +3,7 @@ import { openUrl } from '@tauri-apps/plugin-opener'
 import { useState } from 'react'
 import { closeWebPanes, openWebPane } from './lib/dock'
 import { MAX_WEB_PANES } from './lib/panes'
+import { matchAll, type Match } from './lib/settingsSearch'
 import { getSettings, setWebBookmarks, setWebGestures, setWebPanes, useSettings } from './lib/settingsStore'
 import { addBookmark, editBookmark, removeBookmark, setBookmarkLocked, type WebBookmark } from './lib/webBookmarks'
 import { openWebPaneNotice } from './lib/webPanes'
@@ -73,8 +74,9 @@ export function WebPaneMenu({ onOpen }: { onOpen: () => void }) {
   )
 }
 
-/** The "Web panes" section of Settings: add, edit, delete and lock bookmarks, and how to write a page for one. */
-export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
+/** The "Web panes" section of Settings: add, edit, delete and lock bookmarks, and how to write a page for one. `match`
+ *  leaves only the parts searched for; the warning stays with any of them. */
+export function WebPaneSettings({ onOpen, match = matchAll }: { onOpen: () => void; match?: Match }) {
   const { webBookmarks, webGestures, webPanes } = useSettings()
   const [editing, setEditing] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -96,24 +98,33 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
     clear()
   }
 
+  const allow = match('Web panes allow')
+  const bookmarks = match('Web panes bookmarks name address localhost lock open edit delete add')
+  const gestures = match('Web panes mouse gestures right button drag back forward')
+  const guide = match('Web panes how to write a web pane guide')
+  if (!allow && !bookmarks && !gestures && !guide) return null
+
+  // While web panes are off, the switch is what any of the other parts needs first.
   const head = (
     <>
       <div className="settings-title">Web panes</div>
       <div className="settings-help web-warning"><strong>Do not use a web pane as a full browser.</strong> For security, connect only to local services and things you control. Use your normal browser for everything else.</div>
-      <label className="settings-row">
-        <input
-          type="checkbox"
-          checked={webPanes}
-          onChange={(e) => {
-            switchWebPanes(e.target.checked)
-            clear()
-          }}
-        />
-        <span>
-          Allow web panes
-          <span className="dim settings-help">Off: open web panes close, locked ones too, and none can open. Your bookmarks are kept and come back when you turn this on.</span>
-        </span>
-      </label>
+      {(allow || !webPanes) && (
+        <label className="settings-row">
+          <input
+            type="checkbox"
+            checked={webPanes}
+            onChange={(e) => {
+              switchWebPanes(e.target.checked)
+              clear()
+            }}
+          />
+          <span>
+            Allow web panes
+            <span className="dim settings-help">Off: open web panes close, locked ones too, and none can open. Your bookmarks are kept and come back when you turn this on.</span>
+          </span>
+        </label>
+      )}
     </>
   )
   if (!webPanes) return <section>{head}</section>
@@ -121,6 +132,8 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
   return (
     <section>
       {head}
+      {bookmarks && <details open={match !== matchAll}>
+      <summary>Bookmarks ({webBookmarks.length})</summary>
       <div className="dim settings-help">Local web pages (http or https on 127.0.0.1 or localhost) shown in a pane, for servers you run and trust. A page there cannot call Margin or reach the Claude bridge; see the web panes guide for what it can still learn about your files.</div>
       <ul className="bookmarks">
         {webBookmarks.map((b) => (
@@ -185,19 +198,20 @@ export function WebPaneSettings({ onOpen }: { onOpen: () => void }) {
       </form>
       <div className="dim settings-help">Only pages on this Mac: localhost or 127.0.0.1.</div>
       {problem && <div className="settings-help bookmark-problem" role="alert">{problem}</div>}
-      <label className="settings-row">
+      </details>}
+      {gestures && <label className="settings-row">
         <input type="checkbox" checked={webGestures} onChange={(e) => setWebGestures(e.target.checked)} />
         <span>
           Mouse gestures
           <span className="dim settings-help">Hold the right button over a page and drag left to go back, right to go forward. A plain right click still opens the menu, when you release.</span>
         </span>
-      </label>
-      <details className="settings-help web-guide">
+      </label>}
+      {guide && <details className="settings-help web-guide">
         <summary>How to write a web pane</summary>
         <p>Serve a page on your machine, bound to 127.0.0.1, for example <code>python3 -m http.server 8080 --bind 127.0.0.1</code> in its folder, then add <code>http://127.0.0.1:8080/</code> here.</p>
         <p>The page runs in a sandboxed frame: no Margin APIs, no popups, no downloads, and it cannot leave the allowed addresses. Its own fetches to the same server need no CORS setup. Only the pane in front is loaded; Reload loads the bookmark's address again.</p>
         <button type="button" className="settings-link" onClick={() => void openUrl(WEB_PANES_GUIDE)}>Read the full guide</button>
-      </details>
+      </details>}
     </section>
   )
 }

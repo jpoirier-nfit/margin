@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react'
+import { removedTitle, type LookChanges } from '../lib/lastLook'
 import { useMarkedLine } from '../lib/lineMarker'
 import { renderedLineBox } from '../lib/lineMarkerDom'
 
@@ -9,6 +10,21 @@ const countLines = (text: string) => text.split('\n').length
 export function SourceLineMark({ path, lines }: { path: string; lines: number }) {
   const line = useMarkedLine(path, lines)
   return line === null ? null : <div className="line-mark" style={{ top: `calc(8px + ${line - 1} * 1.5em)`, left: 0, height: '1.5em' }} aria-hidden="true" />
+}
+
+/** The lines of a source view that changed since the owner marked the file seen, and a small indicator where text was
+ *  removed: hovering it shows the text. */
+export function SinceMarks({ since }: { since: LookChanges }) {
+  return (
+    <>
+      {since.ranges.map((r) => (
+        <div key={r.start} className="since-mark" style={{ top: `calc(8px + ${r.start - 1} * 1.5em)`, height: `calc(${r.end - r.start + 1} * 1.5em)` }} aria-hidden="true" />
+      ))}
+      {since.cuts.map((cut) => (
+        <span key={`cut-${cut.line}`} className="since-cut" style={{ top: `calc(8px + ${cut.line - 1} * 1.5em)` }} title={removedTitle(cut)} />
+      ))}
+    </>
+  )
 }
 
 /** The clicked line's marker in rendered Markdown, measured again when the text or its size changes. */

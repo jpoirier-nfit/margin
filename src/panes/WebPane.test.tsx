@@ -146,7 +146,7 @@ describe('back and forward buttons', () => {
     WebPaneBody({ target, view: { phase: 'ready', attempt: 1 }, notice: null, onReload: noop, onOpenInBrowser: noop, onDismissNotice: noop, onLoad: noop, ...extra })
   const button = (node: unknown, label: string) => find(node, 'button').find((p) => p['aria-label'] === label)!
 
-  it('sit under the address, before Reload and Open in browser', () => {
+  it('sit after the address, before Reload and Open in browser', () => {
     const html = render({ phase: 'ready', attempt: 1 })
     const at = ['class="dim ellipsis web-url"', 'aria-label="Back"', 'aria-label="Forward"', '>Reload<', '>Open in browser<'].map((s) => html.indexOf(s))
     expect(at).not.toContain(-1)

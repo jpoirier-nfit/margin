@@ -59,7 +59,10 @@ label { color: var(--dim); white-space: nowrap; }
 
 .viewer { display: flex; flex-direction: column; height: 100%; }
 .viewer-head { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.viewer-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+/* One line: the name keeps up to 60% of it, the path or address takes the rest and is cut first. */
+.viewer-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.viewer-title .viewer-name { flex: 0 1 auto; min-width: 0; max-width: 60%; }
+.preview-path { flex: 1 1 0; min-width: 0; }
 .viewer-head .path-part { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
 .viewer-head .path-part:hover { color: var(--fg); text-decoration: underline; }
 .viewer-body { flex: 1; overflow: auto; min-height: 0; }
@@ -145,7 +148,10 @@ label { color: var(--dim); white-space: nowrap; }
 .pin-tab.on { color: var(--accent); border-color: var(--accent); background: var(--sel); }
 .pin-tab.missing { opacity: .45; }
 .pin-num { font-size: 10px; color: var(--dim); }
-.pin-name { overflow: hidden; text-overflow: ellipsis; }
+.pin-name { display: flex; min-width: 0; overflow: hidden; }
+/* A tab name too long for its tab loses its middle: the head shrinks, the tail does not (MiddleName.tsx). */
+.middle-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.middle-tail { flex: none; white-space: pre; }
 .pin-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; }
 .pin-close:hover { color: var(--del); }
 .doc-tabs-wrap { display: flex; align-items: flex-end; flex-shrink: 0; border-bottom: 1px solid var(--line); }
@@ -154,7 +160,7 @@ label { color: var(--dim); white-space: nowrap; }
 .doc-tab:hover { color: var(--fg); }
 .doc-tab.on { color: var(--fg); border-color: var(--line); background: var(--panel); box-shadow: inset 0 2px 0 var(--accent); }
 .doc-tab.preview .doc-name { font-style: italic; }
-.doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.doc-name { display: flex; flex: 1; min-width: 0; overflow: hidden; }
 .doc-pin { flex-shrink: 0; color: var(--accent); }
 .doc-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .doc-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; visibility: hidden; }
@@ -272,6 +278,10 @@ label { color: var(--dim); white-space: nowrap; }
 .code { position: relative; }
 .jump-line { position: absolute; left: 0; right: 0; background: rgba(90, 162, 255, .28); pointer-events: none; animation: jump-fade 1.6s ease-out forwards; }
 @keyframes jump-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+.since-mark { position: absolute; left: 0; right: 0; background: rgba(229, 184, 92, .18); pointer-events: none; }
+.since-cut { display: inline-block; width: 8px; height: 8px; margin-right: 3px; background: var(--del); clip-path: polygon(0 0, 100% 50%, 0 100%); cursor: help; }
+.code > .since-cut { position: absolute; z-index: 2; left: 0; margin: -4px 0 0; }
+.markdown [data-since], [data-theme="light"] .markdown pre[data-since] { background: rgba(229, 184, 92, .18); }
 .markdown { position: relative; }
 .line-mark { position: absolute; z-index: 1; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 
@@ -356,11 +366,11 @@ label { color: var(--dim); white-space: nowrap; }
 .tree-hidden-note { display: block; padding: 4px 8px; }
 .tree-row.hidden-file .name, .tree-row.hidden-file .caret, .recent-row.hidden-file, .change-row.hidden-file { opacity: 0.45; }
 
-/* Markdown reading layout: prose keeps a readable measure and is centered; code blocks and tables grow with
-   their content up to the full pane width, so a wide pane is used instead of left empty. An image wider than
-   the prose column shrinks to fill it, so it sits centered; a smaller one keeps its size and its place in the line, or is centered when alone in its paragraph.
+/* Markdown reading layout: everything takes the pane's width; a wide code block or table grows with its content up to
+   it and then scrolls or wraps. `--prose` is the measure, should a narrower column be wanted again. An image wider than
+   the pane shrinks to fill it, so it sits centered; a smaller one keeps its size and its place in the line, or is centered when alone in its paragraph.
    Table images are left out: a percentage max-width would let their cells collapse. */
-.markdown { --prose: 860px; font-size: calc(var(--preview-font, 12px) * 14.5 / 12); line-height: 1.65; }
+.markdown { --prose: 100%; font-size: calc(var(--preview-font, 12px) * 14.5 / 12); line-height: 1.65; }
 .markdown > * { max-width: var(--prose); margin-inline: auto; }
 .markdown > .code-block, .markdown > table { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
 /* The copy button shows while the pointer or the focus is on its block, so it does not cover a long first line. */
@@ -454,8 +464,22 @@ label { color: var(--dim); white-space: nowrap; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover { filter: brightness(1.08); }
 
-.menu-list.settings { left: auto; right: 0; width: 380px; max-width: 90vw; padding: 6px 12px 10px; }
-.settings section + section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+/* A box over the window (SettingsMenu.tsx): the search field stays, the settings under it take two columns until
+   something is typed. Its stacking is the backdrop's, so the Install dialog, later in the page, opens over it. */
+.menu-list.settings { position: fixed; z-index: var(--z-modal); top: 8vh; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; width: min(820px, 94vw); max-width: none; max-height: 84vh; padding: 12px 14px; }
+.settings-search { flex: none; width: 100%; padding: 7px 10px; font-size: 14px; }
+/* The scroll is on the wrapper: a column box with a limited height would add columns to the side instead. */
+.settings-scroll { min-height: 0; margin-top: 8px; overflow-y: auto; }
+.settings-list { columns: 2; column-gap: 28px; }
+.settings.searching .settings-list { columns: 1; }
+@media (max-width: 640px) { .settings-list { columns: 1; } }
+.settings section { break-inside: avoid; padding: 4px 0 8px; border-bottom: 1px solid var(--line); }
+.settings:not(.searching) .settings-group .settings-help { display: none; }
+.settings-none { display: none; padding: 12px 0 4px; }
+.settings-list:empty + .settings-none { display: block; }
+.settings summary { cursor: pointer; color: var(--fg); }
+.settings .hidden-menu { width: auto; margin: 0; border: 0; padding: 4px 0; }
+.settings .hidden-title { display: none; }
 .settings-title { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); margin: 4px 0 6px; }
 .settings-row { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; color: var(--fg); white-space: normal; cursor: pointer; }
 .toolbar .settings label { white-space: normal; }
@@ -464,6 +488,10 @@ button.primary:hover { filter: brightness(1.08); }
 .settings-row.master .settings-help { font-weight: 400; }
 .settings-row label { color: var(--fg); }
 .settings-row select { padding: 1px 6px; margin-left: 4px; }
+.settings-row.keybind { align-items: center; cursor: default; }
+.settings-row.keybind > span { flex: 1; }
+.menu-list .keybind button { width: auto; padding: 1px 8px; border: 1px solid var(--line); }
+.menu-list .keybind button.on { border-color: var(--accent); }
 .settings-group { padding-left: 20px; }
 .settings-group.off .settings-row { opacity: .45; cursor: default; }
 .settings-help { display: block; font-size: 11px; }
@@ -483,8 +511,8 @@ button.primary:hover { filter: brightness(1.08); }
 .web-body { position: relative; overflow: hidden; display: flex; flex-direction: column; }
 .web-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 .web-loading { position: absolute; inset: 0; pointer-events: none; }
-.web-url { user-select: text; }
-.web-tools { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
+.web-url { flex: 1 1 0; min-width: 0; user-select: text; }
+.web-tools { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .web-tools button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; font-size: 11px; line-height: 18px; }
 .web-tools .web-step { flex: none; width: 22px; padding: 0; font-size: 14px; }
 .web-tools button:disabled { opacity: .4; cursor: default; }
@@ -505,7 +533,6 @@ button.primary:hover { filter: brightness(1.08); }
 .web-guide { margin-top: 8px; }
 .web-guide summary { cursor: pointer; color: var(--fg); }
 .web-guide p { margin: 4px 0; }
-.menu-list.settings { max-height: calc(100vh - 110px); overflow-y: auto; }
 .pane-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pane-body { position: relative; }
 .pane-overlay { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }

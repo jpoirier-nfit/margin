@@ -71,7 +71,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
             {aiPath && <AiMark />}
             <strong>{baseName(path)}</strong>
           </div>
-          <span className="dim ellipsis">{path}</span>
+          <span className="dim ellipsis preview-path" title={path}>{path}</span>
         </div>
         {zoomId && <ZoomControls path={zoomId} target="image" />}
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>

@@ -2,6 +2,13 @@ import { isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+// The menu opens from a `useState(false)`: `menuOpen` starts that state at true.
+let menuOpen = false
+vi.mock('react', async (orig) => {
+  const react = await orig<typeof import('react')>()
+  const useState = ((init?: unknown) => (init === false && menuOpen ? [true, () => {}] : react.useState(init))) as typeof react.useState
+  return { ...react, useState, default: { ...react, useState } }
+})
 vi.mock('./lib/api', () => ({
   api: {
     stat: async () => ({ size: 1 }),
@@ -51,7 +58,10 @@ beforeEach(async () => {
   s.openFile(USER, true)
   s.openFile(AI, true, 'claude')
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  menuOpen = false
+  vi.restoreAllMocks()
+})
 
 describe('the toolbar indicator, on the real store and clock', () => {
   it.each([
@@ -121,17 +131,29 @@ describe('the tab strip', () => {
   })
 })
 
-describe('the hidden AI tabs strip', () => {
+describe('the hidden AI tabs, in the menu of the AI button', () => {
   beforeEach(async () => {
     lastCall(0)
     await s.closeFileTab(AI)
   })
 
-  it('shows a chip for each hidden tab, with an always-present close anyway', () => {
-    const html = renderToStaticMarkup(<ui.AiHiddenStrip />)
-    expect(html).toContain('aria-label="Hidden AI tabs"')
-    expect(html).toContain('ai-plan.md')
-    expect(html).toContain('aria-label="Close ai-plan.md anyway"')
+  it('has a chip for each hidden tab, with an always-present close anyway', () => {
+    menuOpen = true
+    const html = renderToStaticMarkup(<ui.AiPresence />)
+    const menu = html.slice(html.indexOf('role="dialog"'))
+    expect(menu).toContain('aria-label="Hidden AI tabs"')
+    expect(menu).toContain('ai-plan.md')
+    expect(menu).toContain('aria-label="Close ai-plan.md anyway"')
+  })
+
+  it('has no row of its own under the toolbar; the closed button says how many are hidden', async () => {
+    // @ts-expect-error type error without @types/node package
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync(new URL('./App.tsx', import.meta.url), 'utf8')).not.toContain('AiHiddenStrip')
+    const text = () => renderToStaticMarkup(<ui.AiPresence />).replace(/<[^>]+>/g, '')
+    expect(text()).toContain('1 hidden')
+    s.restoreTab(AI)
+    expect(text()).not.toContain('hidden')
   })
 
   it("a chip's click shows the tab again", () => {
@@ -149,6 +171,7 @@ describe('the hidden AI tabs strip', () => {
 
   it('is not drawn when nothing is hidden', () => {
     s.restoreTab(AI)
-    expect(renderToStaticMarkup(<ui.AiHiddenStrip />)).toBe('')
+    menuOpen = true
+    expect(renderToStaticMarkup(<ui.AiPresence />)).not.toContain('Hidden AI tabs')
   })
 })

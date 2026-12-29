@@ -2,10 +2,18 @@ import { useEffect, useMemo, useState } from 'react'
 import { Body } from './panes/ViewerPane'
 import { useFileRev } from './lib/fileRev'
 import { baseName } from './lib/pins'
-import { isTextEntry } from './lib/keys'
+import { isBind, isTextEntry } from './lib/keys'
+import { getSettings } from './lib/settingsStore'
 import { useApp } from './lib/store'
 
-/** Space toggles a large preview of the selected file; Escape, Space or a backdrop click closes it. */
+/** Whether `e` opens (true) or closes (false) Quick Look; null when it does neither. */
+export function quickLookKey(e: KeyboardEvent, open: boolean, selected: string | null): boolean | null {
+  if (e.repeat || isTextEntry(e.target)) return null
+  if (e.key === 'Escape' && open && !e.metaKey && !e.ctrlKey && !e.altKey) return false
+  return isBind(e, getSettings().keybinds.quickLook) && (open || selected) ? !open : null
+}
+
+/** The Quick Look key toggles a large preview of the selected file; Escape or a backdrop click closes it too. */
 export function QuickLook() {
   const { selected, tick, changed } = useApp()
   const [open, setOpen] = useState(false)
@@ -14,12 +22,10 @@ export function QuickLook() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTextEntry(e.target)) return
-      if (e.key === 'Escape' && open) setOpen(false)
-      else if (e.key === ' ' && (open || selected)) {
-        e.preventDefault()
-        setOpen(!open)
-      }
+      const next = quickLookKey(e, open, selected)
+      if (next === null) return
+      if (e.key !== 'Escape') e.preventDefault()
+      setOpen(next)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
