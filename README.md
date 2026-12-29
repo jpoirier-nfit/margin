@@ -107,7 +107,7 @@ Drag the panels wherever you like, split them, resize them, float them, close th
 a file's tab onto the right or bottom half of the preview to move that file, read-only, beside it (hold Option as
 you drop to keep its tab too); drag that pane's tab back onto the preview or its tabs to return it, or onto another pane to move it. The *View* menu hides and shows the main panels, Files and Preview included; a hidden Preview comes back when Claude shows you
 something. Clutter like `.DS_Store` is kept out of the file tree and your lists (or shown dimmed in the tree, if you
-prefer). Dark and light themes. *Settings* opens with a search field: type a word to see only the settings that match.
+prefer). Dark and light themes. *Settings* opens as a search box over the window: type a word to see only the settings that match, move with Up and Down, change one with Return, close with Esc.
 Margin remembers your layout, your open files and its window.
 
 ## Get it

@@ -39,6 +39,12 @@ it('Quick Look opens and closes with Shift+Space, closes with Escape and leaves 
   expect(quickLookKey(press(' '), true, '/r/a.md')).toBeNull()
 })
 
+it.each(['INPUT', 'TEXTAREA'])('a space typed in a %s, with Shift too, never opens Quick Look', (tagName) => {
+  const target = Object.assign(new HTMLElement(), { tagName })
+  expect(quickLookKey(press(' ', { shiftKey: true, target }), false, '/r/a.md')).toBeNull()
+  expect(quickLookKey(press(' ', { target }), false, '/r/a.md')).toBeNull()
+})
+
 describe('changing a key', () => {
   it('takes effect at once and is saved', () => {
     expect(setKeybind('quickLook', bind('y', { metaKey: true }))).toBeNull()

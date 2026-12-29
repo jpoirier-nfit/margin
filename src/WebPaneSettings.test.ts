@@ -7,7 +7,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: async () => true }))
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: async () => undefined }))
 vi.mock('./lib/api', () => ({ api: {} }))
 
-const { changeBookmark, openBookmark, switchWebPanes, WebPaneMenu, WebPaneSettings } = await import('./WebPaneSettings')
+const { changeBookmark, openBookmark, switchWebPanes, useWebPaneGroup, WebPaneMenu } = await import('./WebPaneSettings')
 const { setDock } = await import('./lib/dock')
 const store = await import('./lib/settingsStore')
 
@@ -16,8 +16,16 @@ const OPEN = { id: 'b2', name: 'Docs', url: 'http://localhost:3000/', locked: fa
 
 beforeEach(() => store.setWebBookmarks([LOCKED, OPEN]))
 
+/** The web panes group of Settings with every row's control and fold drawn. */
+function Group() {
+  const g = useWebPaneGroup(() => {})
+  return createElement('div', null, g.warning, g.rows.map((r) => createElement('div', { key: r.id }, r.control, r.fold)))
+}
+const settings = () => renderToStaticMarkup(createElement(Group))
+const switchTag = (name: string) => settings().match(/<input[^>]*type="checkbox"[^>]*>/g)?.find((t) => t.includes(`aria-label="${name}"`))
+
 describe('the mouse gestures setting', () => {
-  const checkbox = () => renderToStaticMarkup(createElement(WebPaneSettings, { onOpen: () => {} })).match(/<input type="checkbox"[^>]*>(?=<span>Mouse gestures)/)?.[0]
+  const checkbox = () => switchTag('Mouse gestures')
 
   it('is on by default and turns off without touching the bookmarks', () => {
     expect(store.getSettings().webGestures).toBe(true)
@@ -31,9 +39,8 @@ describe('the mouse gestures setting', () => {
 })
 
 describe('the Allow web panes switch', () => {
-  const settings = () => renderToStaticMarkup(createElement(WebPaneSettings, { onOpen: () => {} }))
   const menu = () => renderToStaticMarkup(createElement(WebPaneMenu, { onOpen: () => {} }))
-  const checkbox = () => settings().match(/<input type="checkbox"[^>]*>(?=<span>Allow web panes)/)?.[0]
+  const checkbox = () => switchTag('Allow web panes')
   afterEach(() => {
     switchWebPanes(true)
     setDock(null)

@@ -21,7 +21,7 @@ vi.mock('./lib/settingsStore', async (orig) => {
   return { ...real, useSettings: real.getSettings }
 })
 
-const { WebPaneSettings } = await import('./WebPaneSettings')
+const { BookmarkEditor, useWebPaneGroup } = await import('./WebPaneSettings')
 const { getSettings, setWebBookmarks } = await import('./lib/settingsStore')
 
 const SAVED = { id: 'b1', name: 'Dashboard', url: 'http://127.0.0.1:8080/', locked: false }
@@ -42,7 +42,7 @@ const find = (node: unknown, match: (type: unknown, p: Props) => boolean): Props
 }
 const draw = (): ReactNode => {
   state.next = 0
-  return WebPaneSettings({ onOpen: () => {} })
+  return BookmarkEditor({ onOpen: () => {} })
 }
 const field = (label: string) => find(draw(), (_, p) => p['aria-label'] === label)[0]
 const type = (label: string, value: string) => (field(label).onChange as (e: unknown) => void)({ target: { value } })
@@ -58,11 +58,10 @@ describe('the web pane warning', () => {
   it.each([
     ['an empty list', []],
     ['a full list', Array.from({ length: 50 }, (_, i) => ({ ...SAVED, id: `b${i + 1}`, name: `Page ${i + 1}`, url: `http://localhost:${i + 1}/` }))],
-  ])('is first in the section with %s, with no way to dismiss it', (_, list) => {
+  ])('is there with %s, with no way to dismiss it', (_, list) => {
     setWebBookmarks(list)
-    const html = renderToStaticMarkup(draw())
-    expect(html.match(/class="bookmark-name"/g) ?? []).toHaveLength(list.length)
-    expect(html).toMatch(/^<section><div class="settings-title">Web panes<\/div><div class="[^"]*web-warning[^"]*">/)
+    expect(renderToStaticMarkup(draw()).match(/class="bookmark-name"/g) ?? []).toHaveLength(list.length)
+    const html = renderToStaticMarkup(useWebPaneGroup(() => {}).warning)
     const box = html.match(/<div class="[^"]*web-warning[^"]*">([\s\S]*?)<\/div>/)?.[1]
     expect(box).toBe(WARNING)
   })

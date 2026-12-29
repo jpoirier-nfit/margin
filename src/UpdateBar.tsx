@@ -22,6 +22,7 @@ import {
 } from './lib/releaseUpdate'
 import { confirmUnsaved } from './lib/unsavedPrompt'
 import { LOCAL_CHECK_REFUSED, onUpdateCheckRequest } from './lib/updateRequest'
+import type { SettingRow } from './SettingRows'
 
 const releaseDeps: ReleaseDeps = {
   check: api.checkRelease,
@@ -163,8 +164,8 @@ export function UpdateNotices({ updates: u }: { updates: Updates }) {
   )
 }
 
-/** The Updates section in Settings: the version text, Check for update, and what to do with an update that is ready. */
-export function UpdateSection({ updates: u }: { updates: Updates }) {
+/** The Updates row in Settings: the version text, Check for update, and what to do with an update that is ready. */
+export function updateRow(u: Updates): SettingRow {
   const { mode, status, release } = u
   const fresh = status !== null && Date.now() / 1000 - status.time < 60
   const local =
@@ -172,32 +173,27 @@ export function UpdateSection({ updates: u }: { updates: Updates }) {
     (status?.state === 'ok' && (mode === 'local' || fresh) ? status.message : null) ??
     (mode === 'local' && status?.state === 'failed' ? 'Update failed' : null)
   const text = releaseLabel(release) ?? local
-  return (
-    <section>
-      <div className="settings-title">Updates</div>
-      {u.dev ? (
-        <span className="dim">dev (hot reload)</span>
-      ) : (
-        <>
-          {text && <div className="settings-update" title={status?.state === 'failed' ? status.message : undefined}>{text}</div>}
-          {release.kind === 'available' && <button className="settings-link" onClick={u.ask}>Install {release.check.latest}...</button>}
-          {release.kind === 'installed' ? (
-            <button className="settings-link" onClick={u.restart}>Restart</button>
-          ) : (
-            <button
-              className="settings-link"
-              disabled={mode === null || isBusy(release)}
-              onClick={u.check}
-              title={mode === 'local' ? 'Build and install main if it changed' : 'Check GitHub for a newer published release'}
-            >
-              Check for update
-            </button>
-          )}
-          {u.message && <span className="dim settings-help">{u.message}</span>}
-        </>
-      )}
-    </section>
-  )
+  const row = { id: 'updates', name: 'Margin updates', words: 'check for update version install restart release' }
+  if (u.dev) return { ...row, help: 'dev (hot reload)' }
+  const canCheck = mode !== null && !isBusy(release)
+  const checks = mode === 'local' ? 'Build and install main if it changed' : 'Check GitHub for a newer published release'
+  return {
+    ...row,
+    help: text ?? checks,
+    note: u.message,
+    problem: text === 'Update failed' ? status?.message : null,
+    run: release.kind === 'installed' ? u.restart : release.kind === 'available' ? u.ask : canCheck ? u.check : undefined,
+    control: (
+      <>
+        {release.kind === 'available' && <button onClick={u.ask}>Install {release.check.latest}...</button>}
+        {release.kind === 'installed' ? (
+          <button onClick={u.restart}>Restart</button>
+        ) : (
+          <button disabled={!canCheck} onClick={u.check} title={checks}>Check for update</button>
+        )}
+      </>
+    ),
+  }
 }
 
 /** Asks before installing a newer release, with a link to its release notes. */

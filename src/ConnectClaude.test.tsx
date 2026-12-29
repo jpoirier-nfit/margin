@@ -49,7 +49,8 @@ vi.stubGlobal('document', {
   },
 })
 
-const { AGENT_PROMPT_HELP, WEB_PANE_AGENT_HELP, AgentPromptSection } = await import('./ConnectClaude')
+const { AGENT_PROMPT_HELP, WEB_PANE_AGENT_HELP, useAgentPromptRow } = await import('./ConnectClaude')
+const { useWebPaneGroup } = await import('./WebPaneSettings')
 const { SettingsMenu } = await import('./SettingsMenu')
 const { copyAgentPrompt } = await import('./lib/bridge')
 
@@ -80,7 +81,7 @@ beforeEach(() => {
   vi.useRealTimers()
 })
 
-const clickCopy = () => findByText(AgentPromptSection(), 'Copy agent prompt')!.props.onClick!
+const clickCopy = () => findByText(useAgentPromptRow().control, 'Copy')!.props.onClick!
 
 describe('For AI agents in Settings', () => {
   it('shows a short explanation and a Copy agent prompt button, never the prompt itself', () => {
@@ -94,7 +95,7 @@ describe('For AI agents in Settings', () => {
 
   it('has the switch that lets the AI see the panels, on by default and off once turned off', async () => {
     const { setAiPanels } = await import('./lib/settingsStore')
-    const box = () => /<input type="checkbox"([^>]*)\/><span>Let the AI see my panels/.exec(render(<SettingsMenu updates={{ status: null, release: { kind: 'idle' } } as never} />))?.[1]
+    const box = () => /<input [^>]*aria-label="Let the AI see my panels"([^>]*)\/>/.exec(render(<SettingsMenu updates={{ status: null, release: { kind: 'idle' } } as never} />))?.[1]
     expect(box()).toContain('checked')
     setAiPanels(false)
     expect(box()).toBe('')
@@ -108,10 +109,9 @@ describe('For AI agents in Settings', () => {
     expect(AGENT_PROMPT_HELP.length).toBeLessThan(300)
   })
 
-  it('says under the prompt how an agent can serve a page for a web pane, with no path or token', () => {
-    const html = render(<SettingsMenu updates={{ status: null, release: { kind: 'idle' } } as never} />)
-    expect(html).toContain(WEB_PANE_AGENT_HELP)
-    expect(html.indexOf(WEB_PANE_AGENT_HELP)).toBeGreaterThan(html.indexOf('Copy agent prompt'))
+  it('says in the web pane guide how an agent can serve a page for one, with no path or token', () => {
+    const Guide = () => useWebPaneGroup(() => {}).rows.find((r) => r.id === 'webguide')!.fold
+    expect(render(<Guide />)).toContain(WEB_PANE_AGENT_HELP)
     expect(WEB_PANE_AGENT_HELP).toMatch(/127\.0\.0\.1/)
     expect(WEB_PANE_AGENT_HELP).toMatch(/Web panes/)
     expect(WEB_PANE_AGENT_HELP).not.toMatch(/[/~\\]/)
@@ -119,9 +119,7 @@ describe('For AI agents in Settings', () => {
   })
 
   it('the button copies the backend agent prompt, never the connect command', async () => {
-    const button = findByText(AgentPromptSection(), 'Copy agent prompt')
-    expect(button).not.toBeNull()
-    button!.props.onClick!()
+    clickCopy()()
     await vi.waitFor(() => expect(written).toEqual([PROMPT]))
     expect(invoke.mock.calls.map((c) => c[0])).toEqual(['bridge_agent_prompt'])
   })

@@ -177,7 +177,6 @@ label { color: var(--dim); white-space: nowrap; }
 .shortcuts-backdrop { position: fixed; inset: 0; z-index: calc(var(--z-popup) - 1); }
 .shortcuts { position: absolute; right: 0; top: calc(100% + 6px); z-index: var(--z-popup); margin: 0; padding: 8px 10px; list-style: none; width: 400px; background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
 .shortcuts-list { margin: 0; padding: 0; list-style: none; }
-.shortcuts-fold summary { cursor: pointer; color: var(--fg); }
 .shortcuts-list li { display: flex; gap: 10px; padding: 3px 0; }
 .shortcuts-list kbd { flex: 0 0 120px; font: 12px ui-monospace, Menlo, monospace; color: var(--accent); }
 
@@ -476,42 +475,28 @@ label { color: var(--dim); white-space: nowrap; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover { filter: brightness(1.08); }
 
-/* A box over the window (SettingsMenu.tsx): the search field stays, the settings under it take two columns until
-   something is typed. Its stacking is the backdrop's, so the Install dialog, later in the page, opens over it. */
-.menu-list.settings { position: fixed; z-index: var(--z-modal); top: 8vh; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; width: min(820px, 94vw); max-width: none; max-height: 84vh; padding: 12px 14px; }
-.settings-search { flex: none; width: 100%; padding: 7px 10px; font-size: 14px; }
-/* The scroll is on the wrapper: a column box with a limited height would add columns to the side instead. */
-.settings-scroll { min-height: 0; margin-top: 8px; overflow-y: auto; }
-.settings-list { columns: 2; column-gap: 28px; }
-.settings.searching .settings-list { columns: 1; }
-@media (max-width: 640px) { .settings-list { columns: 1; } }
-.settings section { break-inside: avoid; padding: 4px 0 8px; border-bottom: 1px solid var(--line); }
-.settings:not(.searching) .settings-group .settings-help { display: none; }
-.settings-none { display: none; padding: 12px 0 4px; }
-.settings-list:empty + .settings-none { display: block; }
-.settings summary { cursor: pointer; color: var(--fg); }
-.settings .hidden-menu { width: auto; margin: 0; border: 0; padding: 4px 0; }
-.settings .hidden-title { display: none; }
-.settings-title { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); margin: 4px 0 6px; }
-.settings-row { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; color: var(--fg); white-space: normal; cursor: pointer; }
-.toolbar .settings label { white-space: normal; }
-.settings-row input[type=checkbox] { margin-top: 3px; }
-.settings-row.master { font-weight: 600; }
-.settings-row.master .settings-help { font-weight: 400; }
-.settings-row label { color: var(--fg); }
-.settings-row select { padding: 1px 6px; margin-left: 4px; }
-.settings-row.keybind { align-items: center; cursor: default; }
-.settings-row.keybind > span { flex: 1; }
-.menu-list .keybind button { width: auto; padding: 1px 8px; border: 1px solid var(--line); }
-.menu-list .keybind button.on { border-color: var(--accent); }
-.settings-group { padding-left: 20px; }
-.settings-group.off .settings-row { opacity: .45; cursor: default; }
+/* Settings (SettingsMenu.tsx): the file search's field, headings and rows in a box centred over the window. Its height is
+   fixed, so the field does not move as the rows change; in a short window the box shrinks and the rows scroll. Its
+   stacking is the backdrop's, so the Install dialog, later in the page, opens over it. */
+.palette { position: fixed; inset: 0; margin: auto; z-index: var(--z-modal); display: flex; flex-direction: column; width: min(640px, 94vw); height: min(560px, 84vh); background: var(--ctx-bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.4); overflow: hidden; }
+.palette > .search-input { flex: none; width: auto; margin: 8px; padding: 7px 10px; font-size: 14px; }
+.palette > .search-body { flex: 1; min-height: 0; max-height: none; border-top: 1px solid var(--line); }
+/* The margin keeps a row clear of the heading that sticks to the top. */
+.palette .search-row { gap: 12px; align-items: center; padding: 6px 8px; white-space: normal; scroll-margin-top: 28px; }
+.toolbar .palette label { white-space: normal; }
+.palette .setting-text { flex: 1; min-width: 0; color: var(--fg); overflow-wrap: anywhere; }
+.setting.off .setting-text { opacity: .45; }
+.setting-control { flex: none; display: flex; gap: 6px; align-items: center; }
+.setting-control button { padding: 2px 8px; }
+.setting-control button:disabled { opacity: .4; cursor: default; }
+.setting-control select { padding: 2px 6px; }
+.keybox { min-width: 72px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 5px; text-align: center; font: 12px ui-monospace, Menlo, monospace; }
+.keybox.on { border-color: var(--accent); color: var(--accent); }
+.setting-fold { padding: 2px 8px 10px; }
 .settings-help { display: block; font-size: 11px; }
-.settings-note { margin-top: 6px; }
-.menu-list .settings-link { display: inline-flex; width: auto; padding: 2px 0; color: var(--accent); }
-.menu-list .settings-link:hover { background: none; text-decoration: underline; }
-.settings-link + .settings-link { margin-left: 14px; }
-.settings-update { overflow-wrap: anywhere; }
+[data-theme="light"] .search-group { background: #eceff4; }
+[data-theme="light"] .search-row:hover { background: #eceff4; }
+[data-theme="light"] .search-row.active { background: var(--sel); }
 [data-theme="light"] .toast, [data-theme="light"] .conflict { box-shadow: 0 8px 24px rgba(0,0,0,.18); }
 [data-theme="light"] .modal-backdrop, [data-theme="light"] .modal-center { background: rgba(20,24,32,.25); }
 [data-theme="light"] button.primary { background: var(--accent); color: #fff; }
@@ -537,11 +522,11 @@ button.primary:hover { filter: brightness(1.08); }
 .bookmarks li.on { background: var(--sel); }
 .bookmarks .bookmark-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .bookmarks .bookmark-name { display: flex; gap: 4px; align-items: center; }
-.menu-list .bookmarks button { width: auto; padding: 1px 6px; border: 1px solid var(--line); }
+.bookmarks button { padding: 1px 6px; }
 .bookmark-form { display: flex; gap: 4px; flex-wrap: wrap; }
 .bookmark-form input { flex: 1; min-width: 120px; }
 .bookmark-problem { color: var(--del); margin-top: 4px; }
-.web-warning { color: var(--fg); margin-bottom: 6px; white-space: normal; }
+.web-warning { color: var(--fg); padding: 6px 8px; white-space: normal; }
 .web-guide { margin-top: 8px; }
 .web-guide summary { cursor: pointer; color: var(--fg); }
 .web-guide p { margin: 4px 0; }

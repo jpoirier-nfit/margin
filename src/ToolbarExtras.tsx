@@ -4,10 +4,10 @@ import { canBack, canForward } from './lib/history'
 import { bindLabel } from './lib/keys'
 import { nthPin } from './lib/pins'
 import { reopenTabCommand } from './lib/reopenTab'
-import { matchAll, type Match } from './lib/settingsSearch'
+import { matchAll, matcher } from './lib/settingsSearch'
 import { useSettings } from './lib/settingsStore'
 import { getApp, navigateHistory, openFile, useApp } from './lib/store'
-import { nextSetting, setThemeSetting, useThemeSetting } from './lib/theme'
+import type { SettingRow } from './SettingRows'
 
 /** Cmd-1..9 jump to the nth pinned file; Cmd-[ and Cmd-] walk the history; Cmd-W closes the focused tab or pane and Cmd-Shift-T
  *  reopens the last closed one. */
@@ -49,15 +49,6 @@ export function HistoryButtons() {
   )
 }
 
-export function ThemeToggle() {
-  const setting = useThemeSetting()
-  return (
-    <button className="settings-link" title="Theme: dark, light or follow the system" onClick={() => setThemeSetting(nextSetting(setting))}>
-      Theme: {setting}
-    </button>
-  )
-}
-
 const SHORTCUTS: [string, string][] = [
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
@@ -83,27 +74,29 @@ const SHORTCUTS: [string, string][] = [
   ['In a web pane', 'Keys go to the page; Cmd-W and Undo leave Margin alone. How to write one: Settings, Web panes'],
 ]
 
-/** The Shortcuts section in Settings, folded until asked for or searched. */
-export function ShortcutsSection({ match = matchAll }: { match?: Match }) {
+/** The shortcuts list in Settings, folded until asked for; a search opens it on the shortcuts that match. */
+export function useShortcutsRow(query: string): SettingRow {
   const { keybinds } = useSettings()
+  const match = matcher(query)
   const all: [string, string][] = [
     [bindLabel(keybinds.clearMarks), 'Mark the changes shown in the selected file as seen (outside text fields)'],
     [bindLabel(keybinds.quickLook), 'Quick look at the selected file (outside text fields)'],
     ...SHORTCUTS,
   ]
-  const shown = all.filter(([keys, what]) => match(`Shortcuts keyboard ${keys} ${what}`))
-  if (shown.length === 0) return null
-  return (
-    <section>
-      <div className="settings-title">Shortcuts</div>
-      <details className="shortcuts-fold" open={match !== matchAll}>
-        <summary>{match === matchAll ? 'Show all shortcuts' : 'Matching shortcuts'}</summary>
-        <ul className="shortcuts-list">
-          {shown.map(([keys, what]) => (
-            <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
-          ))}
-        </ul>
-      </details>
-    </section>
-  )
+  const words = ([keys, what]: [string, string]) => `Shortcuts keyboard ${keys} ${what}`
+  const found = all.filter((s) => match(words(s)))
+  return {
+    id: 'shortcuts',
+    name: 'Keyboard shortcuts',
+    help: 'Every key and what it does',
+    also: all.map(words),
+    unfolded: match !== matchAll,
+    fold: (
+      <ul className="shortcuts-list">
+        {(found.length ? found : all).map(([keys, what]) => (
+          <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
+        ))}
+      </ul>
+    ),
+  }
 }
