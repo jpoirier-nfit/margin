@@ -237,6 +237,12 @@ describe('the Preview pane', () => {
   let draw: () => Pane
   let app: { selected: string; editPath: string | null }
   const focused = vi.fn()
+  const swipes = vi.fn()
+
+  it('reads swipes on its body while a file is shown', () => {
+    draw()
+    expect(swipes).toHaveBeenLastCalledWith({ current: { focus: focused } }, true)
+  })
 
   beforeEach(async () => {
     vi.resetModules()
@@ -272,6 +278,8 @@ describe('the Preview pane', () => {
     }))
     vi.doMock('../lib/fileRev', () => ({ useFileRev: () => 0 }))
     vi.doMock('../ViewerTabs', () => ({ useTabScroll: () => ({ ref: { current: { focus: focused } }, onScroll: () => {} }), ViewerTabs: () => null, scaleSavedScrolls: () => {} }))
+    swipes.mockReset()
+    vi.doMock('../lib/swipe', () => ({ useSwipes: swipes }))
     vi.doMock('./DiffView', () => ({ useDiffShown: () => false, GitTabs: () => null }))
     vi.doMock('./PreviewZoom', () => ({
       TextZoom: () => null, ZoomControls: () => null, ZoomMedia: () => null, previewZoomKey: () => false, useKeepReadingPosition: () => {}, useTextZoomWheel: () => {}, viewerZoomTarget: () => null,

@@ -488,8 +488,18 @@ export const unpin = (path: string) => setPins(withoutPin(state.pinned, path))
 export const togglePin = (path: string) => (state.pinned.includes(path) ? unpin(path) : pin(path))
 
 /** Moves through visited roots, folders and files without recording a new visit. */
-export async function navigateHistory(dir: -1 | 1) {
-  const history = step(state.history, dir)
+export const navigateHistory = (dir: -1 | 1) => showPlace(step(state.history, dir))
+
+/** The same, but only through files: folders, roots and the file already shown are passed over. */
+export async function navigateFiles(dir: -1 | 1) {
+  let from = state.history
+  for (let to = step(from, dir); to !== from; from = to, to = step(to, dir)) {
+    const place = current(to)
+    if (place?.path && !place.dir && place.path !== state.selected) return showPlace(to)
+  }
+}
+
+async function showPlace(history: History<Place>) {
   const place = current(history)
   if (history === state.history || !place) return
   set({ history })
