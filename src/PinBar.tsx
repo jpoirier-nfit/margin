@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './lib/api'
 import { baseName } from './lib/pins'
 import { openFile, unpin, useApp } from './lib/store'
+import { MiddleName } from './MiddleName'
 
 /** One tab per pinned file, above the preview. Files that no longer exist are dimmed. */
 export function PinBar() {
@@ -30,7 +31,7 @@ export function PinBar() {
           onClick={() => openFile(p, true)}
         >
           {i < 9 && <span className="pin-num">{i + 1}</span>}
-          <span className="pin-name">{baseName(p)}</span>
+          <span className="pin-name"><MiddleName name={baseName(p)} /></span>
           <button
             className="pin-close"
             title="Unpin"

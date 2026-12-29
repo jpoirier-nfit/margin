@@ -70,7 +70,7 @@
 .dv-resize-container .dv-tabs-and-actions-container { background-color: var(--panel); }
 .dv-resize-container .dv-tab.dv-active-tab { box-shadow: inset 0 -2px 0 var(--accent); color: var(--fg); }
 
-/* The AI presence indicator in the toolbar, its popover, and the strip of tabs hidden while the AI was active. */
+/* The AI presence indicator in the toolbar and its popover, which lists the tabs hidden while the AI was active. */
 .ai-presence { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ai-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--dim); flex-shrink: 0; }
 .ai-active .ai-dot { background: var(--new); border-color: var(--new); }
@@ -83,10 +83,11 @@
 .ai-pop dt { color: var(--dim); }
 .ai-pop dd { margin: 0; overflow-wrap: anywhere; }
 .ai-pop p { margin: 0; font-size: 12px; line-height: 1.4; }
-.ai-hidden { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); font-size: 12px; }
-.ai-chip { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ai-hidden { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; max-height: 40vh; overflow-y: auto; margin: 6px 0; font-size: 12px; }
+.ai-chip { display: inline-flex; flex: none; align-items: center; max-width: 100%; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .ai-chip button { border: 0; background: none; padding: 1px 8px; font-size: 12px; }
-.ai-chip-show { display: inline-flex; align-items: center; gap: 5px; }
+.ai-chip-show { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.ai-chip-name { display: flex; min-width: 0; }
 .ai-chip-x { color: var(--dim); padding-left: 0; }
 .ai-chip-x:hover { color: var(--del); }
 [data-theme="light"] .ai-chip button { background: none; }

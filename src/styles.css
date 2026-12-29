@@ -148,7 +148,10 @@ label { color: var(--dim); white-space: nowrap; }
 .pin-tab.on { color: var(--accent); border-color: var(--accent); background: var(--sel); }
 .pin-tab.missing { opacity: .45; }
 .pin-num { font-size: 10px; color: var(--dim); }
-.pin-name { overflow: hidden; text-overflow: ellipsis; }
+.pin-name { display: flex; min-width: 0; overflow: hidden; }
+/* A tab name too long for its tab loses its middle: the head shrinks, the tail does not (MiddleName.tsx). */
+.middle-head { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.middle-tail { flex: none; white-space: pre; }
 .pin-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; }
 .pin-close:hover { color: var(--del); }
 .doc-tabs-wrap { display: flex; align-items: flex-end; flex-shrink: 0; border-bottom: 1px solid var(--line); }
@@ -157,7 +160,7 @@ label { color: var(--dim); white-space: nowrap; }
 .doc-tab:hover { color: var(--fg); }
 .doc-tab.on { color: var(--fg); border-color: var(--line); background: var(--panel); box-shadow: inset 0 2px 0 var(--accent); }
 .doc-tab.preview .doc-name { font-style: italic; }
-.doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.doc-name { display: flex; flex: 1; min-width: 0; overflow: hidden; }
 .doc-pin { flex-shrink: 0; color: var(--accent); }
 .doc-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .doc-close { border: 0; background: none; padding: 0 3px; color: var(--dim); line-height: 1; visibility: hidden; }
@@ -363,11 +366,11 @@ label { color: var(--dim); white-space: nowrap; }
 .tree-hidden-note { display: block; padding: 4px 8px; }
 .tree-row.hidden-file .name, .tree-row.hidden-file .caret, .recent-row.hidden-file, .change-row.hidden-file { opacity: 0.45; }
 
-/* Markdown reading layout: prose keeps a readable measure and is centered; code blocks and tables grow with
-   their content up to the full pane width, so a wide pane is used instead of left empty. An image wider than
-   the prose column shrinks to fill it, so it sits centered; a smaller one keeps its size and its place in the line, or is centered when alone in its paragraph.
+/* Markdown reading layout: everything takes the pane's width; a wide code block or table grows with its content up to
+   it and then scrolls or wraps. `--prose` is the measure, should a narrower column be wanted again. An image wider than
+   the pane shrinks to fill it, so it sits centered; a smaller one keeps its size and its place in the line, or is centered when alone in its paragraph.
    Table images are left out: a percentage max-width would let their cells collapse. */
-.markdown { --prose: 860px; font-size: calc(var(--preview-font, 12px) * 14.5 / 12); line-height: 1.65; }
+.markdown { --prose: 100%; font-size: calc(var(--preview-font, 12px) * 14.5 / 12); line-height: 1.65; }
 .markdown > * { max-width: var(--prose); margin-inline: auto; }
 .markdown > .code-block, .markdown > table { width: max-content; min-width: min(100%, var(--prose)); max-width: 100%; }
 /* The copy button shows while the pointer or the focus is on its block, so it does not cover a long first line. */

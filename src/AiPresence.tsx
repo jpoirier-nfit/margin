@@ -5,6 +5,7 @@ import { baseName } from './lib/pins'
 import { ageText, agoText, PRESENCE_LABEL, usePresence, type Activity } from './lib/presence'
 import { closeFileTab, restoreTab, useApp } from './lib/store'
 import { isHiddenTab, type Tab } from './lib/tabs'
+import { MiddleName } from './MiddleName'
 
 const CONNECT_LABEL = 'Connect AI agent'
 
@@ -22,9 +23,11 @@ export function AiMark() {
  * The toolbar's connection indicator. It reflects authenticated bridge calls only, so it cannot tell
  * whether the AI is thinking between them. A click shows the full line, the bridge address, the last call, the count
  * and Connect AI agent. With no agent connected the pill is that button: a click copies the command and shows the same.
+ * Tabs the AI opened and the owner closed while it was active are chips in this menu, and the pill counts them.
  */
 export function AiPresence() {
   const { kind, ageSecs, activity } = usePresence()
+  const hidden = useApp().tabs.tabs.filter(isHiddenTab)
   const [open, setOpen] = useState(false)
   const [port, setPort] = useState<number | null>(null)
   const { note, connect } = useConnectAgent()
@@ -44,7 +47,7 @@ export function AiPresence() {
     <span className="shortcuts-wrap">
       <button
         className={`ai-presence ai-${kind}${open ? ' on' : ''}`}
-        aria-label={ago ? `${PRESENCE_LABEL[kind]}, ${ago}` : CONNECT_LABEL}
+        aria-label={`${ago ? `${PRESENCE_LABEL[kind]}, ${ago}` : CONNECT_LABEL}${hidden.length ? `, ${hidden.length} hidden` : ''}`}
         aria-expanded={open}
         title={connected ? undefined : CONNECT_TITLE}
         onClick={() => {
@@ -55,12 +58,14 @@ export function AiPresence() {
         <span className="ai-dot" aria-hidden="true" />
         {connected ? PRESENCE_LABEL[kind] : CONNECT_LABEL}
         {connected && <span className="dim"> · {ageText(ageSecs)}</span>}
+        {hidden.length > 0 && <span className="dim"> · {hidden.length} hidden</span>}
       </button>
       {open && (
         <>
           <div className="shortcuts-backdrop" onClick={() => setOpen(false)} />
           <PresencePopover activity={activity} port={port} ageSecs={ageSecs}>
             <div className="ai-line">{ago ? `${PRESENCE_LABEL[kind]} · ${ago}` : PRESENCE_LABEL[kind]}</div>
+            <HiddenChips hidden={hidden} onShow={() => setOpen(false)} />
             <div className="ai-connect">
               <button title={CONNECT_TITLE} onClick={() => void connect()}>{CONNECT_LABEL}</button>
               {note && <span className="dim" role="status">{note}</span>}
@@ -93,20 +98,14 @@ export function PresencePopover({ activity, port, ageSecs, children }: { activit
         Counts calls Claude makes to Margin's bridge, nothing else: it cannot know whether the AI is thinking.
         Active means a call in the last {activity?.activeSecs ?? 60} seconds, connected in the last{' '}
         {Math.round((activity?.connectedSecs ?? 300) / 60)} minutes. While the AI is active, closing a tab it opened
-        hides it below the toolbar instead; Option-click the tab's x, or the chip's x, to close it anyway.
+        hides it in this menu instead; Option-click the tab's x, or the chip's x, to close it anyway.
       </p>
     </div>
   )
 }
 
-/** Tabs the AI opened and the owner closed while it was active. Shown only while there is one. */
-export function AiHiddenStrip() {
-  const { tabs } = useApp()
-  return <HiddenChips hidden={tabs.tabs.filter(isHiddenTab)} />
-}
-
-/** One chip per hidden tab: a click shows the tab again, its x closes it even while the AI is active. */
-export function HiddenChips({ hidden }: { hidden: Tab[] }) {
+/** One chip per hidden tab: a click shows the tab again (then `onShow`), its x closes it even while the AI is active. */
+export function HiddenChips({ hidden, onShow }: { hidden: Tab[]; onShow?: () => void }) {
   if (hidden.length === 0) return null
   return (
     <div className="ai-hidden" role="region" aria-label="Hidden AI tabs">
@@ -115,9 +114,9 @@ export function HiddenChips({ hidden }: { hidden: Tab[] }) {
       </span>
       {hidden.map((t) => (
         <span key={t.path} className="ai-chip">
-          <button className="ai-chip-show" title={`Show ${t.path}`} onClick={() => restoreTab(t.path)}>
+          <button className="ai-chip-show" title={`Show ${t.path}`} onClick={() => { restoreTab(t.path); onShow?.() }}>
             <AiMark />
-            {baseName(t.path)}
+            <span className="ai-chip-name"><MiddleName name={baseName(t.path)} /></span>
           </button>
           <button
             className="ai-chip-x"
