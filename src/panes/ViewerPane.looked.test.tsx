@@ -92,13 +92,13 @@ const element = (path: string, rev: number) =>
   })
 const draw = (path: string, rev: number) => renderToStaticMarkup(element(path, rev))
 
-type Props = { children?: unknown; onClick: () => void }
-function seenButton(path: string): Props | null {
+type Props = { children?: unknown; onClick: (e?: unknown) => void }
+function button(path: string, label: string): Props | null {
   const find = (node: unknown): Props | null => {
     if (Array.isArray(node)) return node.map(find).find(Boolean) ?? null
     const el = node as ReactElement<Props> | null
     if (!el?.props) return null
-    return el.type === 'button' && el.props.children === 'Seen' ? el.props : find(el.props.children)
+    return el.type === 'button' && el.props.children === label ? el.props : find(el.props.children)
   }
   return find(element(path, 0))
 }
@@ -140,37 +140,87 @@ describe('a file that changed since the owner last looked', () => {
   })
 
   it('keeps the marks through switching files, focus loss and reopening', async () => {
-    await show('/r/b.ts', 'one')
-    expect(await reopen('/r/b.ts', 'two')).toContain('since-mark')
+    await show('/r/b.ts', 'one\nsame')
+    expect(await reopen('/r/b.ts', 'two\nsame')).toContain('since-mark')
     await reopen('/r/other.ts', 'x')
     page.visibilityState = 'hidden'
-    await reopen('/r/b.ts', 'two')
+    await reopen('/r/b.ts', 'two\nsame')
     page.visibilityState = 'visible'
-    expect(await reopen('/r/b.ts', 'two')).toContain('since-mark')
-    expect(await show('/r/b.ts', 'two', 1)).toContain('since-mark')
+    expect(await reopen('/r/b.ts', 'two\nsame')).toContain('since-mark')
+    expect(await show('/r/b.ts', 'two\nsame', 1)).toContain('since-mark')
   })
 
   it('adds a later change to marks not yet cleared', async () => {
-    await show('/r/h.ts', 'one\ntwo\nthree')
-    await reopen('/r/h.ts', 'ONE\ntwo\nthree')
-    const html = await reopen('/r/h.ts', 'ONE\ntwo\nTHREE')
+    await show('/r/h.ts', 'one\ntwo\nthree\nfour')
+    await reopen('/r/h.ts', 'ONE\ntwo\nthree\nfour')
+    const html = await reopen('/r/h.ts', 'ONE\ntwo\nTHREE\nfour')
     expect(html).toContain('+2')
     expect(html.match(/since-mark/g)).toHaveLength(2)
+  })
+
+  it('marks a file rewritten while it is open', async () => {
+    await show('/r/p.ts', 'one\ntwo\nthree')
+    expect(await show('/r/p.ts', 'one\nTWO\nthree', 1)).toContain('class="since-mark"')
+    await reopen('/r/p.md', 'a\n\nb\n\nc')
+    expect(await show('/r/p.md', 'a\n\nB\n\nc', 1)).toMatch(/<p[^>]*data-since="true"/)
+  })
+
+  it('counts the changes on a chip that goes to each in turn and then back to the first', async () => {
+    await show('/r/q.ts', 'one\ntwo\nthree\nfour\nfive')
+    const html = await reopen('/r/q.ts', 'ONE\ntwo\nthree\nFOUR\nfive')
+    expect(html).toContain('>2 changes</button>')
+    expect(html).toMatch(/data-change="1" class="since-mark".*data-change="4" class="since-mark"/)
+    const went: string[] = []
+    const box = { querySelector: (sel: string) => ({ scrollIntoView: () => void went.push(sel) }) }
+    const click = () => button('/r/q.ts', '2 changes')!.onClick({ currentTarget: { closest: () => ({ parentElement: box }) } })
+    click()
+    click()
+    click()
+    expect(went).toEqual(['[data-change~="1"]', '[data-change~="4"]', '[data-change~="1"]'])
+  })
+
+  it('gives each change in rendered Markdown a block for the chip to go to', async () => {
+    await show('/r/r.md', 'a\n\nb\n\nc\nd\ne\n\nf\n\ng\n\nh')
+    // b is replaced, two lines change in one paragraph, and h is removed at the end.
+    const html = await reopen('/r/r.md', 'a\n\nB\n\nC\nd\nE\n\nf\n\ng')
+    expect(html).toContain('>4 changes</button>')
+    expect(html).toMatch(/<p data-line="3"[^>]*data-change="3"/)
+    expect(html).toMatch(/<p data-line="5"[^>]*data-change="5 7"/)
+    expect(html).toMatch(/<p data-line="11"[^>]*data-change="12">g/)
+  })
+
+  it('says "Mostly new" instead of marking and counting when more than half changed', async () => {
+    await show('/r/s.md', 'a\n\nb\n\nc')
+    const html = await reopen('/r/s.md', 'A\n\nB\n\nc')
+    expect(html).toContain('Mostly new')
+    expect(html).not.toMatch(/data-since|\d changes?</)
+    button('/r/s.md', 'Seen')!.onClick()
+    expect(draw('/r/s.md', 0)).not.toContain('Mostly new')
+    await show('/r/t.ts', 'a\nb')
+    expect(await reopen('/r/t.ts', 'A\nb')).not.toContain('Mostly new')
+    expect(await reopen('/r/t.ts', 'A\nB')).not.toContain('since-mark')
+  })
+
+  it('has no chip on a table, which has no marks to go to', async () => {
+    await show('/r/u.csv', 'a,b\n1,2\n3,4')
+    const html = await reopen('/r/u.csv', 'a,b\n1,2\n3,5')
+    expect(html).toContain('+1')
+    expect(html).not.toContain('since-chip')
   })
 
   it('looks normal after the Seen button, then marks only what changes next', async () => {
     await show('/r/i.ts', 'one\ntwo')
     await reopen('/r/i.ts', 'ONE\ntwo')
-    seenButton('/r/i.ts')!.onClick()
+    button('/r/i.ts', 'Seen')!.onClick()
     expect(draw('/r/i.ts', 0)).not.toContain('since')
     expect(await reopen('/r/i.ts', 'ONE\ntwo')).not.toContain('since')
     expect(await reopen('/r/i.ts', 'ONE\nTWO')).toContain('+1')
   })
 
   it('clears the marks of the selected file with Space, and only then takes the key', async () => {
-    await show('/r/j.ts', 'one')
+    await show('/r/j.ts', 'one\nsame')
     expect(space()).toBe(false)
-    await reopen('/r/j.ts', 'two')
+    await reopen('/r/j.ts', 'two\nsame')
     app.selected = '/r/else.ts'
     draw('/r/j.ts', 0)
     expect(space()).toBe(false)
@@ -182,14 +232,14 @@ describe('a file that changed since the owner last looked', () => {
     expect(draw('/r/j.ts', 0)).toContain('since-mark')
     expect(space()).toBe(true)
     expect(draw('/r/j.ts', 0)).not.toContain('since')
-    expect(await reopen('/r/j.ts', 'two')).not.toContain('since')
+    expect(await reopen('/r/j.ts', 'two\nsame')).not.toContain('since')
   })
 
   it('shows removed text on hover of a small indicator, for removed and for replaced lines', async () => {
     await show('/r/c.ts', 'one\ntwo\nthree\nfour')
     const html = await reopen('/r/c.ts', 'one\nthree\nFOUR')
-    expect(html).toContain('<span class="since-cut" style="top:calc(8px + 1 * 1.5em)" title="Removed:\ntwo"></span>')
-    expect(html).toContain('<span class="since-cut" style="top:calc(8px + 2 * 1.5em)" title="Removed:\nfour"></span>')
+    expect(html).toContain('<span data-change="2" class="since-cut" style="top:calc(8px + 1 * 1.5em)" title="Removed:\ntwo"></span>')
+    expect(html).toContain('<span data-change="3" class="since-cut" style="top:calc(8px + 2 * 1.5em)" title="Removed:\nfour"></span>')
   })
 
   it('keeps the marks over a restart, and knows again the text of lines still in the file', async () => {

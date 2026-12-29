@@ -145,7 +145,7 @@ export const markdownComponents = (path: string | null, root: string | null, box
  * relative links resolve against the file's folder and open only through `openFile` after the root check in
  * `followLink.ts`. Headings get `user-content-` ids. `lineMarks` says the text is the file's own: blocks then carry
  * their file lines, so a click can mark one (`lineMarkerDom.ts`). With `lineMarks`, the changes in `since` are
- * marked: a tint on changed blocks and an indicator where text was removed.
+ * marked: a thin bar beside changed blocks and an indicator where text was removed.
  */
 export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false, since }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean; since?: LookChanges | null }) {
   const box = useRef<HTMLDivElement>(null)

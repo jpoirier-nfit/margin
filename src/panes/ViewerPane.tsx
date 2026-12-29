@@ -6,7 +6,8 @@ import { dropLinkRequests } from '../lib/followLink'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, isVector, kindOf, parseCsv } from '../lib/fileKind'
 import { useFileRev } from '../lib/fileRev'
 import { bindLabel, isBind, isControl, isTextEntry } from '../lib/keys'
-import { useSinceLook, type LookChanges } from '../lib/lastLook'
+import { changeLines, useSinceLook, type LookChanges } from '../lib/lastLook'
+import { showChange } from '../lib/lineMarkerDom'
 import { getSettings } from '../lib/settingsStore'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { useSwipes } from '../lib/swipe'
@@ -118,6 +119,17 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [since, path, selected])
+  // The change the chip went to last. The next click goes to the one after it, and from the last to the first.
+  const at = useRef(0)
+  useEffect(() => {
+    if (!since) at.current = 0
+  }, [since])
+  const changes = since ? changeLines(since) : []
+  const nextChange = (chip: HTMLElement) => {
+    at.current = changes.find((line) => line > at.current) ?? changes[0]
+    const box = chip.closest('.since-note')?.parentElement
+    if (box) showChange(box, at.current)
+  }
   useEffect(() => {
     if (jumpTo?.path === path) setRaw(true)
   }, [jumpTo, path])
@@ -161,6 +173,16 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
       {since && (
         <div className="note since-note">
           Changed since you last looked: <span className="plus">+{since.added}</span> <span className="minus">{'\u2212'}{since.removed}</span> lines{' '}
+          {since.mostlyNew ? (
+            <span className="since-chip">Mostly new</span>
+          ) : (
+            // A table has no marks to go to.
+            kind !== 'csv' && (
+              <button className="since-chip" title="Go to the next change" onClick={(e) => nextChange(e.currentTarget)}>
+                {`${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`}
+              </button>
+            )
+          )}{' '}
           <button title={`Clear the marks (${bindLabel(getSettings().keybinds.clearMarks)})`} onClick={markSeen}>Seen</button>
         </div>
       )}

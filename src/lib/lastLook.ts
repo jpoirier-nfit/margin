@@ -111,6 +111,30 @@ export function compareLooks(before: Look, now: Look): LookChanges | null {
   return out
 }
 
+/** The first line of each change, in order: text put in the place of other text is one change. */
+export const changeLines = ({ ranges, cuts }: Pick<LookChanges, 'ranges' | 'cuts'>): number[] =>
+  [...new Set([...ranges.map((r) => r.start), ...cuts.map((c) => c.line)])].sort((a, b) => a - b)
+
+/** Whether more than half of the lines of `now` are new or changed. Blank lines do not count: they stay the same when
+ *  every paragraph around them is rewritten. */
+export function isMostlyNew({ ranges }: LookChanges, now: Look): boolean {
+  const filled = (lines: (string | null)[]) => lines.filter((l) => l === null || l.trim() !== '').length
+  const changed = ranges.reduce((n, r) => n + filled(now.text.slice(r.start - 1, r.end)), 0)
+  return changed * 2 > filled(now.text)
+}
+
+/** The changes to show. A file that is mostly new has no `ranges`: marking nearly every line says nothing. */
+export interface SinceLook extends LookChanges {
+  mostlyNew: boolean
+}
+
+function sinceLook(seen: Look, now: Look): SinceLook | null {
+  const changes = compareLooks(seen, now)
+  if (!changes) return null
+  const mostlyNew = isMostlyNew(changes, now)
+  return { ...changes, ranges: mostlyNew ? [] : changes.ranges, mostlyNew }
+}
+
 const TITLE_LINES = 30
 const TITLE_WIDTH = 200
 
@@ -220,7 +244,7 @@ export function recordOwnSave(path: string, before: string, after: string) {
  * What changed in the file at `path` since the owner marked it seen, the function to call with its text (null for a
  * file without any) on each load, and the one that marks the version shown as seen.
  */
-export function useSinceLook(path: string): [LookChanges | null, (text: string | null) => void, () => void] {
+export function useSinceLook(path: string): [SinceLook | null, (text: string | null) => void, () => void] {
   const [shown, setShown] = useState<{ path: string; look: Look } | null>(null)
   const [, redraw] = useState(0)
   useEffect(() => {
@@ -231,7 +255,7 @@ export function useSinceLook(path: string): [LookChanges | null, (text: string |
 
   const now = shown?.path === path ? shown.look : null
   const seen = seenLook(path)
-  const since = useMemo(() => (seen && now ? compareLooks(seen, now) : null), [seen, now])
+  const since = useMemo(() => (seen && now ? sinceLook(seen, now) : null), [seen, now])
   const loaded = (text: string | null) => {
     const look = text === null ? null : lookOf(text)
     if (look) opened(path, look)
