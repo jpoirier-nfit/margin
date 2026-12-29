@@ -492,13 +492,31 @@ export const togglePin = (path: string) => (state.pinned.includes(path) ? unpin(
 /** Moves through visited roots, folders and files without recording a new visit. */
 export const navigateHistory = (dir: -1 | 1) => showPlace(step(state.history, dir))
 
-/** The same, but only through files: folders, roots and the file already shown are passed over. */
-export async function navigateFiles(dir: -1 | 1) {
-  let from = state.history
+/** The history moved to the nearest file viewed before (-1) or after (1) this place: folders, roots, the file already
+ *  shown and files that are gone are passed over. Null when there is none, or the owner went elsewhere meanwhile. */
+async function towardsFile(dir: -1 | 1): Promise<History<Place> | null> {
+  const start = state.history
+  let from = start
   for (let to = step(from, dir); to !== from; from = to, to = step(to, dir)) {
     const place = current(to)
-    if (place?.path && !place.dir && place.path !== state.selected) return showPlace(to)
+    if (!place?.path || place.dir || place.path === state.selected) continue
+    const there = await api.stat(place.path).then(() => true, () => false)
+    if (state.history !== start) return null
+    if (there) return to
   }
+  return null
+}
+
+/** The file `navigateFiles` would show. */
+export const fileTowards = async (dir: -1 | 1): Promise<string | null> => {
+  const to = await towardsFile(dir)
+  return to && (current(to)?.path ?? null)
+}
+
+/** Moves like `navigateHistory`, but only through files that still exist. One whose tab was closed opens again. */
+export async function navigateFiles(dir: -1 | 1) {
+  const to = await towardsFile(dir)
+  if (to) await showPlace(to)
 }
 
 async function showPlace(history: History<Place>) {

@@ -30,6 +30,7 @@ import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
 import { WaitingMenu } from './WaitingMenu'
 import { bindFolderDrop } from './lib/viewMenus'
+import { startSwipes } from './lib/swipe'
 import { bindTabReturn } from './lib/tabSplit'
 import { keepTreeWidth, parseTreeWidth } from './lib/treeWidth'
 import { isTreePane, paneStatuses, PANE_TITLES, TREE_PANE } from './lib/panes'
@@ -82,6 +83,7 @@ export default function App() {
   useEffect(() => startBridge(subscribe), [])
   useEffect(() => trackSelection(), [])
   useEffect(() => trackLineMarker(), [])
+  useEffect(() => startSwipes(), [])
 
   // Closing the window saves open notes first and asks before losing edits that could not be saved.
   useEffect(() => {

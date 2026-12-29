@@ -17,6 +17,8 @@ mod recent_cache;
 mod release_sys;
 mod release_update;
 mod search_ops;
+#[cfg(target_os = "macos")]
+mod trackpad;
 mod web_gesture;
 mod web_pane;
 
@@ -555,6 +557,13 @@ fn web_pane_gestures(pane: Option<String>) {
     web_gesture::arm(pane);
 }
 
+/// The UI took the trackpad scroll in progress as a swipe: the page gets no more of it, nor its glide.
+#[tauri::command]
+fn claim_swipe() {
+    #[cfg(target_os = "macos")]
+    trackpad::claim();
+}
+
 /// The app's own page: `tauri://localhost`, or the dev server in dev mode. The main frame shows nothing else.
 fn is_app_document(url: &tauri::Url, dev: bool) -> bool {
     match url.scheme() {
@@ -704,10 +713,13 @@ pub fn run() {
             }
             bridge::init(app.handle());
             #[cfg(target_os = "macos")]
-            if let Some(window) = app.get_webview_window("main")
-                && let Err(e) = web_gesture::install(&window)
-            {
-                eprintln!("web pane gestures: {e}");
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(e) = web_gesture::install(&window) {
+                    eprintln!("web pane gestures: {e}");
+                }
+                if let Err(e) = trackpad::install(&window) {
+                    eprintln!("trackpad swipes: {e}");
+                }
             }
             Ok(())
         })
@@ -766,6 +778,7 @@ pub fn run() {
             search_contents,
             web_pane_probe,
             web_pane_gestures,
+            claim_swipe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -241,7 +241,7 @@ describe('the Preview pane', () => {
 
   it('reads swipes on its body while a file is shown', () => {
     draw()
-    expect(swipes).toHaveBeenLastCalledWith({ current: { focus: focused } }, true)
+    expect(swipes).toHaveBeenLastCalledWith({ current: { focus: focused } }, 'viewer', '/r/a.md')
   })
 
   beforeEach(async () => {

@@ -1,4 +1,5 @@
 import { Menu, MenuItem } from '@tauri-apps/api/menu'
+import type { IDockviewPanel } from 'dockview-react'
 import { getDock } from './dock'
 import { isTextEntry, isWebContent } from './keys'
 import { isCloseablePane, isSplitPane, isWebPane, PREVIEW_PANE } from './panes'
@@ -16,18 +17,24 @@ export function closeActiveTab() {
   const now = Date.now()
   if (now - lastClose < 150 || isTextEntry(document.activeElement) || isWebContent(document.activeElement)) return
   const panel = getDock()?.activePanel
+  if (!canClosePane(panel?.id)) return
+  lastClose = now
+  closePane(panel)
+}
+
+/** Whether `closePane` has something to close in the pane `id` (none: the preview). */
+export const canClosePane = (id: string = PREVIEW_PANE) => (id === PREVIEW_PANE ? getApp().tabs.active !== null : isCloseablePane(id))
+
+/** What Cmd-W does to `panel`, wherever the focus is: the shown file tab for the preview (or no panel), else the pane. */
+export function closePane(panel: IDockviewPanel | undefined) {
   if (panel && panel.id !== PREVIEW_PANE) {
-    if (!isCloseablePane(panel.id)) return
-    lastClose = now
     if (isSplitPane(panel.id)) closeSplitByOwner(panel.params, () => panel.api.close())
     else if (isWebPane(panel.id)) void closeWebPane(panel, getSettings().webBookmarks, confirmCloseLocked)
     else panel.api.close()
     return
   }
   const active = getApp().tabs.active
-  if (!active) return
-  lastClose = now
-  closeFileTab(active)
+  if (active) void closeFileTab(active)
 }
 
 export interface MenuReplacement {

@@ -6,12 +6,14 @@ import { useFileRev } from '../lib/fileRev'
 import { baseName } from '../lib/pins'
 import { paneLoaded, paneMedia } from '../lib/paneControlStore'
 import { useApp } from '../lib/store'
+import { useSwipes } from '../lib/swipe'
 import { isUnder } from '../lib/tabs'
 import { isVector, kindOf } from '../lib/fileKind'
 import { forgetMediaZoom, splitZoomId } from '../lib/previewZoom'
 import { zoomTargetOf } from '../lib/zoom'
 import { OverlaySvg, usePaneControl, usePaneLayout } from './PaneOverlay'
 import { TextZoom, useKeepReadingPosition, ZoomControls } from './PreviewZoom'
+import { SwipeHint } from './SwipeHint'
 import { Body } from './ViewerPane'
 
 const MEDIA = ['image', 'video', 'audio']
@@ -20,7 +22,7 @@ const MEDIA = ['image', 'video', 'audio']
  *  closes it with the pane's x. Its text takes the preview font size; it has no zoom controls of its own and its images
  *  and video do not zoom, except an SVG in the owner's pane (in the AI's, drawings lie over it). The AI can scroll its own, highlight it and draw over it through the bridge's pane tools
  *  (`PaneOverlay.tsx`); none of that is saved. The owner's pane has no such model (`aiPath` is null). */
-export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owner?: unknown }>) {
+export function SplitPane({ params, api: panel }: IDockviewPanelProps<{ path?: unknown; owner?: unknown }>) {
   const app = useApp()
   const path = typeof params.path === 'string' ? params.path : null
   const aiPath = params.owner === true ? null : path
@@ -57,7 +59,11 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
     if (zoomId) return () => forgetMediaZoom(zoomId)
   }, [zoomId])
 
-  if (!path || !app.root || !isUnder(app.root, path))
+  const inRoot = path !== null && app.root !== null && isUnder(app.root, path)
+  const pane = panel?.id ?? ''
+  useSwipes(body, pane, inRoot ? path : null)
+
+  if (!path || !inRoot)
     return (
       <div className="viewer">
         <div className="empty">This pane's file is not in the open folder.</div>
@@ -76,6 +82,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
         {zoomId && <ZoomControls path={zoomId} target="image" />}
         <button onClick={() => navigator.clipboard.writeText(path)}>Copy path</button>
       </div>
+      <SwipeHint pane={pane} />
       <div className="pane-stage">
         <div className="viewer-body pane-body" ref={body} data-sel-path={path}>
           {zoomTargetOf(kindOf(path)) === 'text' ? (
