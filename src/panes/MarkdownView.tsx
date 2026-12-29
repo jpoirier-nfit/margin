@@ -1,12 +1,14 @@
 import type { Element } from 'hast'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type Components, type Options, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
 import type { LookChanges } from '../lib/lastLook'
 import { isCutMark, rehypeSince, rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
+import { rehypeHighlights } from '../lib/markdownHighlights'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
+import type { Highlight } from '../lib/paneControl'
 import { useFileRev } from '../lib/fileRev'
 import { localImagePath, localImageUrl } from '../lib/localImage'
 import { remoteImageUrl } from '../lib/remoteImage'
@@ -145,22 +147,31 @@ export const markdownComponents = (path: string | null, root: string | null, box
  * relative links resolve against the file's folder and open only through `openFile` after the root check in
  * `followLink.ts`. Headings get `user-content-` ids. `lineMarks` says the text is the file's own: blocks then carry
  * their file lines, so a click can mark one (`lineMarkerDom.ts`). With `lineMarks`, the changes in `since` are
- * marked: a thin bar beside changed blocks and an indicator where text was removed.
+ * marked: a thin bar beside changed blocks and an indicator where text was removed. So are the blocks the AI's
+ * `highlights` touch (`markdownHighlights.ts`).
  */
-export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false, since }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean; since?: LookChanges | null }) {
+export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false, since, highlights }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean; since?: LookChanges | null; highlights?: readonly Highlight[] }) {
   const box = useRef<HTMLDivElement>(null)
   const components = useMemo(() => markdownComponents(path, root, box), [path, root])
+  const plugins = useMemo(() => {
+    const list: NonNullable<Options['rehypePlugins']> = [rehypeHeadingIds]
+    if (!lineMarks) return list
+    list.push(rehypeSourceLines)
+    if (highlights?.length) list.push([rehypeHighlights, highlights])
+    if (since) list.push([rehypeSince, since])
+    return list
+  }, [lineMarks, since, highlights])
   const body = useMemo(() => (
     <Markdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={lineMarks ? [rehypeHeadingIds, rehypeSourceLines, ...(since ? [[rehypeSince, since] as [typeof rehypeSince, LookChanges]] : [])] : [rehypeHeadingIds]}
+      rehypePlugins={plugins}
       remarkRehypeOptions={{ clobberPrefix: FOOTNOTE_ID_PREFIX }}
       urlTransform={urlTransform}
       components={components}
     >
       {text}
     </Markdown>
-  ), [text, components, lineMarks, since])
+  ), [text, components, plugins])
   return (
     <div className={className} ref={box}>
       {body}

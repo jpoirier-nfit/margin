@@ -293,6 +293,16 @@ label { color: var(--dim); white-space: nowrap; }
 .markdown li[data-since]::before, .markdown li > p[data-since]::before { left: -34px; }
 .markdown pre[data-since], .markdown tr[data-since] > :first-child { box-shadow: inset 3px 0 0 var(--mod); }
 .markdown hr[data-since] { border-color: var(--mod); }
+/* A block the AI highlighted: a tint over its own background, a bar just outside its left edge (clear of the changed-text
+   bar) and the note above its text, in one colour. The note is drawn from the attribute, so it is not part of the text.
+   A table ignores padding, so its note is a caption. */
+.markdown [data-ai-hl] { --tint: color-mix(in srgb, var(--accent) 18%, transparent); position: relative; background-image: linear-gradient(var(--tint), var(--tint)); box-shadow: -3px 0 0 var(--accent); }
+.markdown pre[data-ai-hl][data-since] { box-shadow: -3px 0 0 var(--accent), inset 3px 0 0 var(--mod); }
+.markdown [data-ai-note] { padding-top: calc(var(--preview-font, 12px) * 1.5); }
+.markdown pre[data-ai-note] { padding-top: calc(10px + var(--preview-font, 12px) * 1.5); }
+.markdown [data-ai-note]:not(table)::after, .markdown table[data-ai-note]::before { content: attr(data-ai-note); color: var(--accent); font: 600 calc(var(--preview-font, 12px) * 11 / 12)/1.4 ui-monospace, 'SF Mono', Menlo, monospace; text-align: left; pointer-events: none; }
+.markdown [data-ai-note]:not(table)::after { position: absolute; top: 0; left: 4px; right: 4px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.markdown table[data-ai-note]::before { display: table-caption; }
 .markdown { position: relative; isolation: isolate; }
 .line-mark { position: absolute; z-index: 1; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 

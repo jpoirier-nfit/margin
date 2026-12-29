@@ -194,8 +194,10 @@ ask you to connect it.
   text labels over the file, then read back what the pane shows: the visible lines, the scroll position, its
   highlights and drawings, and whether the file changed since the pane loaded it. These marks are only on screen.
   They are never saved, and they go when you close the pane. When a file reloads without the lines a mark was on, the
-  mark is dropped and Claude is told. Marks on lines show only where the pane shows the file's own lines: in rendered
-  Markdown (click Source to see them), a table or a hex view they are kept but not drawn, and Claude is told. Marks
+  mark is dropped and Claude is told. In rendered Markdown a highlight tints the whole block that holds the line (a
+  paragraph, list item, heading, table or code block), in one colour, with its note above the text. Other marks on lines
+  show only where the pane shows the file's own lines: in rendered Markdown (click Source to see them), a table or a hex
+  view they are kept but not drawn, and Claude is told; in a table or hex view that goes for highlights too. Marks
   placed on the pane itself always show. You can still scroll the pane yourself, and Claude is told when you do. It is
   limited to 600 of these pane actions a minute, counted apart from the 60 above.
 

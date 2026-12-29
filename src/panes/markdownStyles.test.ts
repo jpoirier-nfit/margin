@@ -16,6 +16,23 @@ describe('the marks on changed text', () => {
   })
 })
 
+describe('the AI\'s highlight on a rendered block', () => {
+  it('is a tint with a bar on its left, in one theme colour', () => {
+    const rule = /^\.markdown \[data-ai-hl\] \{.*\}$/m.exec(css)?.[0]
+    expect(rule).toContain('--tint: color-mix(in srgb, var(--accent) 18%, transparent);')
+    expect(rule).toContain('background-image: linear-gradient(var(--tint), var(--tint));')
+    expect(rule).toContain('box-shadow: -3px 0 0 var(--accent);')
+    expect(css).toContain('.markdown pre[data-ai-hl][data-since] { box-shadow: -3px 0 0 var(--accent), inset 3px 0 0 var(--mod); }')
+  })
+
+  it('has its note above the text: in room made at the top of a block, or as a table\'s caption', () => {
+    expect(css).toMatch(/\[data-ai-note\]:not\(table\)::after, \.markdown table\[data-ai-note\]::before \{ content: attr\(data-ai-note\);/)
+    expect(css).toMatch(/^\.markdown \[data-ai-note\] \{ padding-top: /m)
+    expect(css).toMatch(/^\.markdown \[data-ai-note\]:not\(table\)::after \{ position: absolute; top: 0;/m)
+    expect(css).toContain('.markdown table[data-ai-note]::before { display: table-caption; }')
+  })
+})
+
 describe('the gap above the first element of rendered Markdown', () => {
   it('has half the 16px of padding it had, with the sides and bottom as they were', () => {
     expect(css).toContain('.markdown { padding: 8px 24px 32px; }')

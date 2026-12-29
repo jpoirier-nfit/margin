@@ -100,6 +100,9 @@ export interface Geometry {
   clientHeight: number
   scrollHeight: number
   scrollTop: number
+  /** Only in the `rendered` view: whether a block holds one of these file lines. A blank line, a rule or a comment has
+   *  none. */
+  holdsBlock?: (from: number, to: number) => boolean
 }
 
 export interface Box {
@@ -296,13 +299,26 @@ function clear<K extends 'highlights' | 'drawings'>(m: PaneModel, key: K, id: st
 
 const NO_LINE_ROWS = { rendered: 'rendered Markdown', other: "a view without the file's own lines (a table, formatted text, hex or media)" } as const
 
+/** The view the pane shows; before it is measured, `expected` (from the file's type) stands in for it. */
+const viewOf = (g: Geometry | null, expected: View | null) => (g && g.view !== 'loading' ? g.view : expected)
+const because = (result: OpResult, status: Status, why: string): OpResult => ({ status, reason: result.reason ? `${result.reason}; ${why}` : why })
+
 /** A line highlight or line-anchored shape the model keeps but the pane cannot draw, because its view has no line rows:
- *  `not_shown`, with why. Before the pane is measured, `expected` (from the file's type) stands in for its view. */
+ *  `not_shown`, with why. */
 function shownOrKept(result: OpResult, g: Geometry | null, lineAnchored: boolean, expected: View | null): OpResult {
-  const view = g && g.view !== 'loading' ? g.view : expected
+  const view = viewOf(g, expected)
   if (!lineAnchored || (view !== 'rendered' && view !== 'other') || result.status === 'refused') return result
-  const why = `kept, but the pane shows ${NO_LINE_ROWS[view]}, so it is not drawn; line overlays draw over the file's own lines (for Markdown, once the owner clicks Source)`
-  return { status: 'not_shown', reason: result.reason ? `${result.reason}; ${why}` : why }
+  return because(result, 'not_shown', `kept, but the pane shows ${NO_LINE_ROWS[view]}, so it is not drawn; line overlays draw over the file's own lines (for Markdown, once the owner clicks Source)`)
+}
+
+/** A highlight in rendered Markdown marks the whole blocks that hold its lines, and its result says so. Lines that no
+ *  block holds have nothing to mark: `not_shown`. Every other view is as `shownOrKept` says. */
+function highlightShown(result: OpResult, op: Extract<PaneOp, { op: 'highlight' }>, g: Geometry | null, expected: View | null): OpResult {
+  if (viewOf(g, expected) !== 'rendered' || result.status === 'refused') return shownOrKept(result, g, true, expected)
+  if (g?.view !== 'rendered') return because(result, result.status, 'to be shown on a rendered block: the pane opens as rendered Markdown, which marks the whole block, in one colour')
+  if (g.holdsBlock && !g.holdsBlock(op.line, op.toLine))
+    return because(result, 'not_shown', 'kept, but no rendered block holds these lines (blank, a rule or a comment), so it is not drawn in rendered Markdown')
+  return because(result, result.status, 'shown on a rendered block: the pane shows rendered Markdown, which marks the whole block, in one colour')
 }
 
 /** Applies one operation. A scroll changes no model; its landing place comes back as `top`. */
@@ -314,7 +330,7 @@ export function applyOp(m: PaneModel, op: PaneOp, g: Geometry | null, expected: 
     }
     case 'highlight': {
       const [model, result] = addHighlight(m, op)
-      return { model, result: shownOrKept(result, g, true, expected) }
+      return { model, result: highlightShown(result, op, g, expected) }
     }
     case 'clear_highlights': {
       const [model, result] = clear(m, 'highlights', op.id, 'highlight')

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
 
 import { applyOp, emptyPane, loadedOf, PALETTE, reload, type PaneModel, type PaneOp } from '../lib/paneControl'
-import { cellAt, cellOffsets, colourOf, freshHighlights, layout, MAX_CELL_CHARS, OverlaySvg, PULSE_MS, type Measured } from './PaneOverlay'
+import { cellAt, cellOffsets, colourOf, freshHighlights, layout, MAX_CELL_CHARS, measure, OverlaySvg, PULSE_MS, type Measured } from './PaneOverlay'
 
 const TEXT = 'fn main() {\n\tlet x = 1;\n}\n'
 /** Line 1 at y 8, 18 px rows, text from x 40, 7 px cells, a 400 x 200 pane. */
@@ -137,6 +137,18 @@ describe('layout', () => {
     const html = svg(forged, 'lines')
     expect(html).not.toContain('url(x)')
     expect(html).toContain(PALETTE.grey)
+  })
+})
+
+describe('measure', () => {
+  it('says which file lines of a rendered pane a block holds, and nothing of the kind elsewhere', () => {
+    const blocks = [{ line: '1', lineEnd: '1' }, { line: '4', lineEnd: '4', block: '3 5' }, { block: '7 9' }].map((dataset) => ({ dataset }))
+    const body = (shown: string) => ({ querySelector: (sel: string) => (sel === shown ? {} : null), querySelectorAll: () => blocks }) as unknown as HTMLElement
+    const { geometry } = measure(body('.markdown'))
+    expect(geometry.view).toBe('rendered')
+    expect([[1, 1], [2, 2], [3, 3], [5, 6], [6, 6], [6, 20], [10, 10]].map(([from, to]) => geometry.holdsBlock?.(from, to))).toEqual([true, false, true, true, false, true, false])
+    expect(measure(body('.code, .csv, .media, .hex, .note, pre')).geometry).toMatchObject({ view: 'other' })
+    expect(measure(body('.code, .csv, .media, .hex, .note, pre')).geometry.holdsBlock).toBeUndefined()
   })
 })
 

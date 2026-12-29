@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type RefObject } from 'react'
+import { blockLines } from '../lib/markdownHighlights'
 import { AI_SCROLL_WINDOW_MS, ownerScrolledBy, PALETTE, snapshotFrame, TAB_SIZE, type Colour, type SnapshotFrame, type Geometry, type Highlight, type LinePoint, type Loaded, type PaneModel, type PanePoint, type Point, type ScrollWatch, type View } from '../lib/paneControl'
 import { getPane, paneOwnerScrolled, paneViewChanged, registerPane, subscribePanes } from '../lib/paneControlStore'
 
@@ -204,11 +205,23 @@ export function OverlaySvg({ items, layer }: { items: Item[]; layer: 'lines' | '
   )
 }
 
+/** The rendered blocks a highlight can mark (`markdownHighlights.ts`). */
+const BLOCKS = '.markdown :is(p, h1, h2, h3, h4, h5, h6, li, pre)[data-line], .markdown table[data-block]'
+
+/** Whether a rendered block holds one of the file lines `from` to `to`. */
+function holdsBlock(body: HTMLElement, from: number, to: number): boolean {
+  return Array.from(body.querySelectorAll<HTMLElement>(BLOCKS)).some(({ dataset }) => {
+    const lines = blockLines(dataset.block, dataset.line, dataset.lineEnd)
+    return lines !== null && lines[0] <= to && from <= lines[1]
+  })
+}
+
 /** Measures the pane body: which view it shows and, in the source view, where its lines are. */
 export function measure(body: HTMLElement): Measured {
   const src = body.querySelector<HTMLElement>('.code .src[data-file-lines]')
   const view: View = src ? 'source' : body.querySelector('.markdown') ? 'rendered' : body.querySelector('.code, .csv, .media, .hex, .note, pre') ? 'other' : 'loading'
   const geometry: Geometry = { view, lineTop: 0, lineHeight: 0, clientHeight: body.clientHeight, scrollHeight: body.scrollHeight, scrollTop: body.scrollTop }
+  if (view === 'rendered') geometry.holdsBlock = (from, to) => holdsBlock(body, from, to)
   const out: Measured = { geometry, metrics: null, paneWidth: body.clientWidth, paneHeight: body.clientHeight }
   if (!src) return out
   const box = body.getBoundingClientRect()
