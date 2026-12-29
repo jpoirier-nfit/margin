@@ -59,7 +59,10 @@ label { color: var(--dim); white-space: nowrap; }
 
 .viewer { display: flex; flex-direction: column; height: 100%; }
 .viewer-head { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
-.viewer-title { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+/* One line: the name keeps up to 60% of it, the path or address takes the rest and is cut first. */
+.viewer-title { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.viewer-title .viewer-name { flex: 0 1 auto; min-width: 0; max-width: 60%; }
+.preview-path { flex: 1 1 0; min-width: 0; }
 .viewer-head .path-part { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
 .viewer-head .path-part:hover { color: var(--fg); text-decoration: underline; }
 .viewer-body { flex: 1; overflow: auto; min-height: 0; }
@@ -487,8 +490,8 @@ button.primary:hover { filter: brightness(1.08); }
 .web-body { position: relative; overflow: hidden; display: flex; flex-direction: column; }
 .web-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 .web-loading { position: absolute; inset: 0; pointer-events: none; }
-.web-url { user-select: text; }
-.web-tools { display: flex; gap: 4px; align-items: center; margin-top: 4px; }
+.web-url { flex: 1 1 0; min-width: 0; user-select: text; }
+.web-tools { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .web-tools button { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding: 0 6px; font-size: 11px; line-height: 18px; }
 .web-tools .web-step { flex: none; width: 22px; padding: 0; font-size: 14px; }
 .web-tools button:disabled { opacity: .4; cursor: default; }
