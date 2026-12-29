@@ -24,6 +24,7 @@ import {
 } from './tabs'
 import { aiActive } from './presence'
 import { rememberClosed, remapClosed, type ClosedTab } from './closedTabs'
+import { remapWaiting, settleWaiting } from './waiting'
 
 export interface AppState {
   root: string | null
@@ -174,6 +175,7 @@ function set(patch: Partial<AppState>) {
     const { [state.root]: _old, ...others } = state.tabsByRoot
     state.tabsByRoot = patch.tabs.tabs.length ? { ...others, [state.root]: toSaved(patch.tabs) } : others
   }
+  if (patch.tabs) settleWaiting(state.root, state.tabs)
   if (patch.root !== undefined || patch.selected !== undefined) queueMicrotask(() => void updateRepo())
   const persisted = Object.fromEntries(PERSISTED.map((k) => [k, state[k]]))
   try {
@@ -655,6 +657,7 @@ export function followMoves(pairs: [string, string][]) {
   const pinned = unique(state.pinned.map(at))
   remapDrafts(at)
   remapClosed(at)
+  remapWaiting(at)
   set({
     tabs,
     selected: tabs.active ?? opt(state.selected),

@@ -2,7 +2,7 @@ import type { IDockviewHeaderActionsProps } from 'dockview-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { openViews } from './lib/dock'
-import { choose, closedNav, itemAt, itemsOf, menuKey, openNav, openSub, removeAt, type MenuEntry, type MenuItem, type MenuNav, type MenuOutcome } from './lib/menuNav'
+import { choose, closedNav, followRow, itemAt, itemsOf, menuKey, openNav, openSub, removeAt, type MenuEntry, type MenuItem, type MenuNav, type MenuOutcome } from './lib/menuNav'
 import { setRoot, useApp } from './lib/store'
 import { homeForm } from './lib/treePanes'
 import { handleViewKey, keyContextOf, optionsMenu, stripMenu } from './lib/viewMenus'
@@ -165,6 +165,7 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
   const [at, setAt] = useState<Anchor | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const focusedRow = useRef<string | undefined>(undefined)
 
   const apply = (out: MenuOutcome) => {
     setNav(out.nav)
@@ -183,6 +184,7 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
 
   // Focus follows the highlighted item; the menu and its submenu stay inside the window.
   useLayoutEffect(() => {
+    focusedRow.current = itemsOf(entries)[nav.index]?.id
     const el = panelRef.current
     if (!nav.open || !el) return
     keepInWindow(el, portal ? at : null)
@@ -190,6 +192,12 @@ export function DropMenu({ label, ariaLabel, title, className, entries, portal =
     if (path.some((i) => i < 0)) return void el.focus()
     el.querySelector<HTMLElement>(`[data-nav="${navKey(path)}"]`)?.focus()
   }, [nav, portal, at])
+
+  // Rows that come or go while the menu is open (a file starts waiting) do not move the focus to another row.
+  useLayoutEffect(() => {
+    const next = followRow(nav, entries, focusedRow.current)
+    if (next !== nav) setNav(next)
+  }, [entries])
 
   // A resized window places the open menu again, under its button.
   useEffect(() => {

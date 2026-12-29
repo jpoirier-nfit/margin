@@ -8,6 +8,7 @@ import {
 import { baseName } from './pins'
 import { getSettings } from './settingsStore'
 import { activatePane, addTreePane, getApp, paneView, showError } from './store'
+import { dropWaiting } from './waiting'
 import type { WebBookmark } from './webBookmarks'
 import { appOrigin, lockedBookmark, webPaneShowing } from './webPanes'
 import { checkWebUrl } from './webUrl'
@@ -175,12 +176,14 @@ export function openSplitPane(path: string, direction: 'right' | 'below', backgr
   const same = splits.find((p) => splitPath(p) === path)
   if (same) {
     if (!background) same.api.setActive()
+    if (!background || same.api.isVisible) dropWaiting(path)
     return 'shown'
   }
   if (splits.length >= MAX_SPLIT_PANES) return 'full'
   const id = nextSplitPaneId(dock.panels.map((p) => p.id))
   const position = dock.getPanel('viewer') ? { referencePanel: 'viewer', direction } : { direction: 'right' as const }
   dock.addPanel({ id, component: SPLIT_PANE, title: baseName(path), params: { path, direction, ...(owner && { owner }) }, position, inactive: background, ...minimumsFor(id) })
+  dropWaiting(path) // on screen beside the preview
   return 'opened'
 }
 

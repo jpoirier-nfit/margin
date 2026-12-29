@@ -184,7 +184,8 @@ ask you to connect it.
   tabs fill all 20 places (it is told no instead), and never closes a note with unsaved edits or the note you have
   open in the editor. Every tab and pane it
   opens carries the spark. While a note is open in the editor, what it opens goes to the background so your note
-  keeps the keyboard. It is limited to 60 of these actions a minute. You can close anything it opened, the usual
+  keeps the keyboard; *N waiting* in the toolbar lists those files, newest first, until you look at them or close
+  them. It is limited to 60 of these actions a minute. You can close anything it opened, the usual
   way, and a file you open yourself (double-click it, or its tab) becomes yours, spark gone.
 - **Pointing at things in its own pane.** In a pane Claude opened beside the preview, and nowhere else, it can
   scroll, highlight lines or part of a line with a short note, and draw arrows, boxes, underlines, freehand lines and

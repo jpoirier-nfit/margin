@@ -64,8 +64,8 @@ describe('the bar layout', () => {
   const app = read('./App.tsx')
   const bar = app.slice(app.indexOf('<div className="toolbar">'), app.indexOf('{app.error && ('))
 
-  it('goes back/forward, folder, search, AI status, View, Settings, and holds nothing else', () => {
-    const order = ['<HistoryButtons />', '<RootBar ', '<SearchBox />', '<AiPresence />', '>View</button>', '<SettingsMenu '].map((s) => bar.indexOf(s))
+  it('goes back/forward, folder, search, waiting files, AI status, View, Settings, and holds nothing else', () => {
+    const order = ['<HistoryButtons />', '<RootBar ', '<SearchBox />', '<span className="toolbar-right">', '<WaitingMenu />', '<AiPresence />', '>View</button>', '<SettingsMenu '].map((s) => bar.indexOf(s))
     expect(order).not.toContain(-1)
     expect(order).toEqual([...order].sort((a, b) => a - b))
     for (const gone of ['ThemeToggle', 'Shortcuts', 'ConnectClaude', 'UpdateBar']) expect(bar).not.toContain(`<${gone}`)
