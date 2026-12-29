@@ -198,7 +198,7 @@ export default function App() {
               </>
             )}
           </span>
-          <SettingsMenu onShowHidden={() => setViewOpen(true)} updates={updates} />
+          <SettingsMenu updates={updates} />
         </span>
       </div>
       <UpdateNotices updates={updates} />

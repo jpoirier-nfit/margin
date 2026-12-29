@@ -84,7 +84,7 @@ const clickCopy = () => findByText(AgentPromptSection(), 'Copy agent prompt')!.p
 
 describe('For AI agents in Settings', () => {
   it('shows a short explanation and a Copy agent prompt button, never the prompt itself', () => {
-    const html = render(<SettingsMenu onShowHidden={() => {}} updates={{ status: null, release: { kind: 'idle' } } as never} />)
+    const html = render(<SettingsMenu updates={{ status: null, release: { kind: 'idle' } } as never} />)
     expect(html).toContain('For AI agents')
     expect(html).toContain('Copy agent prompt')
     expect(html).toContain(AGENT_PROMPT_HELP.replace(/'/g, '&#x27;'))
@@ -94,7 +94,7 @@ describe('For AI agents in Settings', () => {
 
   it('has the switch that lets the AI see the panels, on by default and off once turned off', async () => {
     const { setAiPanels } = await import('./lib/settingsStore')
-    const box = () => /<input type="checkbox"([^>]*)\/><span>Let the AI see my panels/.exec(render(<SettingsMenu onShowHidden={() => {}} updates={{ status: null, release: { kind: 'idle' } } as never} />))?.[1]
+    const box = () => /<input type="checkbox"([^>]*)\/><span>Let the AI see my panels/.exec(render(<SettingsMenu updates={{ status: null, release: { kind: 'idle' } } as never} />))?.[1]
     expect(box()).toContain('checked')
     setAiPanels(false)
     expect(box()).toBe('')
@@ -109,7 +109,7 @@ describe('For AI agents in Settings', () => {
   })
 
   it('says under the prompt how an agent can serve a page for a web pane, with no path or token', () => {
-    const html = render(<SettingsMenu onShowHidden={() => {}} updates={{ status: null, release: { kind: 'idle' } } as never} />)
+    const html = render(<SettingsMenu updates={{ status: null, release: { kind: 'idle' } } as never} />)
     expect(html).toContain(WEB_PANE_AGENT_HELP)
     expect(html.indexOf(WEB_PANE_AGENT_HELP)).toBeGreaterThan(html.indexOf('Copy agent prompt'))
     expect(WEB_PANE_AGENT_HELP).toMatch(/127\.0\.0\.1/)

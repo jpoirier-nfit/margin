@@ -1,10 +1,11 @@
 import { useState, type KeyboardEvent } from 'react'
 import { BIND_IDS, BIND_NAMES, bindLabel, bindOf, DEFAULT_KEYBINDS, type BindId, type KeyBind } from './lib/keys'
+import { matchAll, type Match } from './lib/settingsSearch'
 import { setKeybind, useSettings } from './lib/settingsStore'
 
 /** The Keybinds section of Settings: click a key, press the new one. A key already taken is refused with a line saying
  *  by what. Escape, or leaving the button, stops waiting. */
-export function KeybindsSection() {
+export function KeybindsSection({ match = matchAll }: { match?: Match } = {}) {
   const { keybinds } = useSettings()
   const [waiting, setWaiting] = useState<BindId | null>(null)
   const [refused, setRefused] = useState<string | null>(null)
@@ -23,10 +24,12 @@ export function KeybindsSection() {
     if (bind) change(id, bind)
   }
 
+  const ids = BIND_IDS.filter((id) => match(`Keybinds keyboard shortcut ${BIND_NAMES[id]} ${bindLabel(keybinds[id])}`))
+  if (ids.length === 0) return null
   return (
     <section>
       <div className="settings-title">Keybinds</div>
-      {BIND_IDS.map((id) => {
+      {ids.map((id) => {
         const label = bindLabel(keybinds[id])
         return (
           <div key={id} className="settings-row keybind">

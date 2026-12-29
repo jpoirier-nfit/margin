@@ -464,8 +464,22 @@ label { color: var(--dim); white-space: nowrap; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover { filter: brightness(1.08); }
 
-.menu-list.settings { left: auto; right: 0; width: 380px; max-width: 90vw; padding: 6px 12px 10px; }
-.settings section + section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+/* A box over the window (SettingsMenu.tsx): the search field stays, the settings under it take two columns until
+   something is typed. Its stacking is the backdrop's, so the Install dialog, later in the page, opens over it. */
+.menu-list.settings { position: fixed; z-index: var(--z-modal); top: 8vh; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; width: min(820px, 94vw); max-width: none; max-height: 84vh; padding: 12px 14px; }
+.settings-search { flex: none; width: 100%; padding: 7px 10px; font-size: 14px; }
+/* The scroll is on the wrapper: a column box with a limited height would add columns to the side instead. */
+.settings-scroll { min-height: 0; margin-top: 8px; overflow-y: auto; }
+.settings-list { columns: 2; column-gap: 28px; }
+.settings.searching .settings-list { columns: 1; }
+@media (max-width: 640px) { .settings-list { columns: 1; } }
+.settings section { break-inside: avoid; padding: 4px 0 8px; border-bottom: 1px solid var(--line); }
+.settings:not(.searching) .settings-group .settings-help { display: none; }
+.settings-none { display: none; padding: 12px 0 4px; }
+.settings-list:empty + .settings-none { display: block; }
+.settings summary { cursor: pointer; color: var(--fg); }
+.settings .hidden-menu { width: auto; margin: 0; border: 0; padding: 4px 0; }
+.settings .hidden-title { display: none; }
 .settings-title { font-size: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--dim); margin: 4px 0 6px; }
 .settings-row { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; color: var(--fg); white-space: normal; cursor: pointer; }
 .toolbar .settings label { white-space: normal; }
@@ -519,7 +533,6 @@ button.primary:hover { filter: brightness(1.08); }
 .web-guide { margin-top: 8px; }
 .web-guide summary { cursor: pointer; color: var(--fg); }
 .web-guide p { margin: 4px 0; }
-.menu-list.settings { max-height: calc(100vh - 110px); overflow-y: auto; }
 .pane-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pane-body { position: relative; }
 .pane-overlay { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }

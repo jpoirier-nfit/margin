@@ -45,7 +45,7 @@ describe('MODAL_SELECTOR', () => {
     ['the update dialog', <ReleaseConfirm check={check as never} onInstall={() => {}} onCancel={() => {}} />],
     ['Git sign-in', <GitAuthDialog />],
     ['quick look', <QuickLook />],
-    ['Settings', <SettingsMenu onShowHidden={() => {}} updates={{ status: null, release: { kind: 'idle' } } as never} />],
+    ['Settings', <SettingsMenu updates={{ status: null, release: { kind: 'idle' } } as never} />],
   ])('matches the root of %s, so Cmd-T and Cmd-O wait while it is open', (_, el) => {
     const attr = /^\[([a-z-]+)="([^"]+)"\]$/.exec(MODAL_SELECTOR)
     expect(attr).not.toBeNull()
