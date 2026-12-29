@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
-/** What a file held when the owner last looked at it: one short hash a line. The text itself is never saved. */
-export type Look = readonly string[]
+/** One version of a file: a short hash a line, and the lines themselves while they are known. Only the hashes are ever
+ *  saved, so after a restart a line's text is null until the file is shown with that line still in it. */
+export interface Look {
+  hashes: readonly string[]
+  text: (string | null)[]
+}
 
 export interface LineRange {
   /** 1-based, both ends included. */
@@ -9,11 +13,19 @@ export interface LineRange {
   end: number
 }
 
+/** Lines removed, or replaced by a changed range that starts at the same line. */
+export interface Cut {
+  /** The line that now stands where they were. One past the end for the file's end. */
+  line: number
+  lines: number
+  /** Null when the text is no longer known. */
+  text: string | null
+}
+
 export interface LookChanges {
-  /** Lines added or changed since the last look. */
+  /** Lines added or changed since the file was last marked seen. */
   ranges: LineRange[]
-  /** Lines that something was removed just before, with nothing put in its place. One past the end for the file's end. */
-  cuts: number[]
+  cuts: Cut[]
   added: number
   removed: number
 }
@@ -36,11 +48,13 @@ function hash(line: string): string {
 /** The look of `text`, or null when it has too many lines to track. */
 export function lookOf(text: string): Look | null {
   const lines = text.split('\n')
-  return lines.length > MAX_LINES ? null : lines.map(hash)
+  return lines.length > MAX_LINES ? null : { hashes: lines.map(hash), text: lines }
 }
 
-/** What changed from `before` to `now`, or null when nothing did. */
-export function compareLooks(before: Look, now: Look): LookChanges | null {
+/** Lines `a0` up to `a1` of one version stand where lines `b0` up to `b1` of the next do. 0-based, ends not included. */
+interface Hunk { a0: number; a1: number; b0: number; b1: number }
+
+function hunks(before: readonly string[], now: readonly string[]): Hunk[] {
   let top = 0
   while (top < before.length && top < now.length && before[top] === now[top]) top++
   let a = before.length
@@ -49,20 +63,10 @@ export function compareLooks(before: Look, now: Look): LookChanges | null {
     a--
     b--
   }
-  if (a === top && b === top) return null
-  const out: LookChanges = { ranges: [], cuts: [], added: 0, removed: 0 }
-  const add = (from: number, to: number, removed: number) => {
-    if (to > from) out.ranges.push({ start: from + 1, end: to })
-    else if (removed > 0) out.cuts.push(from + 1)
-    out.added += to - from
-    out.removed += removed
-  }
   const n = a - top
   const m = b - top
-  if (n * m > MAX_PAIRS) {
-    add(top, b, n)
-    return out
-  }
+  if (n === 0 && m === 0) return []
+  if (n * m > MAX_PAIRS) return [{ a0: top, a1: a, b0: top, b1: b }]
   // common[i * w + j]: the longest common run of lines from before[top + i] and now[top + j] on.
   const w = m + 1
   const common = new Uint16Array((n + 1) * w)
@@ -71,6 +75,7 @@ export function compareLooks(before: Look, now: Look): LookChanges | null {
       common[i * w + j] = before[top + i] === now[top + j]
         ? common[(i + 1) * w + j + 1] + 1
         : Math.max(common[(i + 1) * w + j], common[i * w + j + 1])
+  const out: Hunk[] = []
   let i = 0
   let j = 0
   while (i < n || j < m) {
@@ -80,7 +85,7 @@ export function compareLooks(before: Look, now: Look): LookChanges | null {
       if (j >= m || (i < n && common[(i + 1) * w + j] >= common[i * w + j + 1])) i++
       else j++
     }
-    add(top + fromJ, top + j, i - fromI)
+    out.push({ a0: top + fromI, a1: top + i, b0: top + fromJ, b1: top + j })
     while (i < n && j < m && before[top + i] === now[top + j]) {
       i++
       j++
@@ -89,8 +94,38 @@ export function compareLooks(before: Look, now: Look): LookChanges | null {
   return out
 }
 
-/** Every saved look, the most recent last. */
+/** What changed from `before` to `now`, or null when nothing did. */
+export function compareLooks(before: Look, now: Look): LookChanges | null {
+  const found = hunks(before.hashes, now.hashes)
+  if (found.length === 0) return null
+  const out: LookChanges = { ranges: [], cuts: [], added: 0, removed: 0 }
+  for (const { a0, a1, b0, b1 } of found) {
+    if (b1 > b0) out.ranges.push({ start: b0 + 1, end: b1 })
+    if (a1 > a0) {
+      const text = before.text.slice(a0, a1)
+      out.cuts.push({ line: b0 + 1, lines: a1 - a0, text: text.includes(null) ? null : text.join('\n') })
+    }
+    out.added += b1 - b0
+    out.removed += a1 - a0
+  }
+  return out
+}
+
+const TITLE_LINES = 30
+const TITLE_WIDTH = 200
+
+/** What hovering a removed-text indicator shows. */
+export function removedTitle({ lines, text }: Cut): string {
+  if (text === null) return `${lines} ${lines === 1 ? 'line' : 'lines'} removed. Their text is not kept after Margin closes.`
+  const all = text.split('\n')
+  const shown = all.slice(0, TITLE_LINES).map((l) => (l.length > TITLE_WIDTH ? `${l.slice(0, TITLE_WIDTH)}\u2026` : l))
+  if (all.length > TITLE_LINES) shown.push(`\u2026 ${all.length - TITLE_LINES} more lines`)
+  return `Removed:\n${shown.join('\n')}`
+}
+
+/** Each file as the owner last marked it seen, or first saw it. The most recently opened last. */
 let looks: Map<string, Look> | null = null
+const listeners = new Set<() => void>()
 
 function load(): Map<string, Look> {
   const out = new Map<string, Look>()
@@ -101,77 +136,106 @@ function load(): Map<string, Look> {
     // Storage unavailable or damaged: every file starts as never looked at.
   }
   for (const e of Array.isArray(saved) ? saved : [])
-    if (Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string') out.set(e[0], e[1].split(' '))
+    if (Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string') {
+      const hashes = e[1].split(' ')
+      out.set(e[0], { hashes, text: hashes.map(() => null) })
+    }
   return out
 }
 
 const all = () => (looks ??= load())
-const same = (a: Look, b: Look) => a.length === b.length && a.every((h, i) => h === b[i])
 
-export const lastLook = (path: string): Look | null => all().get(path) ?? null
+export const seenLook = (path: string): Look | null => all().get(path) ?? null
 
-export function recordLook(path: string, look: Look) {
+/** Makes `look` the version later changes at `path` are marked against, which clears its marks. */
+export function setSeen(path: string, look: Look) {
   const map = all()
-  const old = map.get(path)
   map.delete(path)
   map.set(path, look)
-  if (old && same(old, look)) return
   let total = 0
-  for (const l of map.values()) total += l.length
+  for (const l of map.values()) total += l.hashes.length
   for (const [p, l] of map) {
     if (total <= TOTAL_LINES) break
     map.delete(p)
-    total -= l.length
+    total -= l.hashes.length
   }
   try {
-    localStorage.setItem(KEY, JSON.stringify([...map].map(([p, l]) => [p, l.join(' ')])))
+    localStorage.setItem(KEY, JSON.stringify([...map].map(([p, l]) => [p, l.hashes.join(' ')])))
   } catch {
     // Storage full or unavailable: looks last until the app closes.
   }
+  for (const f of listeners) f()
 }
 
-/** Notes as Margin last saved them, so the owner's own edits are never marked. */
-const ownSaves = new Map<string, Look>()
-
-export function recordOwnSave(path: string, text: string) {
-  const look = lookOf(text)
-  if (!look) return
-  ownSaves.set(path, look)
-  recordLook(path, look)
+/** The file at `path` was loaded as `now`: a first look counts as seen; a later one leaves the marks alone. */
+function opened(path: string, now: Look) {
+  const seen = seenLook(path)
+  if (!seen) return setSeen(path, now)
+  all().delete(path)
+  all().set(path, seen)
+  if (!seen.text.includes(null)) return
+  // Lines still in the file give back the text a restart lost.
+  let shift = 0
+  let i = 0
+  for (const h of [...hunks(seen.hashes, now.hashes), { a0: seen.hashes.length, a1: 0, b0: 0, b1: 0 }]) {
+    for (; i < h.a0; i++) seen.text[i] = now.text[i + shift]
+    i = h.a1
+    shift = h.b1 - h.a1
+  }
 }
 
-const pageOf = () => globalThis.document as Document | undefined
+/** The owner saved a note over `before`: their own edits count as seen, and marks not yet cleared stay. */
+export function recordOwnSave(path: string, before: string, after: string) {
+  const old = lookOf(before)
+  const now = lookOf(after)
+  if (!now) return
+  const seen = seenLook(path)
+  if (!old || !seen) return setSeen(path, now)
+  const marked = hunks(seen.hashes, old.hashes)
+  const own = hunks(old.hashes, now.hashes)
+  const hashes: string[] = []
+  const text: (string | null)[] = []
+  const take = (from: Look, start: number, end: number) => {
+    for (let i = start; i < end; i++) {
+      hashes.push(from.hashes[i])
+      text.push(from.text[i])
+    }
+  }
+  // Walks the old text: marked lines go back to what was seen, and the owner's lines go in as they are now.
+  let m = 0
+  let o = 0
+  for (let k = 0; k <= old.hashes.length; k++) {
+    while (m < marked.length && marked[m].b1 <= k && marked[m].b0 < k) m++
+    while (o < own.length && own[o].a1 <= k && own[o].a0 < k) o++
+    if (marked[m]?.b0 === k) take(seen, marked[m].a0, marked[m].a1)
+    if (own[o]?.a0 === k) take(now, own[o].b0, own[o].b1)
+    const isMarked = m < marked.length && marked[m].b0 <= k && k < marked[m].b1
+    const isReplaced = o < own.length && own[o].a0 <= k && k < own[o].a1
+    if (k < old.hashes.length && !isMarked && !isReplaced) take(old, k, k + 1)
+  }
+  setSeen(path, { hashes, text })
+}
 
 /**
- * What changed in the file at `path` since the owner last looked, and the function to call with its text (null for a
- * file without any) on each load. While the file stays open, changes are marked against the look before it was opened.
- * A load counts as a look only once the window shows it.
+ * What changed in the file at `path` since the owner marked it seen, the function to call with its text (null for a
+ * file without any) on each load, and the one that marks the version shown as seen.
  */
-export function useSinceLook(path: string): [LookChanges | null, (text: string | null) => void] {
-  const [since, setSince] = useState<LookChanges | null>(null)
-  const open = useRef<{ path: string; before: Look | null; now: Look | null }>({ path, before: null, now: null })
-
+export function useSinceLook(path: string): [LookChanges | null, (text: string | null) => void, () => void] {
+  const [shown, setShown] = useState<{ path: string; look: Look } | null>(null)
+  const [, redraw] = useState(0)
   useEffect(() => {
-    open.current = { path, before: lastLook(path), now: null }
-  }, [path])
-
-  useEffect(() => {
-    const page = pageOf()
-    const onShow = () => {
-      const { path: at, now } = open.current
-      if (now && page?.visibilityState !== 'hidden') recordLook(at, now)
-    }
-    page?.addEventListener('visibilitychange', onShow)
-    return () => page?.removeEventListener('visibilitychange', onShow)
+    const onChange = () => redraw((n) => n + 1)
+    listeners.add(onChange)
+    return () => void listeners.delete(onChange)
   }, [])
 
+  const now = shown?.path === path ? shown.look : null
+  const seen = seenLook(path)
+  const since = useMemo(() => (seen && now ? compareLooks(seen, now) : null), [seen, now])
   const loaded = (text: string | null) => {
-    const now = text === null ? null : lookOf(text)
-    const own = ownSaves.get(path)
-    const before = now && own && same(own, now) ? now : (open.current.before ?? now)
-    open.current = { path, before, now }
-    setSince(before && now ? compareLooks(before, now) : null)
-    if (now && pageOf()?.visibilityState !== 'hidden') recordLook(path, now)
+    const look = text === null ? null : lookOf(text)
+    if (look) opened(path, look)
+    setShown(look && { path, look })
   }
-  return [since, loaded]
+  return [since, loaded, () => now && setSeen(path, now)]
 }

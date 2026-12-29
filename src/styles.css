@@ -273,10 +273,11 @@ label { color: var(--dim); white-space: nowrap; }
 .jump-line { position: absolute; left: 0; right: 0; background: rgba(90, 162, 255, .28); pointer-events: none; animation: jump-fade 1.6s ease-out forwards; }
 @keyframes jump-fade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 .since-mark { position: absolute; left: 0; right: 0; background: rgba(229, 184, 92, .18); pointer-events: none; }
-.since-cut { position: absolute; left: 0; right: 0; height: 2px; margin-top: -1px; background: var(--del); opacity: .7; pointer-events: none; }
+.since-cut { display: inline-block; width: 8px; height: 8px; margin-right: 3px; background: var(--del); clip-path: polygon(0 0, 100% 50%, 0 100%); cursor: help; }
+.code > .since-cut { position: absolute; z-index: 2; left: 0; margin: -4px 0 0; }
 .markdown [data-since], [data-theme="light"] .markdown pre[data-since] { background: rgba(229, 184, 92, .18); }
 .markdown { position: relative; }
-.line-mark {position: absolute; z-index: 1; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.line-mark { position: absolute; z-index: 1; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 
 .search { position: relative; min-width: 0; }
 .search-input { width: 100%; }

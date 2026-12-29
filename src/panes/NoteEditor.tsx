@@ -64,9 +64,11 @@ export function NoteEditor({ root, path, rev }: { root: string; path: string; re
       }
       const draft = takeDraft(path)
       const fresh = { text: fromDisk(file.content), mtime: meta.mtime, crlf: usesCrlf(file.content) }
+      let onDisk = file.content
       const write = async (c: string, m: number | null, f: boolean) => {
         const mtime = await api.saveNote(root, path, c, m, f)
-        recordOwnSave(path, c)
+        recordOwnSave(path, onDisk, c)
+        onDisk = c
         return mtime
       }
       const s = new NoteSaver(write, onStatus, draft ?? fresh, !!draft)

@@ -33,9 +33,9 @@ the hosts you approve. A repository whose own settings would run a program durin
 
 **See what changed since you last looked.**
 Open a text file you have looked at before and Margin marks the lines that are new or different, with no git needed. A
-red line in the source view shows where something was removed. The marks go once you have seen them and open the file
-again. Tables show only the count, and files over 20,000 lines are not tracked. Margin remembers a short fingerprint
-of each line, not the text.
+small red arrow shows where something was removed; hover it to read the removed text. The marks stay, and later changes
+add to them, until you press *Seen* or Space. Tables show only the count, and files over 20,000 lines are not tracked.
+Margin saves a short fingerprint of each line, not the text, so text removed while Margin was closed cannot be shown.
 
 **A preview for nearly anything.**
 Code with colour and line numbers. Markdown, nicely formatted. Pictures. Videos you can play. Audio. PDFs.
@@ -64,7 +64,7 @@ Markdown only, and Margin saves as you go. It is deliberately not a code editor.
 
 **Pin the files you keep coming back to.**
 Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd-2 and so on. Go back and forward
-through what you've looked at, or press Space for a quick look at anything.
+through what you've looked at, or press Shift-Space for a quick look at anything.
 
 **Going up a directory.**
 Each Files pane shows its folder's path above the tree, with `~` for your home folder. Click a folder in the path

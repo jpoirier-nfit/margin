@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { closeActiveTab } from './lib/closeTab'
 import { canBack, canForward } from './lib/history'
+import { KEYBINDS } from './lib/keys'
 import { nthPin } from './lib/pins'
 import { reopenTabCommand } from './lib/reopenTab'
 import { getApp, navigateHistory, openFile, useApp } from './lib/store'
@@ -56,7 +57,8 @@ export function ThemeToggle() {
 }
 
 const SHORTCUTS: [string, string][] = [
-  ['Space', 'Quick look at the selected file (outside text fields)'],
+  [KEYBINDS.clearMarks.label, 'Mark the changes shown in the selected file as seen (outside text fields)'],
+  [KEYBINDS.quickLook.label, 'Quick look at the selected file (outside text fields)'],
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
   ['Cmd-W', 'Close what has focus: the file tab in the preview, or a split, web or extra Files pane (not while typing in a field)'],

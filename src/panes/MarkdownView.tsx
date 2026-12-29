@@ -4,8 +4,8 @@ import Markdown, { defaultUrlTransform, type Components, type UrlTransform } fro
 import remarkGfm from 'remark-gfm'
 import { followLink, takePendingHeading } from '../lib/followLink'
 import { FOOTNOTE_ID_PREFIX, rehypeHeadingIds } from '../lib/headings'
-import type { LineRange } from '../lib/lastLook'
-import { rehypeSince, rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
+import type { LookChanges } from '../lib/lastLook'
+import { isCutMark, rehypeSince, rehypeSourceLines, textOf } from '../lib/lineMarkerDom'
 import { resolveLink, shownPath, type LinkTarget } from '../lib/mdLinks'
 import { useFileRev } from '../lib/fileRev'
 import { localImagePath, localImageUrl } from '../lib/localImage'
@@ -44,7 +44,7 @@ export function LocalImage({ src, from, root, alt, title }: { src?: string; from
 
 /** Whether an image, or a link around one, is all a paragraph holds. CSS alone cannot tell: `:only-child` ignores text. */
 function isLoneImage(node: Element | undefined): boolean {
-  const kids = node?.children.filter((c) => c.type !== 'text' || c.value.trim() !== '') ?? []
+  const kids = node?.children.filter((c) => (c.type === 'text' ? c.value.trim() !== '' : c.type !== 'element' || !isCutMark(c))) ?? []
   const only = kids[0]
   return kids.length === 1 && only.type === 'element' && (only.tagName === 'img' || (only.tagName === 'a' && isLoneImage(only)))
 }
@@ -144,16 +144,16 @@ export const markdownComponents = (path: string | null, root: string | null, box
  * Rendered Markdown in its `.markdown` box. `path` is the file shown (null when unknown) and `root` the open folder:
  * relative links resolve against the file's folder and open only through `openFile` after the root check in
  * `followLink.ts`. Headings get `user-content-` ids. `lineMarks` says the text is the file's own: blocks then carry
- * their file lines, so a click can mark one (`lineMarkerDom.ts`). With `lineMarks`, blocks holding a line in `since`
- * are marked as changed since the owner last looked.
+ * their file lines, so a click can mark one (`lineMarkerDom.ts`). With `lineMarks`, the changes in `since` are
+ * marked: a tint on changed blocks and an indicator where text was removed.
  */
-export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false, since }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean; since?: readonly LineRange[] }) {
+export function MarkdownView({ text, path, root, className = 'markdown', lineMarks = false, since }: { text: string; path: string | null; root: string | null; className?: string; lineMarks?: boolean; since?: LookChanges | null }) {
   const box = useRef<HTMLDivElement>(null)
   const components = useMemo(() => markdownComponents(path, root, box), [path, root])
   const body = useMemo(() => (
     <Markdown
       remarkPlugins={[remarkGfm]}
-      rehypePlugins={lineMarks ? [rehypeHeadingIds, rehypeSourceLines, [rehypeSince, since ?? []]] : [rehypeHeadingIds]}
+      rehypePlugins={lineMarks ? [rehypeHeadingIds, rehypeSourceLines, ...(since ? [[rehypeSince, since] as [typeof rehypeSince, LookChanges]] : [])] : [rehypeHeadingIds]}
       remarkRehypeOptions={{ clobberPrefix: FOOTNOTE_ID_PREFIX }}
       urlTransform={urlTransform}
       components={components}

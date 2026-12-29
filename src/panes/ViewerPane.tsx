@@ -5,6 +5,7 @@ import { api, type Entry, type TextFile } from '../lib/api'
 import { dropLinkRequests } from '../lib/followLink'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, isVector, kindOf, parseCsv } from '../lib/fileKind'
 import { useFileRev } from '../lib/fileRev'
+import { isBind, isControl, isTextEntry, KEYBINDS } from '../lib/keys'
 import { useSinceLook, type LookChanges } from '../lib/lastLook'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
@@ -99,8 +100,21 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
   const [hex, setHex] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [raw, setRaw] = useState(false)
-  const { jumpTo, anchorTo, root } = useApp()
-  const [since, looked] = useSinceLook(path)
+  const { jumpTo, anchorTo, root, selected } = useApp()
+  const [since, looked, markSeen] = useSinceLook(path)
+  // The clear key works on the file of the pane that has focus, else on the selected one.
+  useEffect(() => {
+    if (!since) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || !isBind(e, KEYBINDS.clearMarks) || isTextEntry(e.target) || isControl(e.target)) return
+      const pane = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-sel-path]') : null
+      if ((pane?.dataset.selPath ?? selected) !== path) return
+      e.preventDefault()
+      markSeen()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [since, path, selected])
   useEffect(() => {
     if (jumpTo?.path === path) setRaw(true)
   }, [jumpTo, path])
@@ -143,7 +157,8 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
       {file.truncated && <div className="note">Showing the first {formatSize(MAX_TEXT)} of {formatSize(file.size)}.</div>}
       {since && (
         <div className="note since-note">
-          Changed since you last looked: <span className="plus">+{since.added}</span> <span className="minus">{'\u2212'}{since.removed}</span> lines
+          Changed since you last looked: <span className="plus">+{since.added}</span> <span className="minus">{'\u2212'}{since.removed}</span> lines{' '}
+          <button title={`Clear the marks (${KEYBINDS.clearMarks.label})`} onClick={markSeen}>Seen</button>
         </div>
       )}
     </>
@@ -158,7 +173,7 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
         {raw ? (
           <Code text={file.content} path={path} since={since} />
         ) : (
-          <MarkdownView text={file.content} path={path} root={root} lineMarks since={since?.ranges} />
+          <MarkdownView text={file.content} path={path} root={root} lineMarks since={since} />
         )}
       </>
     )
