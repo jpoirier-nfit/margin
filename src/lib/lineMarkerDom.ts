@@ -1,5 +1,5 @@
 import type { Element, Root } from 'hast'
-import { removedTitle, type Cut, type LookChanges } from './lastLook'
+import { changeLines, removedTitle, type Cut, type LookChanges } from './lastLook'
 import { setLineMarker, type LineMarker } from './lineMarker'
 
 const BLOCK = /^(p|h[1-6]|li|pre|tr|hr)$/
@@ -80,7 +80,8 @@ function addCuts(tree: Root, cuts: readonly Cut[]) {
 export const isCutMark = (node: Element) => Array.isArray(node.properties.className) && node.properties.className.includes('since-cut')
 
 /** A rehype plugin, run after `rehypeSourceLines`, that writes `data-since` on the innermost blocks holding a line
- *  changed since the owner marked the file seen, and adds an indicator where text was removed. */
+ *  changed since the owner marked the file seen, and adds an indicator where text was removed. `data-change` lists the
+ *  first lines of the changes that start in a block, for the "N changes" chip. */
 export function rehypeSince({ ranges, cuts }: Pick<LookChanges, 'ranges' | 'cuts'>) {
   return (tree: Root) => {
     const visit = (node: Root | Element): boolean => {
@@ -98,8 +99,19 @@ export function rehypeSince({ ranges, cuts }: Pick<LookChanges, 'ranges' | 'cuts
       return marked
     }
     visit(tree)
+    for (const line of changeLines({ ranges, cuts })) {
+      const block = blockAt(tree, line) ?? lastBlock(tree)
+      if (!block) continue
+      const { dataChange } = block.properties
+      block.properties = { ...block.properties, dataChange: dataChange ? `${dataChange} ${line}` : `${line}` }
+    }
     addCuts(tree, cuts)
   }
+}
+
+/** Scrolls the change that starts at `line` into view in the preview `box`, whichever box around it scrolls. */
+export function showChange(box: ParentNode, line: number) {
+  box.querySelector(`[data-change~="${line}"]`)?.scrollIntoView({ block: 'start', inline: 'nearest' })
 }
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))

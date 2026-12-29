@@ -34,6 +34,25 @@ describe('compareLooks', () => {
   })
 })
 
+describe('changeLines', () => {
+  it('counts replaced text once and a removal on its own, in file order', async () => {
+    const { changeLines, compareLooks, lookOf } = await start()
+    // b became X, d was removed, f is new.
+    expect(changeLines(compareLooks(lookOf('a\nb\nc\nd\ne')!, lookOf('a\nX\nc\ne\nf')!)!)).toEqual([2, 4, 5])
+  })
+})
+
+describe('isMostlyNew', () => {
+  it('is true above half of the lines, not at half, and leaves blank lines out', async () => {
+    const { compareLooks, isMostlyNew, lookOf } = await start()
+    const mostly = (a: string, b: string) => isMostlyNew(compareLooks(lookOf(a)!, lookOf(b)!)!, lookOf(b)!)
+    expect(mostly('a\nb\nc\nd', 'A\nB\nc\nd')).toBe(false)
+    expect(mostly('a\nb\nc\nd', 'A\nB\nC\nd')).toBe(true)
+    expect(mostly('a\n\nb\n\n', 'A\n\nB\n\n')).toBe(true)
+    expect(mostly('a\nb\nc\nd', 'a')).toBe(false)
+  })
+})
+
 describe('removedTitle', () => {
   it('shows the text, shortens a long one and says when the text is not known', async () => {
     const { removedTitle } = await start()

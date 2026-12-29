@@ -32,9 +32,11 @@ remote needs a login, *Git sign-in* (in View or Settings) uses the GitHub CLI, 1
 the hosts you approve. A repository whose own settings would run a program during a fetch is not fetched from Margin.
 
 **See what changed since you last looked.**
-Open a text file you have looked at before and Margin marks the lines that are new or different, with no git needed. A
-small red arrow shows where something was removed; hover it to read the removed text. The marks stay, and later changes
-add to them, until you press *Seen* or Space. Tables show only the count, and files over 20,000 lines are not tracked.
+Open a text file you have looked at before, or keep one open while it is rewritten, and a thin bar marks the lines that
+are new or different, with no git needed. Click *N changes* to go from one to the next. When more than half of the file
+changed it says *Mostly new* instead of marking the lines. A small red arrow shows where something was removed; hover it
+to read the removed text. The marks stay, and later changes add to them, until you press *Seen* or Space. Tables show
+only the line counts, or *Mostly new*, and files over 20,000 lines are not tracked.
 Margin saves a short fingerprint of each line, not the text, so text removed while Margin was closed cannot be shown.
 
 **A preview for nearly anything.**

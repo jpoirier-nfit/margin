@@ -5,6 +5,17 @@ import { describe, expect, it } from 'vitest'
 const { readFileSync } = await import('node:fs')
 const css: string = readFileSync(new URL('../styles.css', import.meta.url), 'utf8')
 
+describe('the marks on changed text', () => {
+  it('are thin bars in the theme\'s own colour', () => {
+    for (const rule of [/^\.since-mark \{.*\}$/m, /^\.markdown :is\([^)]*\)\[data-since\]::before \{.*\}$/m]) {
+      const found = rule.exec(css)?.[0]
+      expect(found).toContain('width: 3px;')
+      expect(found).toContain('background: var(--mod);')
+    }
+    expect(css).toContain('.markdown pre[data-since], .markdown tr[data-since] > :first-child { box-shadow: inset 3px 0 0 var(--mod); }')
+  })
+})
+
 describe('the gap above the first element of rendered Markdown', () => {
   it('has half the 16px of padding it had, with the sides and bottom as they were', () => {
     expect(css).toContain('.markdown { padding: 8px 24px 32px; }')
