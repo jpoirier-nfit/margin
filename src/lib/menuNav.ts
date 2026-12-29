@@ -98,6 +98,15 @@ export function removeAt(nav: MenuNav, entries: MenuEntry[], path: number[]): Me
   return { nav: next, remove: path }
 }
 
+/** An open menu whose rows changed by themselves: the focus stays on the row `id`, or at the same place when that row
+ *  is gone. The same object when nothing moves. */
+export function followRow(nav: MenuNav, entries: MenuEntry[], id: string | undefined): MenuNav {
+  const items = itemsOf(entries)
+  if (!nav.open || nav.sub !== null || id === undefined || items[nav.index]?.id === id) return nav
+  const at = items.findIndex((it) => it.id === id)
+  return { ...nav, index: at >= 0 ? at : Math.min(nav.index, items.length - 1) }
+}
+
 /** One key press in an open menu. Arrows move, Home and End jump, Right opens a submenu and Left or Esc leaves it,
  *  Enter or Space chooses, Delete removes, Esc closes and Tab closes without taking focus back. */
 export function menuKey(nav: MenuNav, entries: MenuEntry[], key: string): MenuOutcome | null {

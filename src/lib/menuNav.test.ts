@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { choose, closedNav, itemAt, menuKey, openNav, type MenuEntry, type MenuNav } from './menuNav'
+import { choose, closedNav, followRow, itemAt, menuKey, openNav, type MenuEntry, type MenuNav } from './menuNav'
 
 const item = (id: string, extra: object = {}): MenuEntry => ({ kind: 'item', id, label: id, ...extra })
 const ENTRIES: MenuEntry[] = [
@@ -70,6 +70,28 @@ describe('choosing', () => {
 
   it('an item with a submenu opens it instead of running', () => {
     expect(key(at(2), 'Enter')).toEqual({ nav: { ...at(2), sub: 2, subIndex: 0 } })
+  })
+})
+
+describe('rows that change while the menu is open', () => {
+  const rows = (...ids: string[]) => ids.map((id) => item(id))
+
+  it('keeps the focus on its row when another one arrives above it', () => {
+    expect(followRow(at(0), rows('new', 'a', 'b'), 'a')).toEqual(at(1))
+  })
+
+  it('stays at the same place, or on the last row, when its row goes, as a new state so focus is set again', () => {
+    const nav = at(0)
+    const next = followRow(nav, rows('b'), 'a')
+    expect(next).toEqual(nav)
+    expect(next).not.toBe(nav)
+    expect(followRow(at(2), rows('a', 'b'), 'c')).toEqual(at(1))
+  })
+
+  it('changes nothing for a closed menu, an open submenu or rows that stayed', () => {
+    for (const nav of [closedNav, { ...at(0), sub: 0, subIndex: 0 }]) expect(followRow(nav, rows('new', 'a'), 'a')).toBe(nav)
+    const nav = at(1)
+    expect(followRow(nav, rows('a', 'b'), 'b')).toBe(nav)
   })
 })
 

@@ -17,6 +17,7 @@ import { getSettings } from './settingsStore'
 import { handlePaneRequest, prunePanes, pushPaneReports, subscribePanes, type PaneRequest } from './paneControlStore'
 import { isHiddenTab, isUnder, MAX_TABS } from './tabs'
 import { requestUpdateCheck } from './updateRequest'
+import { addWaiting } from './waiting'
 
 const DEBOUNCE_MS = 300
 
@@ -108,6 +109,14 @@ export function openFromBridge(path: string, background = false) {
   openFile(path, true, 'claude', background)
 }
 
+/** Lists a file just opened in the background as waiting, unless it is on screen or the tab cap refused it. */
+function noteWaiting(path: string) {
+  const { root, tabs } = getApp()
+  const inTab = tabs.active !== path && tabs.tabs.some((t) => t.path === path)
+  const inSplit = getDock()?.panels.some((p) => isSplitPane(p.id) && p.api.isVisible && splitPath(p) === path)
+  if (root && inTab && !inSplit) addWaiting(root, path)
+}
+
 /** A display action from the bridge (the `bridge-open` event). `check_update` carries no path. */
 export interface DisplayRequest {
   action?: 'open' | 'diff' | 'split' | 'close' | 'check_update'
@@ -135,11 +144,13 @@ export function handleDisplay(req: DisplayRequest) {
   switch (req.action ?? 'open') {
     case 'open':
       openFromBridge(path, background)
+      if (background) noteWaiting(path)
       return showPreview(background)
     case 'diff':
       if (typeof req.repo !== 'string' || !isUnder(req.repo, path)) return
       openFromBridge(path, background)
       if (getApp().tabs.tabs.some((t) => t.path === path)) showAiDiff(path, req.repo, typeof req.base === 'string' && req.base ? req.base : null)
+      if (background) noteWaiting(path)
       return showPreview(background)
     case 'split':
       showPreview(true) // first, so the split opens beside it; the split pane takes the front

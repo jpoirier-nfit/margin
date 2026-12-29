@@ -28,6 +28,7 @@ import {
 } from './lib/dock'
 import { PaneActions, PaneTab } from './PaneActions'
 import { FilesStripActions, RootBar, useViewShortcuts } from './ViewMenus'
+import { WaitingMenu } from './WaitingMenu'
 import { bindFolderDrop } from './lib/viewMenus'
 import { bindTabReturn } from './lib/tabSplit'
 import { keepTreeWidth, parseTreeWidth } from './lib/treeWidth'
@@ -154,6 +155,7 @@ export default function App() {
         </span>
         <SearchBox />
         <span className="toolbar-right">
+          <WaitingMenu />
           <AiPresence />
           <span className="shortcuts-wrap">
             <button className={viewOpen ? 'on' : ''} onClick={() => setViewOpen(!viewOpen)}>View</button>
