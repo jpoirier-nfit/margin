@@ -558,8 +558,8 @@ Show, do not paste:
 
 In a split pane you opened, point with margin_pane_scroll, margin_pane_highlight, margin_pane_draw, \
 margin_pane_batch, margin_pane_read to read back, margin_pane_snapshot for a PNG, also of any visible pane. Results are Margin's pane model (lines, scroll, overlays), not \
-pixels; owner_scrolled says the owner scrolled it. Line overlays show only in view source (Markdown opens rendered: \
-not_shown). Change the file with your own tools; notices name dropped overlays. At most {pane_actions} pane actions a \
+pixels; owner_scrolled says the owner scrolled it. Line overlays need view source; rendered Markdown shows \
+highlights by block. Change the file with your own tools; notices name dropped overlays. At most {pane_actions} pane actions a \
 minute, apart from the display actions.
 
 Maybe old: recent_changed (recent_stale, recent_age_ms, recent_truncated), the branch (git.stale), \
@@ -1627,7 +1627,7 @@ mod tests {
         assert!(text.contains("(lines, scroll, overlays), not pixels"));
         assert!(text.contains("margin_pane_snapshot for a PNG"), "the one pane tool that returns pixels says so");
         assert!(text.contains("owner_scrolled says the owner scrolled it"));
-        assert!(text.contains("Line overlays show only in view source (Markdown opens rendered: not_shown)."));
+        assert!(text.contains("Line overlays need view source; rendered Markdown shows highlights by block."));
         assert!(text.contains("Change the file with your own tools"));
         for field in ["recent: false", "recent_stale", "recent_age_ms", "recent_truncated", "git.stale", "age_ms", "truncated"] {
             assert!(text.contains(field), "{field}");

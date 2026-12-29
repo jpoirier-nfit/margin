@@ -84,7 +84,8 @@ vi.hoisted(() => {
 
 const { Body } = await import('./ViewerPane')
 const { lookOf, recordOwnSave, setSeen } = await import('../lib/lastLook')
-const { DEFAULT_KEYBINDS } = await import('../lib/keys')
+const { getPane, handlePaneRequest, paneLoaded } = await import('../lib/paneControlStore')
+const { DEFAULT_KEYBINDS } =await import('../lib/keys')
 const { setKeybind } = await import('../lib/settingsStore')
 
 const element = (path: string, rev: number) =>
@@ -95,15 +96,13 @@ const element = (path: string, rev: number) =>
 const draw = (path: string, rev: number) => renderToStaticMarkup(element(path, rev))
 
 type Props = { children?: unknown; onClick: (e?: unknown) => void }
-function button(path: string, label: string): Props | null {
-  const find = (node: unknown): Props | null => {
-    if (Array.isArray(node)) return node.map(find).find(Boolean) ?? null
-    const el = node as ReactElement<Props> | null
-    if (!el?.props) return null
-    return el.type === 'button' && el.props.children === label ? el.props : find(el.props.children)
-  }
-  return find(element(path, 0))
+function buttonIn(node: unknown, label: string): Props | null {
+  if (Array.isArray(node)) return node.map((n) => buttonIn(n, label)).find(Boolean) ?? null
+  const el = node as ReactElement<Props> | null
+  if (!el?.props) return null
+  return el.type === 'button' && el.props.children === label ? el.props : buttonIn(el.props.children, label)
 }
+const button = (path: string, label: string) => buttonIn(element(path, 0), label)
 /** Presses Space; true when a handler took the key. */
 function space(more: object = {}) {
   const e = {
@@ -129,6 +128,44 @@ beforeEach(() => {
   hooks.reset()
   page.visibilityState = 'visible'
   app.selected = null
+})
+
+describe('the AI\'s highlights in a Markdown file', () => {
+  const PATH = '/r/ai.md'
+  /** The file as the AI's split pane shows it: its text goes to the pane model, whose highlights come back. */
+  const pane = (rev: number) =>
+    hooks.render(() => {
+      const body = Body({
+        path: PATH, rev, highlights: getPane(PATH)?.highlights,
+        onText: (f) => paneLoaded(PATH, f.content, f.size, f.truncated, f.binary),
+      }) as ReactElement<unknown>
+      return (body.type as (p: unknown) => ReactElement)(body.props)
+    })
+  const html = (rev: number) => renderToStaticMarkup(pane(rev))
+  const load = async (text: string, rev: number) => {
+    disk.text = text
+    html(rev)
+    await new Promise((r) => setTimeout(r, 0))
+  }
+  const mark = (id: string, line: number) =>
+    handlePaneRequest({ id: 1, path: PATH, ops: [{ op: 'highlight', id, line, toLine: line, startCol: null, endCol: null, colour: 'red', note: null }], stopOnError: true }, () => true)
+
+  it('stay through Source and back, and a changed file drops those whose lines are gone', async () => {
+    await load('a\n\nb\n\nc', 0)
+    mark('keep', 1)
+    mark('gone', 5)
+    expect(html(0).match(/data-ai-hl/g)).toHaveLength(2)
+    buttonIn(pane(0), 'Source')!.onClick()
+    expect(html(0)).toContain('data-file-lines')
+    expect(html(0)).not.toContain('data-ai-hl')
+    buttonIn(pane(0), 'Rendered')!.onClick()
+    expect(html(0).match(/data-ai-hl/g)).toHaveLength(2)
+
+    await load('A\n\nb', 1)
+    expect(html(1).match(/data-ai-hl/g)).toHaveLength(1)
+    expect(html(1)).toMatch(/<p data-line="1"[^>]*data-ai-hl="true"/)
+    expect(getPane(PATH)?.notices.map((n) => n.text)).toEqual(['highlight "gone" dropped: line 5 is gone after the file reloaded (3 lines)'])
+  })
 })
 
 describe('a file that changed since the owner last looked', () => {

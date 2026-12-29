@@ -8,6 +8,7 @@ import { useFileRev } from '../lib/fileRev'
 import { bindLabel, isBind, isControl, isTextEntry } from '../lib/keys'
 import { changeLines, useSinceLook, type LookChanges } from '../lib/lastLook'
 import { showChange } from '../lib/lineMarkerDom'
+import type { Highlight } from '../lib/paneControl'
 import { getSettings } from '../lib/settingsStore'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { useSwipes } from '../lib/swipe'
@@ -98,7 +99,7 @@ function Csv({ text, delimiter }: { text: string; delimiter: string }) {
 /** Called with the text each time the body loads it; the AI's split pane builds its line model from it. */
 export type OnText = (file: TextFile) => void
 
-function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<typeof kindOf>; rev: number; onText?: OnText }) {
+function TextBody({ path, kind, rev, onText, highlights }: { path: string; kind: ReturnType<typeof kindOf>; rev: number; onText?: OnText; highlights?: readonly Highlight[] }) {
   const [file, setFile] = useState<TextFile | null>(null)
   const [hex, setHex] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -198,7 +199,7 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
         {raw ? (
           <Code text={file.content} path={path} since={since} />
         ) : (
-          <MarkdownView text={file.content} path={path} root={root} lineMarks since={since} />
+          <MarkdownView text={file.content} path={path} root={root} lineMarks since={since} highlights={highlights} />
         )}
       </>
     )
@@ -256,8 +257,9 @@ function PdfBody({ path, rev, zoom, onText, onMedia }: { path: string; rev: numb
 /** The file's preview. With `zoom`, images and video zoom and text takes the preview font size. `onText` gets each text
  *  load and `onMedia` a framed PDF, which loads no text. `opened` is when the file was opened here: `rev` does not count
  *  changes made while another file was shown, and WebKit may still hold the old picture for an address used before.
- *  `zoomId` zooms a picture under that name instead of its path: an SVG in a split pane. */
-export function Body({ path, rev, opened, zoom = false, zoomId, onText, onMedia }: { path: string; rev: number; opened?: number; zoom?: boolean; zoomId?: string; onText?: OnText; onMedia?: () => void }) {
+ *  `zoomId` zooms a picture under that name instead of its path: an SVG in a split pane. `highlights` are the AI's, drawn
+ *  here on rendered Markdown only; `PaneOverlay.tsx` draws them over a source view. */
+export function Body({ path, rev, opened, zoom = false, zoomId, onText, onMedia, highlights }: { path: string; rev: number; opened?: number; zoom?: boolean; zoomId?: string; onText?: OnText; onMedia?: () => void; highlights?: readonly Highlight[] }) {
   const kind = kindOf(path)
   const named = useMediaPath(path, kind === 'image' || kind === 'video' || kind === 'audio', rev)
   if (named === null) return <div className="empty">Loading…</div>
@@ -289,10 +291,10 @@ export function Body({ path, rev, opened, zoom = false, zoomId, onText, onMedia 
     default:
       return zoom ? (
         <TextZoom>
-          <TextBody path={path} kind={kind} rev={rev} onText={onText} />
+          <TextBody path={path} kind={kind} rev={rev} onText={onText} highlights={highlights} />
         </TextZoom>
       ) : (
-        <TextBody path={path} kind={kind} rev={rev} onText={onText} />
+        <TextBody path={path} kind={kind} rev={rev} onText={onText} highlights={highlights} />
       )
   }
 }

@@ -56,7 +56,7 @@ const RESULT_NOTE: &str = "The result is the pane model after the operations ran
 /// The statuses the UI may report for an operation; anything else reaches the AI as `unknown`.
 const STATUSES: [&str; 7] = ["applied", "replaced", "cleared", "clamped", "not_shown", "refused", "skipped"];
 /// Where line highlights and line-anchored shapes draw, in the highlight and draw descriptions.
-const LINE_ROWS_NOTE: &str = "Line overlays draw only over the file's own lines (view source); in rendered Markdown (how a Markdown file opens, until the owner clicks Source), a table, formatted text or hex they are kept but not drawn and the status is not_shown, while pane-anchored shapes still draw.";
+const LINE_ROWS_NOTE: &str = "Line overlays draw over the file's own lines (view source). In rendered Markdown (how a Markdown file opens, until the owner clicks Source) a highlight marks the whole block that holds its lines, in one colour, and the reason says so. Line-anchored shapes there, and every line overlay in a table, formatted text or hex, are kept but not drawn and the status is not_shown, while pane-anchored shapes still draw.";
 
 /// Characters into a line that column math expands tabs for (`MAX_CELL_CHARS` in `PaneOverlay.tsx`, the same number).
 pub const MAX_CELL_CHARS: usize = 10_000;
@@ -742,7 +742,7 @@ pub fn base64(bytes: &[u8]) -> String {
 #[derive(Deserialize, Default, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct OpResult {
-    /// `applied`, `replaced`, `cleared`, `clamped`, `not_shown` (kept in the model, but the pane's view has no line rows to
+    /// `applied`, `replaced`, `cleared`, `clamped`, `not_shown` (kept in the model, but the pane's view has nothing to
     /// draw it on), `refused` or `skipped`; a tool result says `unknown` for an operation the UI did not report.
     pub status: String,
     pub reason: Option<String>,

@@ -9,7 +9,8 @@ export const textOf = (node: Element): string =>
 
 /**
  * A rehype plugin that writes the file lines each block came from as `data-line` (the line its text starts on) and
- * `data-line-end`. A fenced code block's text starts on the line after its fence.
+ * `data-line-end`. A fenced code block's text starts on the line after its fence; `data-block` has its lines with the
+ * fences, and a whole table's lines.
  */
 export function rehypeSourceLines() {
   return (tree: Root, file: { toString(): string }) => {
@@ -18,16 +19,18 @@ export function rehypeSourceLines() {
       for (const child of node.children) {
         if (child.type !== 'element') continue
         const at = child.position
+        const whole = at && `${at.start.line} ${at.end.line}`
         if (at && BLOCK.test(child.tagName)) {
           let start = at.start.line
           let end = at.end.line
-          if (child.tagName === 'pre' && /[`~]/.test(source.charAt(at.start.offset ?? -1))) {
+          const fenced = child.tagName === 'pre' && /[`~]/.test(source.charAt(at.start.offset ?? -1))
+          if (fenced) {
             const lines = textOf(child).split('\n').length - 1
             end = start + lines
             if (lines > 0) start += 1
           }
-          child.properties = { ...child.properties, dataLine: start, dataLineEnd: end }
-        }
+          child.properties = { ...child.properties, dataLine: start, dataLineEnd: end, ...(fenced && { dataBlock: whole }) }
+        } else if (whole && child.tagName === 'table') child.properties = { ...child.properties, dataBlock: whole }
         visit(child)
       }
     }

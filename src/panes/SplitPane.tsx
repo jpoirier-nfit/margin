@@ -80,7 +80,7 @@ export function SplitPane({ params }: IDockviewPanelProps<{ path?: unknown; owne
         <div className="viewer-body pane-body" ref={body} data-sel-path={path}>
           {zoomTargetOf(kindOf(path)) === 'text' ? (
             <TextZoom>
-              <Body key={path} path={path} rev={rev} opened={opened} onText={onText} onMedia={onMedia} />
+              <Body key={path} path={path} rev={rev} opened={opened} onText={onText} onMedia={onMedia} highlights={model?.highlights} />
             </TextZoom>
           ) : (
             <Body key={path} path={path} rev={rev} opened={opened} zoomId={zoomId} onText={onText} onMedia={onMedia} />

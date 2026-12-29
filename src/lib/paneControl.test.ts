@@ -146,30 +146,54 @@ describe('drawings', () => {
 })
 
 describe('a view without line rows', () => {
-  it('keeps line highlights and line-anchored shapes but says they are not drawn; pane shapes still are', () => {
+  it('keeps line-anchored shapes, and highlights outside Markdown, but says they are not drawn; pane shapes still are', () => {
+    const box: PaneOp = { op: 'draw', id: 'b', shape: 'box', anchor: 'lines', points: [{ line: 1, col: 0 }, { line: 2, col: 0 }], colour: 'red', width: 2, text: null }
     for (const [view, what] of [['rendered', 'rendered Markdown'], ['other', "a view without the file's own lines"]] as const) {
       const g = geo({ view })
-      const h = applyOp(loadedPane(), hl('h', 2), g)
-      expect(h.result.status).toBe('not_shown')
-      expect(h.result.reason).toContain(`kept, but the pane shows ${what}`)
-      expect(h.result.reason).toContain('so it is not drawn')
-      expect(h.model.highlights.map((x) => x.id)).toEqual(['h'])
-      expect(applyOp(loadedPane(), arrow('a', 1, 2), g).result.status).toBe('not_shown')
+      for (const op of [arrow('a', 1, 2), box]) {
+        const d = applyOp(loadedPane(), op, g)
+        expect(d.result.status).toBe('not_shown')
+        expect(d.result.reason).toContain(`kept, but the pane shows ${what}`)
+        expect(d.result.reason).toContain('so it is not drawn')
+        expect(d.model.drawings).toHaveLength(1)
+      }
       expect(applyOp(loadedPane(), poly('p', 2), g).result).toEqual({ status: 'applied', reason: null })
     }
-    const clamped = applyOp(loadedPane(), hl('c', 2, { toLine: 40 }), geo({ view: 'rendered' })).result
-    expect(clamped.status).toBe('not_shown')
-    expect(clamped.reason).toMatch(/^to_line 40 is past the end of the file; clamped to 10; kept, but/)
-    expect(applyOp(loadedPane(), hl('x', 99), geo({ view: 'rendered' })).result.status).toBe('refused')
-    for (const g of [geo(), geo({ view: 'loading' }), null]) expect(applyOp(loadedPane(), hl('h', 2), g).result.status).toBe('applied')
+    const h = applyOp(loadedPane(), hl('h', 2), geo({ view: 'other' }))
+    expect([h.result.status, h.model.highlights.map((x) => x.id)]).toEqual(['not_shown', ['h']])
+    for (const g of [geo(), geo({ view: 'loading' }), null]) expect(applyOp(loadedPane(), hl('h', 2), g).result).toEqual({ status: 'applied', reason: null })
+  })
+
+  it('says a highlight in rendered Markdown was shown on a rendered block, keeping what else happened to it', () => {
+    const g = geo({ view: 'rendered', holdsBlock: () => true })
+    const first = applyOp(loadedPane(), hl('h', 2), g)
+    expect(first.result.status).toBe('applied')
+    expect(first.result.reason).toMatch(/^shown on a rendered block/)
+    expect(applyOp(first.model, hl('h', 3), g).result).toEqual({ status: 'replaced', reason: first.result.reason })
+    const clamped = applyOp(loadedPane(), hl('c', 2, { toLine: 40 }), g).result
+    expect(clamped).toEqual({ status: 'clamped', reason: `to_line 40 is past the end of the file; clamped to 10; ${first.result.reason}` })
+    expect(applyOp(loadedPane(), hl('x', 99), g).result).toEqual({ status: 'refused', reason: 'line 99 is past the end of the file (10 lines)' })
+  })
+
+  it('says a highlight was not drawn when no rendered block holds its lines', () => {
+    const asked: number[][] = []
+    const g = geo({ view: 'rendered', holdsBlock: (from, to) => (asked.push([from, to]), false) })
+    const r = applyOp(loadedPane(), hl('h', 2, { toLine: 3 }), g)
+    expect(asked).toEqual([[2, 3]])
+    expect(r.result.status).toBe('not_shown')
+    expect(r.result.reason).toContain('no rendered block holds these lines')
+    expect(r.model.highlights).toHaveLength(1)
   })
 
   it('before the pane is measured, decides by the file type: Markdown and CSV have no line rows, JSON waits', () => {
     expect(['markdown', 'csv', 'json', 'text', 'other'].map(expectedView)).toEqual(['rendered', 'other', null, null, null])
     for (const g of [null, geo({ view: 'loading' })]) {
-      expect(applyOp(loadedPane(), hl('h', 2), g, 'rendered').result.status).toBe('not_shown')
+      const h = applyOp(loadedPane(), hl('h', 2), g, 'rendered').result
+      expect(h.status).toBe('applied')
+      expect(h.reason).toMatch(/^to be shown on a rendered block/)
+      expect(applyOp(loadedPane(), arrow('a', 1, 2), g, 'rendered').result.status).toBe('not_shown')
       expect(applyOp(loadedPane(), arrow('a', 1, 2), g, 'other').result.status).toBe('not_shown')
-      expect(applyOps(loadedPane(), [hl('h', 2)], g, true, 'rendered').results[0].status).toBe('not_shown')
+      expect(applyOps(loadedPane(), [hl('h', 2)], g, true, 'other').results[0].status).toBe('not_shown')
     }
     expect(applyOp(loadedPane(), hl('h', 2), geo(), 'rendered').result.status).toBe('applied')
   })

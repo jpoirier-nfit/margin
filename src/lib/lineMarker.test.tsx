@@ -107,7 +107,7 @@ describe('a click in rendered Markdown', () => {
     const html = renderToStaticMarkup(<MarkdownView text={md} path="/a/n.md" root="/a" lineMarks />)
     for (const part of [
       /<h1[^>]* data-line="1" data-line-end="1">T/, /<p data-line="3" data-line-end="4">one\ntwo/, /<li data-line="6" data-line-end="6">a/,
-      /<li data-line="7" data-line-end="7">b/, /<pre data-line="10" data-line-end="11"><code[^>]*>x/, /<pre data-line="14" data-line-end="14"><code>in/,
+      /<li data-line="7" data-line-end="7">b/, /<pre data-line="10" data-line-end="11" data-block="9 12"><code[^>]*>x/, /<table data-block="16 18">/, /<pre data-line="14" data-line-end="14"><code>in/,
       /<tr data-line="16" data-line-end="16"><th>h/, /<tr data-line="18" data-line-end="18"><td>c/,
     ]) expect(html).toMatch(part)
   })
