@@ -109,7 +109,7 @@ HTML
 python3 -m http.server 8080 --bind 127.0.0.1
 ```
 
-Then in Margin: Settings, Web panes, name `Status`, address `http://127.0.0.1:8080/`, Add, then Open.
+Then in Margin: Settings, Web panes, Bookmarks, Show, name `Status`, address `http://127.0.0.1:8080/`, Add, then Open.
 
 Notes:
 

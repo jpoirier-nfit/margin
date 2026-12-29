@@ -58,7 +58,7 @@ it in writing.
 
 | area | files |
 |---|---|
-| app shell and toolbar | `App.tsx`, `main.tsx`, `ToolbarExtras.tsx`, `SettingsMenu.tsx`, `UpdateBar.tsx`, `ConnectClaude.tsx`, `AiPresence.tsx` |
+| app shell and toolbar | `App.tsx`, `main.tsx`, `ToolbarExtras.tsx`, `SettingsMenu.tsx`, `SettingRows.tsx`, `KeybindsSettings.tsx`, `UpdateBar.tsx`, `ConnectClaude.tsx`, `AiPresence.tsx` |
 | Files views: root box, options menu, "+" menu, Cmd-T and Cmd-O | `ViewMenus.tsx`, `lib/viewMenus.ts`, `lib/menuNav.ts`, tab titles in `lib/treePanes.ts` (`treePaneTitles`) |
 | panes (one dockview panel each) | `panes/TreePane.tsx`, `ViewerPane.tsx`, `RecentPane.tsx`, `ChangesPane.tsx`, `GitPane.tsx`, `DiffView.tsx`, `NoteEditor.tsx`, `MarkdownView.tsx` |
 | Markdown links and headings | `lib/mdLinks.ts` (pure resolver), `lib/headings.ts` (slugs, heading ids, scroll), `lib/followLink.ts` (root checks, then `openFile`) |

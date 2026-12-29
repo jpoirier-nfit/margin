@@ -20,6 +20,7 @@ vi.stubGlobal('document', { body: {} })
 
 const { AiPresence } = await import('./AiPresence')
 const { SettingsMenu } = await import('./SettingsMenu')
+const { useShortcutsRow } = await import('./ToolbarExtras')
 const { UpdateNotices, updateNotice } = await import('./UpdateBar')
 const { noteActivity } = await import('./lib/presence')
 const { LOCAL_CHECK_REFUSED } = await import('./lib/updateRequest')
@@ -46,7 +47,7 @@ const updates = (over: Partial<Updates> = {}): Updates => ({
 })
 const settings = (u = updates()) => renderToStaticMarkup(<SettingsMenu updates={u} />)
 /** The Settings section titled `title`, up to its end. */
-const section = (html: string, title: string) => html.split('<section>').find((s) => s.includes(`<div class="settings-title">${title}</div>`)) ?? ''
+const section = (html: string, title: string) => html.split('<section>').find((s) => s.includes(`<div class="search-group">${title}</div>`)) ?? ''
 /** The button in the bar, before the popup. */
 const barButton = (html: string) => /<button.*?<\/button>/.exec(html)![0]
 
@@ -103,11 +104,13 @@ describe('the AI status', () => {
 
 describe('Settings holds what left the bar', () => {
   it('has the theme under Appearance', () => {
-    expect(section(settings(), 'Appearance')).toContain('Theme: dark')
+    expect(section(settings(), 'Appearance')).toContain('aria-pressed="true">Dark</button>')
   })
 
   it('has every shortcut under Shortcuts', () => {
-    const s = section(settings(), 'Shortcuts')
+    expect(section(settings(), 'Shortcuts')).toContain('Keyboard shortcuts')
+    const Fold = () => useShortcutsRow('').fold
+    const s = renderToStaticMarkup(<Fold />)
     expect(s.match(/<kbd>/g)!.length).toBeGreaterThan(20)
     expect(s).toContain('<kbd>Cmd-W</kbd>')
   })

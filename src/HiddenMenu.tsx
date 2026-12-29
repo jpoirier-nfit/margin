@@ -20,11 +20,22 @@ export function HiddenMenu() {
           </span>
         </label>
       ))}
+      <CustomPatterns />
+    </div>
+  )
+}
+
+/** The owner's own patterns; also under "Custom patterns" in Settings. */
+export function CustomPatterns({ autoFocus }: { autoFocus?: boolean }) {
+  const s = useHidden()
+  return (
+    <>
       <label className="hidden-custom">
         Custom patterns, one per line
         <textarea
           value={s.custom}
           rows={3}
+          autoFocus={autoFocus}
           spellCheck={false}
           placeholder={'*.orig\nscratch/'}
           onChange={(e) => setHidden(withCustom(s, e.target.value))}
@@ -33,6 +44,6 @@ export function HiddenMenu() {
       <div className="dim hidden-help">
         * and ? match within a name; a trailing / matches folders only; a line of only * and ? is ignored.
       </div>
-    </div>
+    </>
   )
 }

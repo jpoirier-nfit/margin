@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { bridgeConnectCommand, bridgeStatus, copyAgentPrompt, copyText } from './lib/bridge'
 import { bridgeMovedNotice, type BridgeStatus } from './lib/bridgeNotice'
+import type { SettingRow } from './SettingRows'
 
 /** A warning that stays until dismissed when the bridge had to move port and replace its token. */
 export function BridgeMovedBanner() {
@@ -42,16 +43,16 @@ export function useConnectAgent() {
   return { note, connect }
 }
 
-/** What the "For AI agents" section in Settings says above its Copy button. */
+/** What Settings says about the agent prompt. */
 export const AGENT_PROMPT_HELP =
-  'Copies a prompt for an AI agent: how to use Margin as its display (show files and diffs here instead of in the chat, read what you have selected) and its limits. It holds no token and no path; the agent still needs Connect AI agent.'
+  'Tells an AI agent how to use Margin as its display, and its limits. It holds no token and no path; the agent still needs Connect AI agent.'
 
-/** What the "For AI agents" section says under the agent prompt: an agent's own page in a web pane. */
+/** What "How to write a web pane" in Settings says about an agent's own page. */
 export const WEB_PANE_AGENT_HELP =
   'An agent can also build a small page for you, served on 127.0.0.1 (for example python3 -m http.server 8080 --bind 127.0.0.1 in a folder it made). Add its address once under Web panes to open it beside your files.'
 
-/** The Settings section with the copyable agent prompt. The prompt comes from the backend and is never rendered. */
-export function AgentPromptSection() {
+/** The Settings row that copies the agent prompt. The prompt comes from the backend and is never rendered. */
+export function useAgentPromptRow(): SettingRow {
   const [note, setNote] = useState<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => {
@@ -69,13 +70,13 @@ export function AgentPromptSection() {
     timer.current = setTimeout(() => setNote(null), 6000)
   }
 
-  return (
-    <section>
-      <div className="settings-title">For AI agents</div>
-      <div className="dim settings-help settings-note">{AGENT_PROMPT_HELP}</div>
-      <button className="settings-link" onClick={() => void copy()}>Copy agent prompt</button>
-      {note && <span className="dim settings-help">{note}</span>}
-      <div className="dim settings-help settings-note">{WEB_PANE_AGENT_HELP}</div>
-    </section>
-  )
+  return {
+    id: 'agentprompt',
+    name: 'Copy agent prompt',
+    help: AGENT_PROMPT_HELP,
+    words: 'Claude MCP',
+    note,
+    run: () => void copy(),
+    control: <button onClick={() => void copy()}>Copy</button>,
+  }
 }
