@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { loadSettings, saveSettings, type FileOpsSettings, type PreviewSettings, type Settings } from './settings'
+import { refuseBind, type BindId, type KeyBind } from './keys'
 import type { WebBookmark } from './webBookmarks'
 
 let settings: Settings = loadSettings()
@@ -33,6 +34,13 @@ export function setWebPanes(webPanes: boolean) {
 
 export function setAiPanels(aiPanels: boolean) {
   update({ ...settings, aiPanels })
+}
+
+/** Changes a key; when something else has it, nothing changes and the answer is the line that says what. */
+export function setKeybind(id: BindId, bind: KeyBind): string | null {
+  const refused = refuseBind(id, bind, settings.keybinds)
+  if (!refused) update({ ...settings, keybinds: { ...settings.keybinds, [id]: bind } })
+  return refused
 }
 
 /** Wheel and pinch streams change the preview many times a second; the save waits this long after the last change. */

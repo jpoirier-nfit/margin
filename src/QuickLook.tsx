@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { Body } from './panes/ViewerPane'
 import { useFileRev } from './lib/fileRev'
 import { baseName } from './lib/pins'
-import { isBind, isTextEntry, KEYBINDS } from './lib/keys'
+import { isBind, isTextEntry } from './lib/keys'
+import { getSettings } from './lib/settingsStore'
 import { useApp } from './lib/store'
 
 /** Whether `e` opens (true) or closes (false) Quick Look; null when it does neither. */
 export function quickLookKey(e: KeyboardEvent, open: boolean, selected: string | null): boolean | null {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTextEntry(e.target)) return null
-  if (e.key === 'Escape' && open) return false
-  return isBind(e, KEYBINDS.quickLook) && (open || selected) ? !open : null
+  if (e.repeat || isTextEntry(e.target)) return null
+  if (e.key === 'Escape' && open && !e.metaKey && !e.ctrlKey && !e.altKey) return false
+  return isBind(e, getSettings().keybinds.quickLook) && (open || selected) ? !open : null
 }
 
 /** The Quick Look key toggles a large preview of the selected file; Escape or a backdrop click closes it too. */

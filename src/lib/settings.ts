@@ -3,6 +3,7 @@
  *  `trash`), web panes (`webPanes`) and what the AI sees (`aiPanels`), which fall back to off. Web pane bookmarks keep each sound entry (`parseBookmarks`). Loading never
  *  throws. */
 
+import { DEFAULT_KEYBINDS, parseKeybinds, type Keybinds } from './keys'
 import { isRecord, readJson } from './persisted'
 import { bookmarkSeq, parseBookmarks, type WebBookmark } from './webBookmarks'
 import { clampFont, FONT_DEFAULT, parseSavedZoom, type SavedZoom } from './zoom'
@@ -42,6 +43,8 @@ export interface Settings {
   webPanes: boolean
   /** The AI may take a picture of any visible pane (`panelPicture.ts`), not only the split panes it opened. */
   aiPanels: boolean
+  /** The keys the owner can change. */
+  keybinds: Keybinds
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -60,6 +63,7 @@ export const DEFAULT_SETTINGS: Settings = {
   webGestures: true,
   webPanes: true,
   aiPanels: true,
+  keybinds: DEFAULT_KEYBINDS,
 }
 
 const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback)
@@ -95,6 +99,7 @@ export function parseSettings(raw: string | null): Settings {
     webGestures: bool(json.webGestures, DEFAULT_SETTINGS.webGestures),
     webPanes: bool(json.webPanes, 'webPanes' in json ? false : DEFAULT_SETTINGS.webPanes),
     aiPanels: bool(json.aiPanels, 'aiPanels' in json ? false : DEFAULT_SETTINGS.aiPanels),
+    keybinds: parseKeybinds(json.keybinds),
   }
 }
 

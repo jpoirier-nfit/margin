@@ -1,9 +1,10 @@
 import { useEffect } from 'react'
 import { closeActiveTab } from './lib/closeTab'
 import { canBack, canForward } from './lib/history'
-import { KEYBINDS } from './lib/keys'
+import { bindLabel } from './lib/keys'
 import { nthPin } from './lib/pins'
 import { reopenTabCommand } from './lib/reopenTab'
+import { useSettings } from './lib/settingsStore'
 import { getApp, navigateHistory, openFile, useApp } from './lib/store'
 import { nextSetting, setThemeSetting, useThemeSetting } from './lib/theme'
 
@@ -57,8 +58,6 @@ export function ThemeToggle() {
 }
 
 const SHORTCUTS: [string, string][] = [
-  [KEYBINDS.clearMarks.label, 'Mark the changes shown in the selected file as seen (outside text fields)'],
-  [KEYBINDS.quickLook.label, 'Quick look at the selected file (outside text fields)'],
   ['Esc', 'Close quick look, a context menu, or the new name field'],
   ['Cmd-1 to Cmd-9', 'Jump to the nth pinned file'],
   ['Cmd-W', 'Close what has focus: the file tab in the preview, or a split, web or extra Files pane (not while typing in a field)'],
@@ -85,13 +84,19 @@ const SHORTCUTS: [string, string][] = [
 
 /** The Shortcuts section in Settings, folded until asked for. */
 export function ShortcutsSection() {
+  const { keybinds } = useSettings()
+  const all: [string, string][] = [
+    [bindLabel(keybinds.clearMarks), 'Mark the changes shown in the selected file as seen (outside text fields)'],
+    [bindLabel(keybinds.quickLook), 'Quick look at the selected file (outside text fields)'],
+    ...SHORTCUTS,
+  ]
   return (
     <section>
       <div className="settings-title">Shortcuts</div>
       <details className="shortcuts-fold">
         <summary>Show all shortcuts</summary>
         <ul className="shortcuts-list">
-          {SHORTCUTS.map(([keys, what]) => (
+          {all.map(([keys, what]) => (
             <li key={keys}><kbd>{keys}</kbd><span>{what}</span></li>
           ))}
         </ul>

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AgentPromptSection } from './ConnectClaude'
+import { KeybindsSection } from './KeybindsSettings'
 import { openGitAuthDialog } from './lib/gitAuth'
 import { setAutoSync, setSyncMinutes, useGit } from './lib/gitStore'
 import { SYNC_INTERVALS } from './lib/persisted'
@@ -52,6 +53,7 @@ export function SettingsMenu({ onShowHidden, updates }: { onShowHidden: () => vo
               <div className="settings-title">Appearance</div>
               <ThemeToggle />
             </section>
+            <KeybindsSection />
             <ShortcutsSection />
             <section>
               <div className="settings-title">File operations</div>

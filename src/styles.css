@@ -474,6 +474,10 @@ button.primary:hover { filter: brightness(1.08); }
 .settings-row.master .settings-help { font-weight: 400; }
 .settings-row label { color: var(--fg); }
 .settings-row select { padding: 1px 6px; margin-left: 4px; }
+.settings-row.keybind { align-items: center; cursor: default; }
+.settings-row.keybind > span { flex: 1; }
+.menu-list .keybind button { width: auto; padding: 1px 8px; border: 1px solid var(--line); }
+.menu-list .keybind button.on { border-color: var(--accent); }
 .settings-group { padding-left: 20px; }
 .settings-group.off .settings-row { opacity: .45; cursor: default; }
 .settings-help { display: block; font-size: 11px; }

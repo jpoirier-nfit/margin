@@ -5,8 +5,9 @@ import { api, type Entry, type TextFile } from '../lib/api'
 import { dropLinkRequests } from '../lib/followLink'
 import { canHighlight, displayedText, extOf, formatSize, isNote, isPdfDump, isVector, kindOf, parseCsv } from '../lib/fileKind'
 import { useFileRev } from '../lib/fileRev'
-import { isBind, isControl, isTextEntry, KEYBINDS } from '../lib/keys'
+import { bindLabel, isBind, isControl, isTextEntry } from '../lib/keys'
 import { useSinceLook, type LookChanges } from '../lib/lastLook'
+import { getSettings } from '../lib/settingsStore'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
@@ -106,7 +107,8 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
   useEffect(() => {
     if (!since) return
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.defaultPrevented || !isBind(e, KEYBINDS.clearMarks) || isTextEntry(e.target) || isControl(e.target)) return
+      if (e.defaultPrevented || !isBind(e, getSettings().keybinds.clearMarks) || isTextEntry(e.target)) return
+      if (e.key === ' ' && isControl(e.target)) return
       const pane = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-sel-path]') : null
       if ((pane?.dataset.selPath ?? selected) !== path) return
       e.preventDefault()
@@ -158,7 +160,7 @@ function TextBody({ path, kind, rev, onText }: { path: string; kind: ReturnType<
       {since && (
         <div className="note since-note">
           Changed since you last looked: <span className="plus">+{since.added}</span> <span className="minus">{'\u2212'}{since.removed}</span> lines{' '}
-          <button title={`Clear the marks (${KEYBINDS.clearMarks.label})`} onClick={markSeen}>Seen</button>
+          <button title={`Clear the marks (${bindLabel(getSettings().keybinds.clearMarks)})`} onClick={markSeen}>Seen</button>
         </div>
       )}
     </>
