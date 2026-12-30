@@ -66,10 +66,12 @@ Markdown only, and Margin saves as you go. It is deliberately not a code editor.
 
 **Pin the files you keep coming back to.**
 Pin as many as you like and switch between them in one click, or with Cmd-1, Cmd-2 and so on. Go back and forward
-through what you've looked at, with the arrows or a sideways two-finger swipe over the preview (wide content scrolls
-to its edge first). A firm swipe down from the very top of a file closes it; a note is saved first, and stays open
-if it cannot be. Pictures and videos zoom instead of closing, and swipes do not work over a PDF. Or press Shift-Space for a quick look at anything. That key, and Space, which clears change
-marks, can be changed under *Settings > Keybinds*.
+through what you've looked at, with the arrows or a two-finger swipe over the preview: right for back, left for forward,
+from the edge of wide content. Pull down from the very top of a file, once it has stopped scrolling, to close it as
+Cmd-W does; Cmd-Shift-T brings it back. A label says what will happen, and nothing happens until you let go. A split pane
+closes the same way, but shows only its one file. Sideways swipes follow macOS's *Swipe between pages* setting. Pictures
+and videos zoom instead of closing, and swipes do not work over a PDF. Or press Shift-Space for a quick look at anything.
+That key, and Space, which clears change marks, can be changed under *Settings > Keybinds*.
 
 **Going up a directory.**
 Each Files pane shows its folder's path above the tree, with `~` for your home folder. Click a folder in the path

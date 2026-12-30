@@ -24,10 +24,15 @@ export function closeActiveTab() {
     else panel.api.close()
     return
   }
-  const active = getApp().tabs.active
-  if (!active) return
+  if (!getApp().tabs.active) return
   lastClose = now
-  closeFileTab(active)
+  void closeShownTab()
+}
+
+/** Closes the file tab the preview shows; a note that cannot be saved asks first. */
+export async function closeShownTab() {
+  const active = getApp().tabs.active
+  if (active) await closeFileTab(active)
 }
 
 export interface MenuReplacement {

@@ -11,7 +11,7 @@ import { showChange } from '../lib/lineMarkerDom'
 import type { Highlight } from '../lib/paneControl'
 import { getSettings } from '../lib/settingsStore'
 import { setEditPath, setJumpTo, togglePin, useApp } from '../lib/store'
-import { useSwipes } from '../lib/swipe'
+import { viewerSwipes } from '../lib/swipePanes'
 import { PinBar } from '../PinBar'
 import { scaleSavedScrolls, useTabScroll, ViewerTabs } from '../ViewerTabs'
 import { keepMediaZoom, mediaZoomKeep } from '../lib/previewZoom'
@@ -23,6 +23,7 @@ import { MarkdownView } from './MarkdownView'
 import { NoteEditor } from './NoteEditor'
 import { PreviewPath } from './PreviewPath'
 import { previewZoomKey, TextZoom, useKeepReadingPosition, useTextZoomWheel, viewerZoomTarget, ZoomControls, ZoomMedia } from './PreviewZoom'
+import { Swipes } from './SwipeLabel'
 
 const MAX_TEXT = 2 * 1024 * 1024
 const LANG: Record<string, string> = {
@@ -309,7 +310,6 @@ export function ViewerPane() {
   const editing = path !== null && app.editPath === path && app.root !== null
   const zoomTarget = viewerZoomTarget(path, editing, useDiffShown(path))
   useTextZoomWheel(scroll.ref, zoomTarget === 'text')
-  useSwipes(scroll.ref, path !== null)
   const open = app.tabs.tabs.map((t) => t.path).join('\n')
   useEffect(() => keepMediaZoom(mediaZoomKeep(open.split('\n'), path)), [open, path])
   useKeepReadingPosition(scroll.ref, (ratio) => scaleSavedScrolls(ratio, path))
@@ -366,6 +366,7 @@ export function ViewerPane() {
         <button className="head-reveal" onClick={() => revealItemInDir(path)}>Reveal</button>
       </div>
       {find > 0 && !editing && <FindBar key={path} body={scroll.ref} focus={find} onClose={closeFind} />}
+      <Swipes body={scroll.ref} pane={viewerSwipes} />
       <div className="viewer-body" ref={scroll.ref} onScroll={scroll.onScroll} data-sel-path={path} tabIndex={-1}>
         {editing && app.root ? (
           <NoteEditor key={path} root={app.root} path={path} rev={rev} />

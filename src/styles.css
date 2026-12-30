@@ -511,6 +511,16 @@ button.primary:hover { filter: brightness(1.08); }
 [data-theme="light"] .modal-backdrop, [data-theme="light"] .modal-center { background: rgba(20,24,32,.25); }
 [data-theme="light"] button.primary { background: var(--accent); color: #fff; }
 
+/* Swipes over a pane that shows a file: the label lies over the page; a pulled page does not hang out of its pane. */
+.viewer-body[data-sel-path] { overscroll-behavior: none; }
+.viewer:has(.swipe-label.close) { overflow: clip; }
+.swipe-hint { position: relative; z-index: 2; flex: none; height: 0; pointer-events: none; }
+.swipe-label { position: absolute; top: 96px; max-width: 60%; padding: 6px 12px; border: 1px solid var(--accent); background: var(--panel); color: var(--fg); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .6; }
+.swipe-label.back { left: 0; border-left: 0; border-radius: 0 6px 6px 0; }
+.swipe-label.forward { right: 0; border-right: 0; border-radius: 6px 0 0 6px; }
+.swipe-label.close { top: 9px; left: 50%; transform: translateX(-50%); border-radius: 6px; }
+.swipe-label.ready { opacity: 1; background: var(--accent); color: #fff; }
+
 /* Web panes: the frame fills the pane body; messages sit where the page would be. */
 .web-pane { position: relative; height: 100%; }
 .web-trail { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }

@@ -1,10 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SwipePane, SwipeView, Touch } from './swipe'
 
-const prompt = vi.hoisted(() => ({ asked: 0 }))
-vi.mock('./unsavedPrompt', () => ({ confirmUnsaved: async () => (prompt.asked++, true) }))
+const host = vi.hoisted(() => ({ asked: 0, answer: true, gone: [] as string[], dropped: [] as number[], send: (_: { payload: unknown }) => {} }))
+vi.mock('./unsavedPrompt', () => ({ confirmUnsaved: async () => (host.asked++, host.answer) }))
+vi.mock('@tauri-apps/api/menu', () => ({}))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => null }))
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (name: string, fn: typeof host.send) => {
+    if (name === 'swipe-touch') host.send = fn
+    return () => undefined
+  },
+}))
 vi.mock('./api', () => ({
   api: {
-    stat: async () => ({ size: 1 }),
+    stat: async (p: string) => (host.gone.includes(p) ? Promise.reject('gone') : { size: 1 }),
     canonicalize: async (p: string) => p,
     listDir: async () => [],
     watchRoot: async () => undefined,
@@ -12,12 +21,16 @@ vi.mock('./api', () => ({
     gitRepoRoot: async () => null,
     gitReposUnder: async () => ({ repos: [], truncated: false }),
     gitCancelRepoScan: async () => undefined,
+    swipeDrop: async (touch: number) => void host.dropped.push(touch),
   },
 }))
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined })
 vi.stubGlobal('getComputedStyle', (el: FakeBox) => ({ overflowX: el.overflowX }))
+let under: FakeBox | null = null
+vi.stubGlobal('document', { activeElement: null, elementFromPoint: () => under })
 
 interface FakeBox {
+  tagName: string
   scrollTop: number
   scrollLeft: number
   scrollWidth: number
@@ -31,7 +44,7 @@ interface FakeBox {
 /** A box 100 wide; `closest` knows only class selectors, which is all the code asks for. */
 function box(p: Partial<FakeBox> = {}): FakeBox {
   const b: FakeBox = {
-    scrollTop: 0, scrollLeft: 0, scrollWidth: 100, clientWidth: 100, overflowX: 'auto', className: '', parentElement: null, ...p,
+    tagName: 'DIV', scrollTop: 0, scrollLeft: 0, scrollWidth: 100, clientWidth: 100, overflowX: 'auto', className: '', parentElement: null, ...p,
     closest: (selector) => {
       const has = selector.split('.').filter(Boolean).every((c) => b.className.split(' ').includes(c))
       return has ? b : (b.parentElement?.closest(selector) ?? null)
@@ -41,200 +54,342 @@ function box(p: Partial<FakeBox> = {}): FakeBox {
 }
 
 let swipe: typeof import('./swipe')
-let s: typeof import('./store')
-let notes: typeof import('./noteSaver')
-let now: number
+let now = 0
+let touch = 0
+const settle = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(async () => {
   vi.resetModules()
-  prompt.asked = 0
+  Object.assign(host, { asked: 0, answer: true, gone: [], dropped: [] })
   now = 10_000
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
   swipe = await import('./swipe')
-  s = await import('./store')
-  notes = await import('./noteSaver')
 })
 
-/** The preview's body with its wheel listener, and what the swipes asked for. */
-function pane(over: Partial<FakeBox> = {}) {
+/** Sends one step of a touch, 16 ms after the last. */
+function send(step: Touch['step'], dx = 0, dy = 0, extra: Partial<Touch> = {}) {
+  now += 16
+  if (step === 'down') touch++
+  host.send({ payload: { touch, step, dx, dy, x: 5, y: 5, keys: false, pages: true, ...extra } })
+}
+/** Fingers down on `target` and moved by (x, y) in ten steps, not lifted yet. */
+async function drag(target: FakeBox, x: number, y: number, extra: Partial<Touch> = {}) {
+  under = target
+  send('down', 0, 0, extra)
+  for (let i = 0; i < 10; i++) send('move', x / 10, y / 10, extra)
+  await settle()
+}
+async function lift() {
+  send('up')
+  await settle()
+}
+async function fling(target: FakeBox, x: number, y: number, extra: Partial<Touch> = {}) {
+  await drag(target, x, y, extra)
+  await lift()
+}
+
+/** A body with the swipes attached. Without `real`, `did` gets what was asked for. */
+function pane(over: Partial<FakeBox> = {}, real?: SwipePane) {
   const did: string[] = []
-  let send: (e: unknown) => void = () => undefined
-  let options: unknown
+  const views: (SwipeView | null)[] = []
+  const on: Record<string, (e: unknown) => void> = {}
+  const options: Record<string, unknown> = {}
+  const state = { file: '/a/shown.md', closes: true, near: { [-1]: '/a/old.md', 1: '/a/new.md' } as Record<number, string | null> }
   const body = Object.assign(box(over), {
-    addEventListener: (_: string, fn: (e: unknown) => void, o: unknown) => {
-      send = fn
-      options = o
+    contains: (el: FakeBox | null) => {
+      for (let e = el; e; e = e.parentElement) if (e === (body as FakeBox)) return true
+      return false
+    },
+    addEventListener: (type: string, fn: (e: unknown) => void, o: unknown) => {
+      on[type] = fn
+      options[type] = o
     },
     removeEventListener: () => undefined,
   })
-  swipe.attachSwipes(body as never, { go: (dir) => did.push(dir < 0 ? 'back' : 'forward'), close: () => did.push('close') })
-  /** One wheel event, 16 ms after the last; true when the swipe took it from the scroll. */
-  const wheel = (deltaX: number, deltaY: number, target: FakeBox = body, extra: object = {}) => {
+  const fake: SwipePane = {
+    file: () => state.file,
+    find: async (dir) => {
+      const path = state.near[dir]
+      return path ? { path, go: () => did.push(dir < 0 ? 'back' : 'forward') } : null
+    },
+    closes: () => state.closes,
+    close: () => did.push('close'),
+  }
+  const detach = swipe.attachSwipes(body as never, real ?? fake, (v) => views.push(v))
+  /** One wheel event; true when the swipe took it from the scroll. */
+  const wheel = () => {
     now += 16
-    let taken = false
-    send({
-      deltaX, deltaY, deltaMode: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, timeStamp: now, target,
-      preventDefault: () => void (taken = true), stopPropagation: () => undefined, ...extra,
-    })
-    return taken
+    const e = { timeStamp: now, preventDefault: vi.fn(), stopPropagation: vi.fn() }
+    on.wheel(e)
+    return e.preventDefault.mock.calls.length > 0 && e.stopPropagation.mock.calls.length > 0
   }
-  const run = (n: number, dx: number, dy: number, target?: FakeBox, extra?: object) => {
-    for (let i = 0; i < n; i++) wheel(dx, dy, target, extra)
-  }
-  return { body, did, wheel, run, options: () => options }
+  return { body: body as FakeBox, did, state, detach, wheel, options, scrolled: () => on.scroll({}), view: () => views[views.length - 1] ?? null }
 }
-const pause = (ms: number) => void (now += ms)
 
 describe('a sideways swipe', () => {
-  it('goes back to the left and forward to the right, once per gesture however long its inertia', () => {
+  it('goes back to the right and forward to the left, only when the fingers lift', async () => {
     const p = pane()
-    p.run(40, -20, 1)
+    await drag(p.body, 200, 0)
+    expect(p.did).toEqual([])
+    await lift()
     expect(p.did).toEqual(['back'])
-    pause(300)
-    p.run(40, 20, 1)
+    await drag(p.body, -200, 0)
+    expect(p.did).toEqual(['back'])
+    await lift()
     expect(p.did).toEqual(['back', 'forward'])
   })
 
-  it('needs some distance, and a slanted scroll is not one', () => {
+  it('acts at 100 px on release, however far it went before', async () => {
     const p = pane()
-    p.run(5, -20, 0)
-    pause(300)
-    p.run(40, -20, -15)
+    await fling(p.body, 99, 0)
+    await drag(p.body, 200, 0)
+    send('move', -101)
+    await lift()
+    expect(p.did).toEqual([])
+    await fling(p.body, 100, 0)
+    expect(p.did).toEqual(['back'])
+  })
+
+  it('does nothing when the touch is cancelled, or a modifier key is held', async () => {
+    const p = pane()
+    await drag(p.body, 200, 0)
+    send('cancel')
+    await settle()
+    expect(p.view()).toBeNull()
+    await fling(p.body, 200, 0, { keys: true })
     expect(p.did).toEqual([])
   })
 
-  it('leaves Shift-scroll and pinches alone', () => {
+  it('is off when "Swipe between pages" is off for two fingers; closing is not', async () => {
     const p = pane()
-    p.run(40, -20, 0, undefined, { shiftKey: true })
-    pause(300)
-    p.run(40, -20, 0, undefined, { ctrlKey: true })
+    await fling(p.body, 200, 0, { pages: false })
+    await fling(p.body, -200, 0, { pages: false })
     expect(p.did).toEqual([])
+    await fling(p.body, 0, 200, { pages: false })
+    expect(p.did).toEqual(['close'])
   })
 
-  it('takes the event before the content under it, and can stop the scroll', () => {
+  it('leaves alone a file that was put there since the fingers came down', async () => {
     const p = pane()
-    expect(p.options()).toEqual({ capture: true, passive: false })
-    expect(p.wheel(-20, 0)).toBe(true)
+    await drag(p.body, 200, 0)
+    p.state.file = '/a/by-the-ai.md'
+    await lift()
+    await drag(p.body, 0, 200)
+    p.state.file = '/a/another.md'
+    await lift()
+    expect(p.did).toEqual([])
   })
 })
 
-describe('wide content', () => {
-  it('scrolls, and navigates only with a new swipe from its edge', () => {
+describe('the direction', () => {
+  it('is sideways only when at least twice as wide as tall', async () => {
+    const p = pane()
+    await fling(p.body, 200, 100)
+    expect(p.did).toEqual(['back'])
+    await fling(p.body, 190, 100)
+    expect(p.did).toEqual(['back', 'close'])
+  })
+
+  it('is chosen after 10 px, once', async () => {
+    const p = pane()
+    under = p.body
+    send('down')
+    send('move', 0, 9)
+    expect(p.view()).toBeNull()
+    send('move', 40, 0)
+    send('move', 0, 300)
+    await lift()
+    expect(p.did).toEqual([])
+    await drag(p.body, 0, 20)
+    send('move', 400, 0)
+    await lift()
+    expect(p.did).toEqual([])
+  })
+
+  it('of a plain scroll is reported once, and the rest of that touch is not wanted', async () => {
+    const p = pane()
+    await fling(p.body, 0, -300)
+    expect(host.dropped).toEqual([touch])
+    expect(p.did).toEqual([])
+  })
+})
+
+describe('the glide and the wheel', () => {
+  it('a wheel mouse never swipes: wheel events alone do nothing and scroll on', async () => {
+    const p = pane()
+    for (let i = 0; i < 50; i++) expect(p.wheel()).toBe(false)
+    await settle()
+    expect(p.did).toEqual([])
+    expect(p.view()).toBeNull()
+  })
+
+  it('the glide adds nothing to a short swipe', async () => {
+    const p = pane()
+    await fling(p.body, 60, 0)
+    for (let i = 0; i < 50; i++) p.wheel()
+    send('move', 300)
+    await settle()
+    expect(p.did).toEqual([])
+  })
+
+  it('a swipe and its glide are kept from the page; the scroll after a pause or a new touch is not', async () => {
+    const p = pane()
+    expect(p.options.wheel).toEqual({ capture: true, passive: false })
+    await drag(p.body, 200, 0)
+    expect(p.wheel()).toBe(true)
+    await lift()
+    expect(p.wheel()).toBe(true)
+    now += 300
+    expect(p.wheel()).toBe(false)
+    await fling(p.body, 200, 0)
+    send('down')
+    expect(p.wheel()).toBe(false)
+  })
+})
+
+describe('where the content can still scroll', () => {
+  it('a sideways swipe needs both the box and the file at that edge when the fingers come down', async () => {
     const p = pane()
     const code = box({ scrollWidth: 500, scrollLeft: 200, parentElement: p.body })
-    expect(p.wheel(-20, 0, code)).toBe(false)
+    await drag(code, 200, 0)
     code.scrollLeft = 0
-    p.run(40, -20, 0, code)
+    await lift()
     expect(p.did).toEqual([])
-    pause(300)
-    p.run(40, 20, 0, code)
+    await fling(code, -200, 0)
     expect(p.did).toEqual([])
-    pause(300)
-    p.run(40, -20, 0, code)
+    await fling(code, 200, 0)
     expect(p.did).toEqual(['back'])
-    pause(300)
     code.scrollLeft = 400
-    p.run(40, 20, 0, code)
+    await fling(code, -200, 0)
+    expect(p.did).toEqual(['back', 'forward'])
+    p.body.scrollWidth = 500
+    await fling(code, -200, 0)
     expect(p.did).toEqual(['back', 'forward'])
   })
 
-  it('counts the preview itself, but not text cut off by an ellipsis', () => {
-    const wide = pane({ scrollWidth: 500 })
-    wide.run(40, 20, 0)
-    expect(wide.did).toEqual([])
+  it('text cut off by an ellipsis is no scroller', async () => {
     const p = pane()
-    p.run(40, 20, 0, box({ scrollWidth: 500, overflowX: 'hidden', parentElement: p.body }))
+    await fling(box({ scrollWidth: 500, overflowX: 'hidden', parentElement: p.body }), -200, 0)
     expect(p.did).toEqual(['forward'])
   })
 
-  it('a picture zoomed past the pane stays, one that fits is swiped', () => {
+  it('a picture is never closed, as it zooms; one zoomed past the pane is not swiped away', async () => {
     const p = pane()
-    p.run(40, -20, 0, box({ className: 'media zoomable pannable', parentElement: p.body }))
+    const fits = box({ className: 'media zoomable', parentElement: p.body })
+    await fling(fits, 0, 200)
+    await fling(box({ className: 'media zoomable pannable', parentElement: p.body }), 200, 0)
     expect(p.did).toEqual([])
-    pause(300)
-    p.run(40, -20, 0, box({ className: 'media zoomable', parentElement: p.body }))
+    await fling(fits, 200, 0)
     expect(p.did).toEqual(['back'])
   })
+
+  it('nothing happens over a PDF frame, another pane or a pane that is gone', async () => {
+    const p = pane()
+    await fling(box({ tagName: 'IFRAME', parentElement: p.body }), 200, 0)
+    await fling(box({ tagName: 'IFRAME', className: 'web-frame' }), 200, 0)
+    p.detach()
+    await fling(p.body, 200, 0)
+    expect(p.did).toEqual([])
+    expect(host.dropped).toHaveLength(3)
+  })
 })
 
-describe('a swipe down', () => {
-  it('closes once when it starts at the very top and is firm, and its inertia does not reach the next file', () => {
+describe('a pull down', () => {
+  it('closes on release from 100 px', async () => {
     const p = pane()
-    p.run(20, 0, -30)
-    expect(p.did).toEqual(['close'])
-    expect(p.wheel(0, -20)).toBe(true)
-    expect(p.wheel(0, 20)).toBe(false)
-    p.run(40, 0, -30)
+    await fling(p.body, 0, 99)
+    expect(p.did).toEqual([])
+    await drag(p.body, 0, 100)
+    expect(p.did).toEqual([])
+    await lift()
     expect(p.did).toEqual(['close'])
   })
 
-  it('never closes when it starts below the top, even as it arrives there', () => {
-    const p = pane({ scrollTop: 40 })
-    p.wheel(0, -30)
+  it('only from the very top, of the file and of a box in it', async () => {
+    const p = pane({ scrollTop: 1 })
+    await drag(p.body, 0, 200)
     p.body.scrollTop = 0
-    p.run(60, 0, -30)
+    await lift()
+    await fling(box({ scrollTop: 5, parentElement: p.body }), 0, 200)
     expect(p.did).toEqual([])
   })
 
-  it('never closes while something inside the preview is scrolled down', () => {
+  it('only when nothing has scrolled for 400 ms as the fingers come down', async () => {
     const p = pane()
-    p.run(60, 0, -30, box({ scrollTop: 5, parentElement: p.body }))
+    expect(p.options.scroll).toEqual({ capture: true })
+    p.scrolled()
+    now += 383 // and 16 to the touch
+    await fling(p.body, 0, 200)
     expect(p.did).toEqual([])
-  })
-
-  it('never closes right after scrolling: repeated flicks up to the top only scroll', () => {
-    const p = pane({ scrollTop: 40 })
-    p.run(10, 0, -30)
-    p.body.scrollTop = 0
-    for (let i = 0; i < 4; i++) {
-      pause(350)
-      p.run(20, 0, -30)
-    }
-    expect(p.did).toEqual([])
-    pause(700)
-    p.run(20, 0, -30)
+    p.scrolled()
+    now += 384
+    await fling(p.body, 0, 200)
     expect(p.did).toEqual(['close'])
   })
 
-  it('never closes on a light flick, whose distance is mostly inertia', () => {
+  it('does nothing in a pane with nothing to close', async () => {
     const p = pane()
-    let total = 0
-    for (let d = 24; d > 0.5; d *= 0.95) {
-      p.wheel(0, -d)
-      total += d
-    }
-    expect(total).toBeGreaterThan(swipe.CLOSE_PX)
-    expect(p.did).toEqual([])
-  })
-
-  it('never closes on a few notches of a mouse wheel, a scroll down or a pull that turns back', () => {
-    const p = pane()
-    p.run(5, 0, -120)
-    pause(700)
-    p.run(60, 0, 30)
-    pause(700)
-    p.run(5, 0, -30)
-    p.wheel(0, 5)
-    p.run(60, 0, -30)
-    expect(p.did).toEqual([])
-  })
-
-  it('never closes a picture, where a vertical scroll zooms', () => {
-    const p = pane()
-    p.run(60, 0, -30, box({ className: 'media zoomable', parentElement: p.body }))
+    p.state.closes = false
+    await drag(p.body, 0, 200)
+    expect(p.view()).toBeNull()
+    await lift()
     expect(p.did).toEqual([])
   })
 })
 
-describe('what a swipe does to the open files', () => {
+describe('what is drawn', () => {
+  it('names the file, solid from 100 px, and goes away on release', async () => {
+    const p = pane()
+    await drag(p.body, 60, 0)
+    expect(p.view()).toEqual({ kind: 'back', name: 'old.md', ready: false })
+    send('move', 40)
+    expect(p.view()).toEqual({ kind: 'back', name: 'old.md', ready: true })
+    await lift()
+    expect(p.view()).toBeNull()
+    await drag(p.body, -60, 0)
+    expect(p.view()).toEqual({ kind: 'forward', name: 'new.md', ready: false })
+  })
+
+  it('is nothing when there is nowhere to go', async () => {
+    const p = pane()
+    p.state.near = {}
+    await drag(p.body, 200, 0)
+    expect(p.view()).toBeNull()
+    await lift()
+    expect(p.did).toEqual([])
+  })
+
+  it('follows a pull up to 48 px', async () => {
+    const p = pane()
+    await drag(p.body, 0, 30)
+    expect(p.view()).toEqual({ kind: 'close', pull: 30, ready: false })
+    send('move', 0, 60)
+    expect(p.view()).toEqual({ kind: 'close', pull: 48, ready: false })
+    send('move', 0, 10)
+    expect(p.view()).toEqual({ kind: 'close', pull: 48, ready: true })
+  })
+})
+
+describe('in the Preview pane', () => {
   const ONE = '/a/one.md'
   const TWO = '/a/two.md'
+  const THREE = '/a/three.md'
+  let s: typeof import('./store')
+  let notes: typeof import('./noteSaver')
+  let p: ReturnType<typeof pane>
   const open = () => s.getApp().tabs.tabs.map((t) => t.path)
   beforeEach(async () => {
+    s = await import('./store')
+    notes = await import('./noteSaver')
+    p = pane({}, (await import('./swipePanes')).viewerSwipes)
     await s.setRoot('/a')
     s.openFile(ONE, true)
-    s.openDir('/a/docs')
     s.openFile(TWO, true)
+    s.openDir('/a/docs')
+    s.openFile(THREE, true)
   })
+  const back = () => fling(p.body, 200, 0)
+  const forward = () => fling(p.body, -200, 0)
 
   /** An unsaved edit in the note editor of `path`; `write` is the save. */
   function edit(path: string, write: () => Promise<number>) {
@@ -244,43 +399,71 @@ describe('what a swipe does to the open files', () => {
     return saver
   }
 
-  it('goes through the files viewed, past folders, and stops at the first and last file', async () => {
-    await swipe.swipeActions.go(-1)
-    expect(s.getApp().selected).toBe(ONE)
-    const at = s.getApp().history
-    await swipe.swipeActions.go(-1)
-    expect(s.getApp().selected).toBe(ONE)
-    expect(s.getApp().history).toBe(at)
-    await swipe.swipeActions.go(1)
+  it('goes through the files of the top bar\'s arrows, past folders, and stops at the ends', async () => {
+    await back()
     expect(s.getApp().selected).toBe(TWO)
-    await swipe.swipeActions.go(1)
-    expect(s.getApp().selected).toBe(TWO)
+    await s.navigateHistory(-1)
+    expect(s.getApp().selected).toBe(ONE)
+    await back()
+    expect(s.getApp().selected).toBe(ONE)
+    await forward()
+    await forward()
+    expect(s.getApp().selected).toBe(THREE)
+    await forward()
+    expect(s.getApp().selected).toBe(THREE)
   })
 
-  it('closes the shown file only', async () => {
-    await swipe.swipeActions.close()
-    expect(open()).toEqual([ONE])
-  })
-
-  it.each(['close', 'go'] as const)('%s saves an unsaved note before it leaves it', async (act) => {
-    let shownAtSave: string | null = null
-    const saver = edit(TWO, async () => {
-      shownAtSave = s.getApp().selected
-      return 2
-    })
-    await swipe.swipeActions[act](-1)
-    expect(shownAtSave).toBe(TWO)
-    expect(saver.dirty).toBe(false)
+  it('opens a closed file again and skips one that is gone, which the label does not name either', async () => {
+    await s.closeFileTab(ONE)
+    host.gone = [TWO]
+    await drag(p.body, 60, 0)
+    expect(p.view()).toMatchObject({ name: 'one.md' })
+    send('move', 100)
+    await lift()
     expect(s.getApp().selected).toBe(ONE)
+    expect(open()).toContain(ONE)
   })
 
-  it.each(['close', 'go'] as const)('%s leaves a note that cannot be saved open, with its text and a notice', async (act) => {
-    const saver = edit(TWO, async () => Promise.reject('CHANGED_ON_DISK'))
-    await swipe.swipeActions[act](-1)
-    expect(s.getApp().selected).toBe(TWO)
+  it('closes the shown tab, and Reopen Closed Tab brings it back', async () => {
+    await fling(p.body, 0, 200)
     expect(open()).toEqual([ONE, TWO])
-    expect(saver.text).toBe('typed')
+    await (await import('./reopenTab')).reopenClosedTab()
+    expect(open()).toEqual([ONE, TWO, THREE])
+    expect(s.getApp().selected).toBe(THREE)
+  })
+
+  it.each([[true, [ONE, TWO]], [false, [ONE, TWO, THREE]]])('asks as Cmd-W does before it closes a note that cannot be saved (%s)', async (answer, left) => {
+    host.answer = answer
+    edit(THREE, async () => Promise.reject('CHANGED_ON_DISK'))
+    await fling(p.body, 0, 200)
+    expect(host.asked).toBe(1)
+    expect(open()).toEqual(left)
+  })
+
+  it('saves a note before it goes back, and stays with a notice when it cannot', async () => {
+    const saver = edit(THREE, async () => 2)
+    await back()
+    expect(saver.dirty).toBe(false)
+    expect(s.getApp().selected).toBe(TWO)
+    const stuck = edit(TWO, async () => Promise.reject('CHANGED_ON_DISK'))
+    await back()
+    expect(s.getApp().selected).toBe(TWO)
+    expect(stuck.text).toBe('typed')
     expect(s.getApp().tabNotice).toContain('"two.md" could not be saved')
-    expect(prompt.asked).toBe(0)
+  })
+
+  it('a split pane has its own list, of its one file: it closes, and never moves through the preview\'s', async () => {
+    const { splitSwipes } = await import('./swipePanes')
+    const closed = vi.fn()
+    const split = pane({}, splitSwipes({ path: '/a/split.md', direction: 'below' }, closed))
+    await drag(split.body, 200, 0)
+    expect(split.view()).toBeNull()
+    await lift()
+    expect(s.getApp().selected).toBe(THREE)
+    await fling(split.body, 0, 200)
+    expect(closed).toHaveBeenCalledTimes(1)
+    expect(open()).toEqual([ONE, TWO, THREE])
+    const { takeClosed } = await import('./closedTabs')
+    expect(takeClosed('/a')).toEqual({ kind: 'split', root: '/a', path: '/a/split.md', direction: 'below' })
   })
 })

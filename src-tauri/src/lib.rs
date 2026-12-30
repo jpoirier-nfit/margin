@@ -17,6 +17,7 @@ mod recent_cache;
 mod release_sys;
 mod release_update;
 mod search_ops;
+mod swipe;
 mod web_gesture;
 mod web_pane;
 
@@ -555,6 +556,12 @@ fn web_pane_gestures(pane: Option<String>) {
     web_gesture::arm(pane);
 }
 
+/// The UI wants no more `swipe-touch` events of this touch: it is a plain scroll.
+#[tauri::command]
+fn swipe_drop(touch: u64) {
+    swipe::drop_touch(touch);
+}
+
 /// The app's own page: `tauri://localhost`, or the dev server in dev mode. The main frame shows nothing else.
 fn is_app_document(url: &tauri::Url, dev: bool) -> bool {
     match url.scheme() {
@@ -704,10 +711,13 @@ pub fn run() {
             }
             bridge::init(app.handle());
             #[cfg(target_os = "macos")]
-            if let Some(window) = app.get_webview_window("main")
-                && let Err(e) = web_gesture::install(&window)
-            {
-                eprintln!("web pane gestures: {e}");
+            if let Some(window) = app.get_webview_window("main") {
+                if let Err(e) = web_gesture::install(&window) {
+                    eprintln!("web pane gestures: {e}");
+                }
+                if let Err(e) = swipe::install(&window) {
+                    eprintln!("swipes: {e}");
+                }
             }
             Ok(())
         })
@@ -766,6 +776,7 @@ pub fn run() {
             search_contents,
             web_pane_probe,
             web_pane_gestures,
+            swipe_drop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
