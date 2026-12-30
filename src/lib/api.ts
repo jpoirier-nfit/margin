@@ -72,6 +72,8 @@ export const api = {
   webPaneProbe: (url: string) => invoke<boolean>('web_pane_probe', { url }),
   /** Watches for right-button drags over this web pane's page (`web-pane-gesture`); null stops. */
   webPaneGestures: (pane: string | null) => invoke<void>('web_pane_gestures', { pane }),
+  /** Asks for no more `swipe-touch` events of this touch: it is a plain scroll. */
+  swipeDrop: (touch: number) => invoke<void>('swipe_drop', { touch }),
   /** The home folder, canonical; null when the backend cannot tell. */
   homeDir: () => invoke<string | null>('home_dir'),
   stat: (path: string) => invoke<Entry>('stat_path', { path }),

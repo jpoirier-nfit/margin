@@ -52,6 +52,7 @@ it in writing.
 | `preview.rs` | the asset scope for previewed media and the `margin-pdf:` handler |
 | `web_pane.rs` | the web pane address rule (`check_url`) and the server probe |
 | `web_gesture.rs` | right-button drags over a web pane's page, from a local AppKit event monitor (macOS only) |
+| `swipe.rs` | when two fingers touch, move on and leave the trackpad, from a local AppKit event monitor (macOS only) |
 | `main.rs` | entry point, calls `lib::run` |
 
 ### Frontend, `src/`
@@ -63,7 +64,7 @@ it in writing.
 | panes (one dockview panel each) | `panes/TreePane.tsx`, `ViewerPane.tsx`, `RecentPane.tsx`, `ChangesPane.tsx`, `GitPane.tsx`, `DiffView.tsx`, `NoteEditor.tsx`, `MarkdownView.tsx` |
 | Markdown links and headings | `lib/mdLinks.ts` (pure resolver), `lib/headings.ts` (slugs, heading ids, scroll), `lib/followLink.ts` (root checks, then `openFile`) |
 | find in the preview (Cmd-F) | `panes/FindBar.tsx`, `lib/findText.ts` (text index, matches, CSS highlights, scrolling); source and rendered Markdown only |
-| swipes in the preview | `lib/swipe.ts` (reads gestures from wheel events, saves before leaving a note), `navigateFiles` in `lib/store.ts` |
+| swipes over a pane that shows a file | `lib/swipe.ts` (reads the touches `swipe.rs` reports), `lib/swipePanes.ts` (what they do in the preview and in a split pane), `panes/SwipeLabel.tsx`, `fileTowards` in `lib/store.ts` |
 | layout | `lib/dock.ts`, `lib/dockLayout.ts`, `lib/panes.ts`, `lib/treePanes.ts`, `PaneActions.tsx` |
 | state | `lib/store.ts` (app store), `lib/gitStore.ts`, `lib/fileOpsStore.ts`, `lib/settingsStore.ts`, `lib/hiddenStore.ts`; `lib/persisted.ts` validates every saved key |
 | tabs | `ViewerTabs.tsx`, `lib/tabs.ts`, `lib/closeTab.ts`, `lib/closedTabs.ts` and `lib/reopenTab.ts` (Cmd-Shift-T), `PinBar.tsx` |

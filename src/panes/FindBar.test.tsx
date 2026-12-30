@@ -233,15 +233,16 @@ describe('the find box', () => {
 })
 
 describe('the Preview pane', () => {
-  interface Pane { find: ReactElement<{ onClose: () => void; focus: number }> | null; press: (p: object) => boolean }
+  interface Pane { find: ReactElement<{ onClose: () => void; focus: number }> | null; swipes: ReactElement | null; press: (p: object) => boolean }
   let draw: () => Pane
-  let app: { selected: string; editPath: string | null }
+  let viewerSwipes: unknown
+  let app: { selected: string | null; editPath: string | null }
   const focused = vi.fn()
-  const swipes = vi.fn()
 
   it('reads swipes on its body while a file is shown', () => {
-    draw()
-    expect(swipes).toHaveBeenLastCalledWith({ current: { focus: focused } }, true)
+    expect(draw().swipes?.props).toEqual({ body: { current: { focus: focused } }, pane: viewerSwipes })
+    app.selected = null
+    expect(draw().swipes).toBeNull()
   })
 
   beforeEach(async () => {
@@ -278,14 +279,14 @@ describe('the Preview pane', () => {
     }))
     vi.doMock('../lib/fileRev', () => ({ useFileRev: () => 0 }))
     vi.doMock('../ViewerTabs', () => ({ useTabScroll: () => ({ ref: { current: { focus: focused } }, onScroll: () => {} }), ViewerTabs: () => null, scaleSavedScrolls: () => {} }))
-    swipes.mockReset()
-    vi.doMock('../lib/swipe', () => ({ useSwipes: swipes }))
     vi.doMock('./DiffView', () => ({ useDiffShown: () => false, GitTabs: () => null }))
     vi.doMock('./PreviewZoom', () => ({
       TextZoom: () => null, ZoomControls: () => null, ZoomMedia: () => null, previewZoomKey: () => false, useKeepReadingPosition: () => {}, useTextZoomWheel: () => {}, viewerZoomTarget: () => null,
     }))
     const { ViewerPane } = await import('./ViewerPane')
     const bar = (await import('./FindBar')).FindBar
+    const { Swipes } = await import('./SwipeLabel')
+    viewerSwipes = (await import('../lib/swipePanes')).viewerSwipes
     const once = () => {
       slot = effect = 0
       const el = ViewerPane() as ReactElement<{ children: ReactElement[]; onKeyDown: (e: unknown) => void }>
@@ -299,6 +300,7 @@ describe('the Preview pane', () => {
       const el = once()
       return {
         find: (el.props.children.find((c) => c && c.type === bar) as Pane['find']) ?? null,
+        swipes: el.props.children.find((c) => c && c.type === Swipes) ?? null,
         press: (p) => {
           const e = { key: 'f', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, target: new El('DIV'), ...p }
           const prevent = vi.fn()

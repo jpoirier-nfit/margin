@@ -13,6 +13,8 @@ vi.mock('../lib/store', async (orig) => ({ ...(await orig<object>()), useApp: ()
 vi.mock('../lib/fileRev', () => ({ useFileRev: () => 0 }))
 const got = vi.hoisted(() => ({ highlights: undefined as unknown }))
 vi.mock('./ViewerPane', () => ({ Body: (p: { highlights?: unknown }) => ((got.highlights = p.highlights), null) }))
+const swipes = vi.hoisted(() => ({ pane: null as import('../lib/swipe').SwipePane | null }))
+vi.mock('./SwipeLabel', () => ({ Swipes: (p: typeof swipes) => ((swipes.pane = p.pane), null) }))
 vi.hoisted(() => vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} }))
 
 const { SplitPane } = await import('./SplitPane')
@@ -28,4 +30,12 @@ it('hands the AI pane\'s highlights to its preview, and none to the owner\'s pan
   expect(got.highlights).toHaveLength(1)
   show(true)
   expect(got.highlights).toBeUndefined()
+})
+
+it('reads swipes for its own file, and a pull closes this pane', () => {
+  const close = vi.fn()
+  renderToStaticMarkup(<SplitPane {...({ api: { close }, params: { path: '/r/a.md' } } as unknown as IDockviewPanelProps<{ path?: unknown; owner?: unknown }>)} />)
+  expect(swipes.pane?.file()).toBe('/r/a.md')
+  swipes.pane?.close()
+  expect(close).toHaveBeenCalledTimes(1)
 })
